@@ -1,0 +1,21 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# rust
+target/
+
+# node
+node_modules/
+dist/
+
+# foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+contracts/broadcast/**/dry-run/
+
+# generated
+web/src/engine-wasm/
+data/
