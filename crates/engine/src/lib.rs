@@ -1,14 +1,16 @@
 //! BeatMint engine: beatmap generation and judgement, shared by the browser (WASM) and the server.
 
-/// Version of the engine, recorded in beatmaps so the server can reject mismatched builds.
-pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub mod beatmap;
+pub mod generate;
+pub mod judge;
+pub mod onset;
+pub mod tempo;
 
 #[cfg(feature = "wasm")]
-mod wasm {
-    use wasm_bindgen::prelude::*;
+mod wasm;
 
-    #[wasm_bindgen(js_name = engineVersion)]
-    pub fn engine_version() -> String {
-        super::ENGINE_VERSION.to_string()
-    }
-}
+pub use beatmap::{Beatmap, Difficulty, Note};
+pub use generate::generate;
+pub use judge::{Grade, Hit, InputEvent, Judge, Summary, judge_log};
+
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

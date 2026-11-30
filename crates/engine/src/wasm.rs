@@ -1,0 +1,101 @@
+//! Browser bindings. Beatmaps and summaries cross the boundary as JSON strings.
+
+use crate::beatmap::{Beatmap, Difficulty};
+use crate::judge::Judge;
+use wasm_bindgen::prelude::*;
+
+fn parse_beatmap(json: &str) -> Result<Beatmap, JsError> {
+    let beatmap: Beatmap = serde_json::from_str(json)?;
+    beatmap.validate()?;
+    Ok(beatmap)
+}
+
+#[wasm_bindgen(js_name = engineVersion)]
+pub fn engine_version() -> String {
+    crate::ENGINE_VERSION.to_string()
+}
+
+/// `pcm` is mono samples in -1..1; `difficulty` is 0 easy, 1 normal, 2 hard. Returns beatmap JSON.
+#[wasm_bindgen(js_name = generateBeatmap)]
+pub fn generate_beatmap(pcm: &[f32], sample_rate: u32, difficulty: u8) -> Result<String, JsError> {
+    let difficulty = Difficulty::from_u8(difficulty)
+        .ok_or_else(|| JsError::new("difficulty must be 0, 1 or 2"))?;
+    Ok(serde_json::to_string(&crate::generate(
+        pcm,
+        sample_rate,
+        difficulty,
+    ))?)
+}
+
+/// keccak256 of the beatmap as a 0x-prefixed hex string.
+#[wasm_bindgen(js_name = beatmapHash)]
+pub fn beatmap_hash(beatmap_json: &str) -> Result<String, JsError> {
+    Ok(parse_beatmap(beatmap_json)?.hash_hex())
+}
+
+#[wasm_bindgen]
+#[derive(Clone, Copy)]
+pub struct HitResult {
+    pub note: u32,
+    /// 0 perfect, 1 great, 2 good.
+    pub grade: u8,
+    #[wasm_bindgen(js_name = deltaMs)]
+    pub delta_ms: i32,
+}
+
+#[wasm_bindgen]
+pub struct LiveJudge {
+    inner: Judge,
+    /// Misses found while handling a press, handed out by the next `advance`.
+    pending_missed: Vec<u32>,
+}
+
+#[wasm_bindgen]
+impl LiveJudge {
+    #[wasm_bindgen(constructor)]
+    pub fn new(beatmap_json: &str) -> Result<LiveJudge, JsError> {
+        Ok(LiveJudge {
+            inner: Judge::new(&parse_beatmap(beatmap_json)?),
+            pending_missed: Vec::new(),
+        })
+    }
+
+    /// Call every frame with the current song time. Returns indices of notes that were just missed.
+    pub fn advance(&mut self, now_ms: f64) -> Vec<u32> {
+        let mut missed = std::mem::take(&mut self.pending_missed);
+        missed.extend(self.inner.advance(now_ms as i64));
+        missed
+    }
+
+    pub fn press(&mut self, t_ms: i32, lane: u8) -> Option<HitResult> {
+        let (missed, hit) = self.inner.press(i64::from(t_ms), lane);
+        self.pending_missed.extend(missed);
+        hit.map(|h| HitResult {
+            note: h.note,
+            grade: h.grade as u8,
+            delta_ms: h.delta_ms,
+        })
+    }
+
+    /// Call when the song ends. Returns the remaining missed notes.
+    pub fn finish(&mut self) -> Vec<u32> {
+        let mut missed = std::mem::take(&mut self.pending_missed);
+        missed.extend(self.inner.finish());
+        missed
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn combo(&self) -> u32 {
+        self.inner.combo()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn score(&self) -> u32 {
+        self.inner.score()
+    }
+
+    /// Summary as JSON: score, maxCombo, accuracyBp, perfect, great, good, miss, rank.
+    pub fn summary(&self) -> Result<String, JsError> {
+        Ok(serde_json::to_string(&self.inner.summary())?)
+    }
+}

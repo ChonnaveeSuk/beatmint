@@ -10,7 +10,10 @@ async fn health() -> String {
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    let port = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8787u16);
+    let port = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8787u16);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!("beatmint-server listening on http://localhost:{port}");
     axum::serve(listener, app()).await
