@@ -79,6 +79,22 @@ pub enum RelayCall {
 }
 
 impl RelayCall {
+    /// Gas limit to send with, given what a simulation used. Unused gas is not charged, so
+    /// the head-room is free; running out reverts the transaction and wastes the fee.
+    ///
+    /// A score's cost depends on the leaderboard at the moment it is mined, not when it
+    /// was simulated: with many players submitting at once the board fills up in between,
+    /// and inserting into a full board rewrites up to ten entries.
+    pub fn gas_limit(&self, estimate: u64) -> u64 {
+        let extra = match self {
+            RelayCall::SubmitScoreFor { .. } => 400_000,
+            // The first play of a round or for a creator writes fresh storage slots.
+            RelayCall::PayToPlayFor { .. } => 80_000,
+            _ => 20_000,
+        };
+        (estimate.saturating_mul(13) / 10).saturating_add(extra)
+    }
+
     /// The contract to call and the calldata. The target is always the deployment's USDT or vault.
     pub fn encode(&self, config: &ChainConfig) -> (Address, Vec<u8>) {
         match self {
@@ -448,11 +464,7 @@ impl Relayer {
             }
             Err(e) => return Err(RelayError::WouldFail(explain_revert(&e))),
         };
-        let gas_limit = u64::try_from(estimate)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(13)
-            / 10
-            + 20_000;
+        let gas_limit = call.gas_limit(u64::try_from(estimate).unwrap_or(u64::MAX));
         let price = quantity(
             &self
                 .rpc("eth_gasPrice", json!([]))
@@ -546,6 +558,7 @@ mod tests {
     fn config() -> ChainConfig {
         ChainConfig {
             rpc_url: "http://unused".into(),
+            public_rpc_url: "http://unused".into(),
             chain_id: 25925,
             usdt: USDT,
             levels: Address::ZERO,
@@ -599,6 +612,17 @@ mod tests {
             assert_eq!(to, target, "{call:?}");
             assert_eq!(data[..4], selector, "{call:?}");
         }
+    }
+
+    #[test]
+    fn score_submissions_get_room_for_a_leaderboard_that_filled_up_meanwhile() {
+        let calls = every_call();
+        // Simulated on an empty board ~132k, mined on a full one ~190k (contracts/test/GasWorstCase.t.sol).
+        assert!(calls[3].gas_limit(132_000) >= 132_000 + 300_000);
+        assert!(calls[2].gas_limit(120_000) >= 120_000 + 80_000);
+        assert_eq!(calls[0].gas_limit(50_000), 85_000);
+        // Absurd estimates must not overflow.
+        assert!(calls[3].gas_limit(u64::MAX) >= u64::MAX / 10);
     }
 
     #[test]
