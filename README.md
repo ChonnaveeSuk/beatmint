@@ -13,6 +13,8 @@ Type a prompt → AI composes a song → it becomes a 4-lane rhythm level → mi
 cp .env.example .env   # then fill in keys
 just setup             # install JS deps
 just dev               # server + web
+just chain             # local chain: anvil + contracts + 100 MockUSDT for three test wallets
+just dev-local         # server + web against that local chain (run in a second terminal)
 just preview           # production build with offline cache, as used on demo day
 just test              # cargo test + forge test + web tests and build
 just deploy            # deploy to KUB Testnet (chain 25925) and verify
@@ -33,3 +35,16 @@ folder is git-ignored. Needs `ffmpeg` on PATH. `just bench --sweep` grid-searche
 
 ## Demo day
 See [docs/DEMO_CHECKLIST.md](docs/DEMO_CHECKLIST.md) for the pre-stage checks, backup levels and what to do when a part fails.
+
+## Local chain (no API keys, no testnet)
+`just chain` starts anvil, deploys the three contracts and gives test wallets 1-3 100 MockUSDT each. `just dev-local` then runs the server and the web app against it; open http://localhost:5173 and press "ใช้ wallet ทดสอบ (anvil)". The account menu switches between the three test wallets, so one browser can be creator and player.
+
+The anvil mnemonic in the `justfile` is the public default that ships with Foundry. Those accounts are known to everyone: never send them real funds or use them on another network. `ANVIL_MIN_ROUND_DURATION=0 just chain` lets a round be closed immediately.
+
+Flow that was walked through in a browser on anvil: use the demo track → MINT → switch to wallet 2 → PAY TO PLAY → play → submit score → switch to wallet 1 → close round → wallet 2 claims → wallet 1 withdraws. End state: vault balance 0, creator +0.7 USDT, player −1 +0.3 USDT.
+
+## Server
+- `PUT /api/levels/{hash}/beatmap`, `PUT /api/levels/{hash}/audio`: the creator's browser stores the level; the hash in the path must be the beatmap's own hash.
+- `GET /api/levels/{hash}/metadata.json | beatmap.json | audio`: what the token URI and other players load.
+- `POST /api/scores`: replays the input log with the engine and signs the result (EIP-712) for `ArcadeVault.submitScore`. Refused: AUTO PLAY or debug runs, runs timed too exactly to be human, plays that are not the caller's, already scored, or from a closed round. One run is signed per paid play.
+- `GET /api/config`: contract addresses and RPC for the browser. Chain features stay hidden in the web app until the three contract addresses and `SCORE_SIGNER_PRIVATE_KEY` are set.

@@ -40,12 +40,12 @@ function offlineServiceWorker(): Plugin {
   }
 }
 
+const apiProxy = { '/api': `http://localhost:${process.env.PORT ?? 8787}` }
+
 export default defineConfig({
   plugins: [react(), offlineServiceWorker()],
   test: { environment: 'node' },
-  server: {
-    proxy: {
-      '/api': `http://localhost:${process.env.PORT ?? 8787}`,
-    },
-  },
+  server: { proxy: apiProxy },
+  // `just preview` (the demo-day build) must reach the server too.
+  preview: { proxy: apiProxy },
 })

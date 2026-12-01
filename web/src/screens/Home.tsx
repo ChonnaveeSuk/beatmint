@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { DIFFICULTIES, type Difficulty, type Level } from '../engine'
 import { LANE_KEYS } from '../game/lanes'
 import type { FallbackLevel } from '../fallback'
@@ -28,6 +28,8 @@ interface Props {
   onStart: (auto: boolean) => void
   onCalibrate: () => void
   onSettings: (change: Partial<Settings>) => void
+  /** Chain actions for the current level (mint), when a chain is configured. */
+  chainSlot?: ReactNode
 }
 
 export function Home(props: Props) {
@@ -136,6 +138,7 @@ export function Home(props: Props) {
           </dl>
         )}
         {level && <p className="hash">beatmap {level.hash.slice(0, 18)}…</p>}
+        {level && level.beatmap.notes.length > 0 && props.chainSlot}
         {beatmap && beatmap.notes.length === 0 && <p className="warn">เพลงนี้ไม่พบจังหวะที่ชัดพอจะสร้างโน้ต ลองเพลงอื่น</p>}
       </section>
 

@@ -1,0 +1,458 @@
+import { useCallback, useEffect, useReducer, useState } from 'react'
+import { parseEventLogs } from 'viem'
+import type { Beatmap } from '../engine'
+import type { PlayResult } from '../screens/Play'
+import { submitBlocker } from '../submission'
+import { levelsAbi, usdtAbi, vaultAbi } from './abi'
+import { type SignedScore, requestScore, uploadLevel } from './api'
+import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
+import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
+import { TxStatus } from './TxStatus'
+import { type Address, useTx, useWallet } from './wallet'
+
+export { ChainProvider } from './ChainProvider'
+
+/** A paid play on its way through the game and back to the chain. */
+export interface ChainRun {
+  levelId: number
+  playId: number
+  hash: string
+  title: string
+  player: Address
+}
+
+function useRefresh(): [number, () => void] {
+  return useReducer((count: number) => count + 1, 0)
+}
+
+function useBalances(version: number): Balances | null {
+  const { config, info, account } = useWallet()
+  const [balances, setBalances] = useState<Balances | null>(null)
+  useEffect(() => {
+    let current = true
+    if (!account) return
+    loadBalances(config, info, account)
+      .then((next) => current && setBalances(next))
+      .catch(() => current && setBalances(null))
+    return () => {
+      current = false
+    }
+  }, [config, info, account, version])
+  return account ? balances : null
+}
+
+export function WalletBar({ onNavigate }: { onNavigate: (hash: string) => void }) {
+  const wallet = useWallet()
+  const { info, account } = wallet
+  const [version, refresh] = useRefresh()
+  const balances = useBalances(version)
+  const tx = useTx()
+
+  return (
+    <nav className="walletbar" aria-label="wallet">
+      <div className="walletbar-links">
+        <button type="button" className="link" onClick={() => onNavigate('')}>
+          สร้างด่าน
+        </button>
+        <button type="button" className="link" onClick={() => onNavigate('#/levels')}>
+          ด่านทั้งหมด
+        </button>
+        <button type="button" className="link" onClick={() => onNavigate('#/creator')}>
+          ผู้สร้าง
+        </button>
+      </div>
+      <div className="walletbar-account">
+        {!account && wallet.devWallet && (
+          <button type="button" className="btn btn-small" onClick={wallet.connectDev}>
+            ใช้ wallet ทดสอบ (anvil)
+          </button>
+        )}
+        {!account && wallet.hasInjected && (
+          <button type="button" className="btn btn-small" onClick={wallet.connectInjected}>
+            เชื่อม wallet
+          </button>
+        )}
+        {!account && !wallet.hasInjected && !wallet.devWallet && <span className="hint">ไม่พบ wallet ในเบราว์เซอร์นี้</span>}
+        {account && (
+          <>
+            {wallet.accounts.length > 1 ? (
+              <select aria-label="account" value={account} onChange={(event) => wallet.selectAccount(event.target.value as Address)}>
+                {wallet.accounts.map((address) => (
+                  <option key={address} value={address}>
+                    {shortAddress(address)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="mono">{shortAddress(account)}</span>
+            )}
+            <span className="mono" data-testid="usdt-balance">
+              {balances ? `${formatUsdt(balances.usdt)} USDT` : '… USDT'}
+            </span>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={tx.busy}
+              onClick={async () => {
+                await tx.send({ label: 'ขอ USDT ทดสอบ', address: info.usdt, abi: usdtAbi, functionName: 'faucet' })
+                refresh()
+              }}
+            >
+              +100 USDT
+            </button>
+            <button type="button" className="link" onClick={wallet.disconnect}>
+              ออก
+            </button>
+          </>
+        )}
+      </div>
+      {wallet.wrongChain && (
+        <p className="warn">
+          wallet อยู่ผิด network{' '}
+          <button type="button" className="btn btn-small" onClick={wallet.switchToChain}>
+            สลับเป็น chain {info.chainId}
+          </button>
+        </p>
+      )}
+      {wallet.error && <p className="warn">{wallet.error}</p>}
+      <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+    </nav>
+  )
+}
+
+interface MintProps {
+  title: string
+  hash: string
+  beatmap: Beatmap
+  audio: { bytes: ArrayBuffer; type: string }
+  onMinted: (levelId: number) => void
+}
+
+export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) {
+  const { info, account } = useWallet()
+  const tx = useTx()
+  const [step, setStep] = useState('')
+  const [error, setError] = useState('')
+
+  const mint = async () => {
+    setError('')
+    try {
+      setStep('กำลังอัปโหลดเพลงและโน้ต…')
+      const tokenUri = await uploadLevel(hash, title, beatmap, audio)
+      setStep('')
+      const receipt = await tx.send({ label: 'Mint ด่าน', address: info.levels, abi: levelsAbi, functionName: 'mint', args: [tokenUri, hash] })
+      if (!receipt) return
+      const [minted] = parseEventLogs({ abi: levelsAbi, eventName: 'LevelMinted', logs: receipt.logs })
+      if (minted) onMinted(Number(minted.args.levelId))
+    } catch (reason) {
+      setStep('')
+      setError(explainError(reason))
+    }
+  }
+
+  return (
+    <div className="mint">
+      <button type="button" className="btn" onClick={mint} disabled={!account || tx.busy || !!step}>
+        MINT เป็น NFT
+      </button>
+      {!account && <span className="hint">เชื่อม wallet ก่อนจึงจะ mint ได้</span>}
+      {step && <p className="busy">{step}</p>}
+      {error && <p className="warn">{error}</p>}
+      <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+    </div>
+  )
+}
+
+export function LevelList({ onOpen, mine }: { onOpen: (levelId: number) => void; mine?: boolean }) {
+  const { config, info, account } = useWallet()
+  const [levels, setLevels] = useState<LevelSummary[] | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let current = true
+    loadLevels(config, info)
+      .then((all) => current && setLevels(all))
+      .catch((reason: unknown) => current && setError(explainError(reason)))
+    return () => {
+      current = false
+    }
+  }, [config, info])
+
+  const shown = levels?.filter((level) => !mine || sameAddress(level.creator, account))
+  return (
+    <section className="panel">
+      <h2>{mine ? 'ด่านที่ฉันสร้าง' : 'ด่านทั้งหมด'}</h2>
+      {error && <p className="warn">โหลดรายการด่านไม่ได้: {error}</p>}
+      {!shown && !error && <p className="busy">กำลังโหลด…</p>}
+      {shown?.length === 0 && <p className="hint">{mine ? 'ยังไม่ได้ mint ด่าน' : 'ยังไม่มีด่าน สร้างด่านแรกได้ที่หน้า "สร้างด่าน"'}</p>}
+      <ul className="levels">
+        {shown?.map((level) => (
+          <li key={level.id}>
+            <button type="button" className="level-row" onClick={() => onOpen(level.id)}>
+              <b>#{level.id}</b>
+              <span>{level.title}</span>
+              <span className="mono">{shortAddress(level.creator)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+interface LevelPageProps {
+  levelId: number
+  /** Debug-mode runs cannot be submitted, so paying is held back while it is on. */
+  debug: boolean
+  /** Shown while the game is being loaded after paying. */
+  loading: string
+  onPlay: (run: ChainRun) => void
+}
+
+export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
+  const { config, info, account } = useWallet()
+  const [version, refresh] = useRefresh()
+  const [level, setLevel] = useState<LevelState | null | undefined>(undefined)
+  const [resumable, setResumable] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const balances = useBalances(version)
+  const tx = useTx()
+
+  useEffect(() => {
+    let current = true
+    loadLevel(config, info, levelId)
+      .then(async (next) => {
+        if (!current) return
+        setLevel(next)
+        setError('')
+        const saved = account && next ? pendingPlay.get(info, account, levelId) : null
+        if (!saved || !account || !next) return setResumable(null)
+        const open = await playIsOpen(config, info, saved, account, levelId, next.round)
+        if (!current) return
+        if (!open) pendingPlay.clear(info, account, levelId)
+        setResumable(open ? saved : null)
+      })
+      .catch((reason: unknown) => current && setError(explainError(reason)))
+    return () => {
+      current = false
+    }
+  }, [config, info, levelId, account, version])
+
+  const run = useCallback(
+    (playId: number): ChainRun | null => (level && account ? { levelId, playId, hash: level.hash, title: level.title, player: account } : null),
+    [level, account, levelId],
+  )
+
+  if (error) return <p className="warn">โหลดด่านไม่ได้: {error}</p>
+  if (level === undefined) return <p className="busy">กำลังโหลดด่าน…</p>
+  if (level === null) return <p className="warn">ไม่มีด่านหมายเลข {levelId}</p>
+
+  const isOwner = sameAddress(level.owner, account)
+  const closableAt = level.current.startedAt + level.minRoundDuration
+  const tooYoung = level.current.pool > 0n && level.chainTime < closableAt
+  const claimable = level.history.filter(({ info: round }) => sameAddress(round.winner, account) && !round.claimed)
+  const lastClosed = level.history[0]
+  const needsApproval = !!balances && balances.allowance < level.fee
+  const tooPoor = !!balances && balances.usdt < level.fee
+
+  const pay = async () => {
+    if (!account) return
+    if (needsApproval) {
+      const approved = await tx.send({ label: 'อนุมัติ USDT', address: info.usdt, abi: usdtAbi, functionName: 'approve', args: [info.vault, level.fee] })
+      if (!approved) return
+    }
+    const receipt = await tx.send({ label: 'จ่ายค่าเล่น', address: info.vault, abi: vaultAbi, functionName: 'payToPlay', args: [BigInt(levelId)] })
+    if (!receipt) return refresh()
+    const [played] = parseEventLogs({ abi: vaultAbi, eventName: 'Played', logs: receipt.logs })
+    if (!played) return refresh()
+    const playId = Number(played.args.playId)
+    pendingPlay.set(info, account, levelId, playId)
+    const next = run(playId)
+    if (next) onPlay(next)
+  }
+
+  const act = async (label: string, functionName: string, args: readonly unknown[]) => {
+    await tx.send({ label, address: info.vault, abi: vaultAbi, functionName, args })
+    refresh()
+  }
+
+  return (
+    <section className="panel level-page" data-level={levelId}>
+      <p className="eyebrow">LEVEL #{levelId}</p>
+      <h2>{level.title}</h2>
+      <dl className="facts">
+        <dt>ผู้สร้าง</dt>
+        <dd className="mono">{shortAddress(level.creator)}</dd>
+        <dt>เจ้าของ NFT</dt>
+        <dd className="mono">
+          {shortAddress(level.owner)}
+          {isOwner ? ' (คุณ)' : ''}
+        </dd>
+        <dt>ค่าเล่น</dt>
+        <dd>{formatUsdt(level.fee)} USDT (70% ผู้สร้าง · 30% เงินรางวัล)</dd>
+        <dt>รอบที่</dt>
+        <dd>{level.round + 1}</dd>
+        <dt>เงินรางวัลรอบนี้</dt>
+        <dd data-testid="pool">{formatUsdt(level.current.pool)} USDT</dd>
+      </dl>
+
+      <div className="row">
+        {resumable !== null ? (
+          <button type="button" className="btn btn-primary" disabled={!!loading} onClick={() => { const next = run(resumable); if (next) onPlay(next) }}>
+            เล่นรอบที่จ่ายไว้แล้ว
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={pay} disabled={!account || tx.busy || debug || tooPoor || !!loading}>
+            PAY TO PLAY · {formatUsdt(level.fee)} USDT
+          </button>
+        )}
+        {isOwner && (
+          <button type="button" className="btn" disabled={tx.busy || level.current.pool === 0n || tooYoung} onClick={() => act('ปิดรอบ', 'closeRound', [BigInt(levelId)])}>
+            ปิดรอบ
+          </button>
+        )}
+        {claimable.map(({ round, info: closed }) => (
+          <button key={round} type="button" className="btn" disabled={tx.busy} onClick={() => act('รับรางวัล', 'claimPrize', [BigInt(levelId), BigInt(round)])}>
+            รับรางวัลรอบ {round + 1} · {formatUsdt(closed.pool)} USDT
+          </button>
+        ))}
+      </div>
+      {loading && <p className="busy">{loading}</p>}
+      {!account && <p className="hint">เชื่อม wallet เพื่อจ่ายและเล่น</p>}
+      {account && debug && resumable === null && <p className="warn">ปิดโหมด debug ก่อน: ผลที่เล่นในโหมด debug ส่งคะแนนไม่ได้</p>}
+      {account && tooPoor && resumable === null && <p className="warn">USDT ไม่พอ กด +100 USDT ที่แถบด้านบน</p>}
+      {isOwner && tooYoung && <p className="hint">ปิดรอบได้หลัง {new Date(Number(closableAt) * 1000).toLocaleTimeString()}</p>}
+      <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+
+      <h3>LEADERBOARD · รอบ {level.round + 1}</h3>
+      {level.board.length === 0 ? (
+        <p className="hint">ยังไม่มีคะแนนในรอบนี้</p>
+      ) : (
+        <ol className="board">
+          {level.board.map((entry, index) => (
+            <li key={entry.player} className={sameAddress(entry.player, account) ? 'me' : ''}>
+              <span className="board-rank">{index + 1}</span>
+              <span className="mono">{shortAddress(entry.player)}</span>
+              <b>{entry.score.toString()}</b>
+            </li>
+          ))}
+        </ol>
+      )}
+      {lastClosed && (
+        <p className="hint" data-testid="last-round">
+          รอบ {lastClosed.round + 1} ปิดแล้ว ·{' '}
+          {/^0x0+$/.test(lastClosed.info.winner)
+            ? 'ไม่มีผู้ชนะ เงินรางวัลยกมารอบนี้'
+            : `ผู้ชนะ ${shortAddress(lastClosed.info.winner)} · ${lastClosed.info.claimed ? 'รับรางวัลแล้ว' : `รางวัล ${formatUsdt(lastClosed.info.pool)} USDT ยังไม่ได้รับ`}`}
+        </p>
+      )}
+    </section>
+  )
+}
+
+export function CreatorPage({ onOpen }: { onOpen: (levelId: number) => void }) {
+  const { info, account } = useWallet()
+  const [version, refresh] = useRefresh()
+  const balances = useBalances(version)
+  const tx = useTx()
+
+  if (!account) return <p className="hint panel">เชื่อม wallet เพื่อดูรายได้ของผู้สร้าง</p>
+  return (
+    <>
+      <section className="panel">
+        <h2>รายได้ผู้สร้าง</h2>
+        <p className="score" data-testid="withdrawable">
+          {balances ? formatUsdt(balances.withdrawable) : '…'} <small>USDT ถอนได้</small>
+        </p>
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={tx.busy || !balances || balances.withdrawable === 0n}
+            onClick={async () => {
+              await tx.send({ label: 'ถอนรายได้', address: info.vault, abi: vaultAbi, functionName: 'withdraw' })
+              refresh()
+            }}
+          >
+            WITHDRAW
+          </button>
+        </div>
+        <p className="hint">ได้ 70% ของค่าเล่นทุกครั้งที่มีคนจ่ายเล่นด่านที่คุณ mint (แม้จะขาย NFT ไปแล้ว)</p>
+        <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+      </section>
+      <LevelList onOpen={onOpen} mine />
+    </>
+  )
+}
+
+interface SubmitProps {
+  run: ChainRun
+  result: PlayResult
+  onLevel: () => void
+}
+
+export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
+  const { info, account } = useWallet()
+  const tx = useTx()
+  const [step, setStep] = useState('')
+  const [error, setError] = useState('')
+  const [signed, setSigned] = useState<SignedScore | null>(null)
+  const blocker = submitBlocker(result) ?? (sameAddress(account, run.player) ? null : 'สลับกลับไปใช้ wallet ที่จ่ายค่าเล่นรอบนี้ก่อน')
+
+  const submit = async () => {
+    setError('')
+    try {
+      setStep('server กำลังตรวจคะแนนจากการกดของคุณ…')
+      const score = await requestScore({
+        playId: run.playId,
+        levelId: run.levelId,
+        player: run.player,
+        inputLog: result.inputLog,
+        auto: result.auto,
+        debug: result.debug,
+      })
+      setSigned(score)
+      setStep('')
+      const receipt = await tx.send({
+        label: 'ส่งคะแนน',
+        address: info.vault,
+        abi: vaultAbi,
+        functionName: 'submitScore',
+        args: [BigInt(score.playId), BigInt(score.score), BigInt(score.deadline), score.signature],
+      })
+      if (receipt) pendingPlay.clear(info, run.player, run.levelId)
+    } catch (reason) {
+      setStep('')
+      setError(explainError(reason))
+    }
+  }
+
+  const done = tx.state.phase === 'success'
+  return (
+    <section className="panel submit">
+      <h3>LEADERBOARD · LEVEL #{run.levelId}</h3>
+      {blocker ? (
+        <p className="warn">{blocker}</p>
+      ) : (
+        <>
+          {!done && (
+            <button type="button" className="btn btn-primary" onClick={submit} disabled={tx.busy || !!step}>
+              ส่งคะแนนขึ้น chain
+            </button>
+          )}
+          {step && <p className="busy">{step}</p>}
+          {signed && (
+            <p className="hint" data-testid="signed-score">
+              คะแนนที่ server ยืนยัน: <b>{signed.score}</b>
+            </p>
+          )}
+          {error && <p className="warn">ส่งคะแนนไม่ได้: {error}</p>}
+          <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+        </>
+      )}
+      <button type="button" className="btn" onClick={onLevel}>
+        กลับไปหน้าด่าน
+      </button>
+    </section>
+  )
+}

@@ -803,3 +803,150 @@ input:focus-visible {
   opacity: 0.6;
   font-size: 0.85em;
 }
+
+/* ---- chain: wallet bar, level pages, transaction status ---- */
+.walletbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 2px solid #2a2350;
+  background: #140f2e;
+}
+
+.walletbar-links,
+.walletbar-account {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.walletbar p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.walletbar select {
+  font: inherit;
+  color: inherit;
+  background: #0b0820;
+  border: 2px solid #2a2350;
+  padding: 4px 6px;
+}
+
+.link {
+  font: inherit;
+  color: #35e0ff;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.mono {
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.tx {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 4px solid #35e0ff;
+  background: #0b0820;
+}
+
+.tx-success {
+  border-color: #7dff5a;
+}
+
+.tx-failed {
+  border-color: #ff3d81;
+}
+
+.tx a {
+  color: #35e0ff;
+}
+
+.mint {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.mint p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 12px 0 16px;
+}
+
+.facts dt {
+  opacity: 0.7;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.levels,
+.board {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.level-row,
+.board li {
+  display: grid;
+  grid-template-columns: 3.5em 1fr max-content;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: #0b0820;
+  border: 2px solid #2a2350;
+}
+
+.level-row {
+  cursor: pointer;
+}
+
+.level-row:hover,
+.level-row:focus-visible {
+  border-color: #35e0ff;
+}
+
+.board li.me {
+  border-color: #ffd23f;
+}
+
+.board-rank {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.8em;
+}
+
+.level-page h3,
+.submit h3 {
+  margin-top: 22px;
+}
+
+.submit {
+  margin-top: 16px;
+}

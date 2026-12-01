@@ -1,0 +1,102 @@
+import type { Beatmap, Summary } from '../engine'
+
+/** What `/api/config` reports about the deployment. */
+export interface ChainInfo {
+  chainId: number
+  rpcUrl: string
+  explorerUrl: string
+  usdt: `0x${string}`
+  levels: `0x${string}`
+  vault: `0x${string}`
+  scoreSigner: `0x${string}` | null
+}
+
+/** Null when the server is unreachable or has no contracts configured: the game then runs without chain features. */
+export async function loadChainInfo(): Promise<ChainInfo | null> {
+  try {
+    const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
+    if (!response.ok) return null
+    const body = (await response.json()) as { chain?: ChainInfo | null }
+    return body.chain ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Reads the server's `{error, message}` body; falls back to the HTTP status. */
+async function failure(response: Response): Promise<Error & { code?: string }> {
+  let code: string | undefined
+  let message = `HTTP ${response.status}`
+  try {
+    const body = (await response.json()) as { error?: string; message?: string }
+    code = body.error
+    if (body.message) message = body.message
+  } catch {
+    // not JSON
+  }
+  return Object.assign(new Error(message), { code })
+}
+
+/** Stores the level on the server and returns the token URI to mint with. */
+export async function uploadLevel(hash: string, title: string, beatmap: Beatmap, audio: { bytes: ArrayBuffer; type: string }): Promise<string> {
+  const saved = await fetch(`/api/levels/${hash}/beatmap`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title, beatmap }),
+  })
+  if (!saved.ok) throw await failure(saved)
+  const { tokenUri } = (await saved.json()) as { tokenUri: string }
+  const stored = await fetch(`/api/levels/${hash}/audio`, { method: 'PUT', headers: { 'content-type': audio.type }, body: audio.bytes })
+  if (!stored.ok) throw await failure(stored)
+  return tokenUri
+}
+
+export interface LevelMetadata {
+  name: string
+  attributes?: { trait_type: string; value: string | number }[]
+}
+
+export async function fetchMetadata(hash: string): Promise<LevelMetadata | null> {
+  const response = await fetch(`/api/levels/${hash}/metadata.json`)
+  return response.ok ? ((await response.json()) as LevelMetadata) : null
+}
+
+export async function fetchBeatmap(hash: string): Promise<Beatmap> {
+  const response = await fetch(`/api/levels/${hash}/beatmap.json`)
+  if (!response.ok) throw await failure(response)
+  return (await response.json()) as Beatmap
+}
+
+export async function fetchAudio(hash: string): Promise<ArrayBuffer> {
+  const response = await fetch(`/api/levels/${hash}/audio`)
+  if (!response.ok) throw await failure(response)
+  return response.arrayBuffer()
+}
+
+export interface SignedScore {
+  playId: number
+  levelId: number
+  score: number
+  deadline: number
+  signature: `0x${string}`
+  summary: Summary
+}
+
+export interface ScoreRequest {
+  playId: number
+  levelId: number
+  player: string
+  inputLog: { tMs: number; lane: number }[]
+  auto: boolean
+  debug: boolean
+}
+
+export async function requestScore(request: ScoreRequest): Promise<SignedScore> {
+  const response = await fetch('/api/scores', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(request),
+  })
+  if (!response.ok) throw await failure(response)
+  return (await response.json()) as SignedScore
+}

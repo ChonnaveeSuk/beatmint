@@ -1,0 +1,56 @@
+import { parseAbi } from 'viem'
+
+export const levelsAbi = parseAbi([
+  'function mint(string uri, bytes32 beatmapHash) returns (uint256 levelId)',
+  'function totalMinted() view returns (uint256)',
+  'function creatorOf(uint256 levelId) view returns (address)',
+  'function ownerOf(uint256 levelId) view returns (address)',
+  'function beatmapHashOf(uint256 levelId) view returns (bytes32)',
+  'event LevelMinted(uint256 indexed levelId, address indexed creator, bytes32 indexed beatmapHash, string uri)',
+  'error EmptyURI()',
+  'error EmptyBeatmapHash()',
+])
+
+export const vaultAbi = parseAbi([
+  'struct Round { uint256 pool; uint64 startedAt; bool closed; bool claimed; address winner; }',
+  'struct Entry { address player; uint256 score; }',
+  'function playFee() view returns (uint256)',
+  'function minRoundDuration() view returns (uint256)',
+  'function currentRound(uint256 levelId) view returns (uint256)',
+  'function roundInfo(uint256 levelId, uint256 round) view returns (Round)',
+  'function leaderboard(uint256 levelId, uint256 round) view returns (Entry[])',
+  'function withdrawable(address account) view returns (uint256)',
+  'function plays(uint256 playId) view returns (address player, uint64 levelId, uint32 round, bool scored)',
+  'function payToPlay(uint256 levelId) returns (uint256 playId)',
+  'function submitScore(uint256 playId, uint256 score, uint256 deadline, bytes signature)',
+  'function closeRound(uint256 levelId)',
+  'function claimPrize(uint256 levelId, uint256 round)',
+  'function withdraw()',
+  'event Played(uint256 indexed playId, uint256 indexed levelId, address indexed player, uint256 round, uint256 creatorShare, uint256 poolShare)',
+  'error UnknownLevel(uint256 levelId)',
+  'error NothingReceived()',
+  'error UnknownPlay(uint256 playId)',
+  'error NotYourPlay()',
+  'error ScoreAlreadySubmitted()',
+  'error SignatureExpired()',
+  'error RoundOver()',
+  'error BadSignature()',
+  'error NotLevelOwner()',
+  'error RoundTooYoung(uint256 closableAt)',
+  'error RoundEmpty()',
+  'error RoundNotClosed()',
+  'error NotWinner()',
+  'error PrizeAlreadyClaimed()',
+  'error NothingToWithdraw()',
+])
+
+export const usdtAbi = parseAbi([
+  'function balanceOf(address account) view returns (uint256)',
+  'function allowance(address owner, address spender) view returns (uint256)',
+  'function approve(address spender, uint256 amount) returns (bool)',
+  'function faucet()',
+  'function nextFaucetAt(address account) view returns (uint256)',
+  'error FaucetCooldown(uint256 availableAt)',
+  'error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)',
+  'error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)',
+])

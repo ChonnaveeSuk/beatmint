@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { timingStats } from '../game/timing'
 import { clampOffset } from '../settings'
 import { formatMs } from '../game/timing'
@@ -12,12 +13,14 @@ interface Props {
   onApplyOffset: (offsetMs: number) => void
   onRetry: () => void
   onHome: () => void
+  /** Shown instead of the retry buttons after a paid play (score submission). */
+  chainSlot?: ReactNode
 }
 
 const BIN_MS = 15
 const BINS = 18 // covers −135..+135 ms
 
-export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome }: Props) {
+export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot }: Props) {
   const { summary, hits } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
   const bins = new Array<number>(BINS).fill(0)
@@ -42,7 +45,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
         </div>
       </div>
 
-      {blocker && <p className="warn">{blocker}</p>}
+      {blocker && !chainSlot && <p className="warn">{blocker}</p>}
       <ul className="tally">
         <li className="grade-0">
           <b>{summary.perfect}</b>PERFECT
@@ -91,12 +94,15 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
         )}
       </div>
 
+      {chainSlot}
       <div className="row">
-        <button type="button" className="btn btn-primary" onClick={onRetry}>
-          เล่นอีกรอบ
-        </button>
+        {!chainSlot && (
+          <button type="button" className="btn btn-primary" onClick={onRetry}>
+            เล่นอีกรอบ
+          </button>
+        )}
         <button type="button" className="btn" onClick={onHome}>
-          เลือกเพลงใหม่
+          {chainSlot ? 'หน้าแรก' : 'เลือกเพลงใหม่'}
         </button>
       </div>
     </section>

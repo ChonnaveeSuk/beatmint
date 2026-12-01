@@ -167,6 +167,10 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
           }
         })
 
+        // Development builds only: lets the end-to-end test press keys in time with the song.
+        const hooks = window as unknown as { __beatmintSongNow?: () => number }
+        if (import.meta.env.DEV) hooks.__beatmintSongNow = () => songNow(performance.now())
+
         window.addEventListener('keydown', onKeyDown)
         window.addEventListener('blur', onBlur)
         document.addEventListener('visibilitychange', onVisibility)
@@ -181,6 +185,7 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
           context.removeEventListener('statechange', onAudioState)
           element.removeEventListener('pointerdown', onPointerDown)
           clock.stop()
+          delete hooks.__beatmintSongNow
           // Never leave the shared context suspended for the next screen.
           if (guard.paused) void context.resume()
           stage.destroy()

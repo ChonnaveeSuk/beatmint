@@ -1,10 +1,13 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
-import { audioContext, decodeFile, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
+import { type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
+import { audioContext, encodeWav, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
+import { type ChainInfo, fetchAudio, fetchBeatmap, loadChainInfo } from './chain/api'
+import type { ChainRun } from './chain/ui'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
+import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
+import { navigate, useRoute } from './route'
 import { Calibrate } from './screens/Calibrate'
 import { Home, type Track } from './screens/Home'
 import type { PlayResult } from './screens/Play'
-import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
 import { Result } from './screens/Result'
 import { resolveOffsetMs, useSettings } from './settings'
 
@@ -12,14 +15,32 @@ import { resolveOffsetMs, useSettings } from './settings'
 const loadPlay = () => import('./screens/Play')
 const Play = lazy(() => loadPlay().then((module) => ({ default: module.Play })))
 
+// Wallet and contract code is only fetched when the server reports a deployment. The
+// module is kept in state rather than behind React.lazy: a suspended render above the
+// wallet provider would rebuild it and drop the connection.
+type ChainUi = typeof import('./chain/ui')
+
 type Screen = 'home' | 'play' | 'result' | 'calibrate'
 
 interface Analysed extends Track {
   mono: Float32Array
+  /** The audio as it would be stored for other players: original file bytes, or a WAV of the samples. */
+  source: { bytes: ArrayBuffer; type: string }
+}
+
+interface Loaded {
+  buffer: AudioBuffer
+  source?: { bytes: ArrayBuffer; type: string }
+}
+
+async function decodeBytes(bytes: ArrayBuffer, type: string): Promise<Loaded> {
+  // decodeAudioData takes ownership of the buffer it is given, so it gets a copy.
+  return { buffer: await audioContext().decodeAudioData(bytes.slice(0)), source: { bytes, type } }
 }
 
 function App() {
   const [settings, updateSettings] = useSettings()
+  const route = useRoute()
   const [screen, setScreen] = useState<Screen>('home')
   const [track, setTrack] = useState<Analysed | null>(null)
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
@@ -33,28 +54,41 @@ function App() {
   const [latency, setLatency] = useState(0)
   const offsetMs = resolveOffsetMs(settings, latency)
   const [fallbacks, setFallbacks] = useState<FallbackLevel[]>([])
+  const [chainInfo, setChainInfo] = useState<ChainInfo | null>(null)
+  const [chainUi, setChainUi] = useState<ChainUi | null>(null)
+  /** Chain features are on only once both the deployment and the code for it are known. */
+  const chain = chainInfo && chainUi ? { info: chainInfo, ui: chainUi } : null
+  /** Set while a paid play is in the game or waiting to be submitted. */
+  const [chainRun, setChainRun] = useState<ChainRun | null>(null)
+  /** What is being played; for a paid play this is the on-chain level, not the Home screen's track. */
+  const [stage, setStage] = useState<{ title: string; buffer: AudioBuffer; level: Level } | null>(null)
 
   useEffect(() => {
     loadEngine()
       .then(() => setVersion(engineVersion()))
       .catch((reason: unknown) => setError(`โหลด engine ไม่สำเร็จ: ${String(reason)}`))
     void loadFallbackLevels().then(setFallbacks)
+    void loadChainInfo().then(async (info) => {
+      if (!info) return
+      setChainUi(await import('./chain/ui'))
+      setChainInfo(info)
+    })
     // Fetch the game screen in the background so START is instant.
     void loadPlay()
   }, [])
 
-  const analyse = async (title: string, load: () => Promise<AudioBuffer>, forDifficulty: Difficulty) => {
+  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty) => {
     setError('')
     setLevel(null)
     setBusy('กำลังถอดรหัสเพลง…')
     try {
       await loadEngine()
-      const buffer = await load()
+      const { buffer, source } = await load()
       setBusy('กำลังสร้างโน้ต…')
       // Let the status paint before the synchronous analysis runs.
       await new Promise(requestAnimationFrame)
       const mono = toMono(buffer)
-      setTrack({ title, buffer, mono })
+      setTrack({ title, buffer, mono, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
       setLevel(buildLevel(mono, buffer.sampleRate, forDifficulty))
     } catch (reason) {
       setTrack(null)
@@ -76,37 +110,135 @@ function App() {
     }
   }
 
-  const start = async (autoPlay: boolean) => {
+  const begin = async (next: { title: string; buffer: AudioBuffer; level: Level }, autoPlay: boolean) => {
     await resumeAudio()
     // The latency is only known once the context is running.
     setLatency(reportedLatency())
+    setStage(next)
     setAuto(autoPlay)
     setPlayId((id) => id + 1)
     setScreen('play')
   }
 
-  if (screen === 'play' && track && level) {
-    return (
+  const start = async (autoPlay: boolean) => {
+    if (!track || !level) return
+    setChainRun(null)
+    await begin({ title: track.title, buffer: track.buffer, level }, autoPlay)
+  }
+
+  /** A paid play: everyone gets the creator's beatmap and audio from the server. */
+  const startChainRun = async (run: ChainRun) => {
+    setError('')
+    setBusy('กำลังโหลดด่าน…')
+    try {
+      // Resume inside the click that paid, before any awaited download.
+      await resumeAudio()
+      await loadEngine()
+      const [beatmap, audio] = await Promise.all([fetchBeatmap(run.hash), fetchAudio(run.hash)])
+      const buffer = await audioContext().decodeAudioData(audio)
+      setChainRun(run)
+      await begin({ title: run.title, buffer, level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash } }, false)
+    } catch (reason) {
+      setError(`โหลดด่านไม่ได้ (${reason instanceof Error ? reason.message : String(reason)}) ค่าเล่นที่จ่ายแล้วยังใช้ได้ กลับมาที่หน้าด่านเพื่อเล่น`)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const openLevel = (id: number) => {
+    setScreen('home')
+    navigate(`#/level/${id}`)
+  }
+
+  // The wallet provider wraps every screen, the game included: unmounting it would forget
+  // which account paid for the play.
+  const withChain = (content: ReactNode) => (chain ? <chain.ui.ChainProvider info={chain.info}>{content}</chain.ui.ChainProvider> : content)
+
+  let body
+  if (screen === 'play' && stage) {
+    return withChain(
       <Suspense fallback={<p className="busy loading-game">กำลังโหลดตัวเกม…</p>}>
         <Play
           key={playId}
-        title={track.title}
-        buffer={track.buffer}
+          title={stage.title}
+          buffer={stage.buffer}
+          level={stage.level}
+          settings={settings}
+          offsetMs={offsetMs}
+          auto={auto}
+          onDone={(outcome) => {
+            setResult(outcome)
+            setScreen('result')
+          }}
+          onQuit={() => setScreen('home')}
+        />
+      </Suspense>,
+    )
+  } else if (screen === 'calibrate') {
+    body = (
+      <Calibrate
+        settings={settings}
+        onSave={(next) => {
+          updateSettings({ offsetMs: next, calibrated: true })
+          setScreen('home')
+        }}
+        onBack={() => setScreen('home')}
+      />
+    )
+  } else if (screen === 'result' && stage && result) {
+    body = (
+      <Result
+        title={stage.title}
+        result={result}
+        offsetMs={offsetMs}
+        onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}
+        onRetry={() => start(auto)}
+        onHome={() => {
+          setScreen('home')
+          navigate('')
+        }}
+        chainSlot={chain && chainRun ? <chain.ui.SubmitPanel run={chainRun} result={result} onLevel={() => openLevel(chainRun.levelId)} /> : undefined}
+      />
+    )
+  } else if (chain && route.name === 'level') {
+    body = (
+      <>
+        {error && <p className="warn">{error}</p>}
+        <chain.ui.LevelPage key={route.id} levelId={route.id} debug={settings.debug} loading={busy} onPlay={startChainRun} />
+      </>
+    )
+  } else if (chain && route.name === 'levels') {
+    body = <chain.ui.LevelList onOpen={openLevel} />
+  } else if (chain && route.name === 'creator') {
+    body = <chain.ui.CreatorPage onOpen={openLevel} />
+  } else {
+    body = (
+      <Home
+        track={track}
         level={level}
+        difficulty={difficulty}
+        busy={busy}
+        error={error}
         settings={settings}
         offsetMs={offsetMs}
-        auto={auto}
-        onDone={(outcome) => {
-          setResult(outcome)
-          setScreen('result')
-        }}
-        onQuit={() => setScreen('home')}
-        />
-      </Suspense>
+        onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), async () => decodeBytes(await file.arrayBuffer(), file.type || 'audio/mpeg'), difficulty)}
+        onDemo={() => analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)}
+        fallbacks={fallbacks}
+        onFallback={(entry) => analyse(entry.title, async () => decodeBytes(await fetchFallbackAudio(entry), 'audio/mpeg'), difficulty)}
+        onDifficulty={changeDifficulty}
+        onStart={start}
+        onCalibrate={() => setScreen('calibrate')}
+        onSettings={updateSettings}
+        chainSlot={
+          chain && track && level ? (
+            <chain.ui.MintPanel key={level.hash} title={track.title} hash={level.hash} beatmap={level.beatmap} audio={track.source} onMinted={openLevel} />
+          ) : undefined
+        }
+      />
     )
   }
 
-  return (
+  const page = (
     <div className="shell">
       <header className="marquee">
         <h1>
@@ -114,54 +246,22 @@ function App() {
         </h1>
         <p>พิมพ์ · แต่งเพลง · เล่น · mint</p>
       </header>
-
-      <main>
-        {screen === 'calibrate' && (
-          <Calibrate
-            settings={settings}
-            onSave={(offsetMs) => {
-              updateSettings({ offsetMs, calibrated: true })
-              setScreen('home')
-            }}
-            onBack={() => setScreen('home')}
-          />
-        )}
-        {screen === 'result' && track && result && (
-          <Result
-            title={track.title}
-            result={result}
-            offsetMs={offsetMs}
-            onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}
-            onRetry={() => start(auto)}
-            onHome={() => setScreen('home')}
-          />
-        )}
-        {screen === 'home' && (
-          <Home
-            track={track}
-            level={level}
-            difficulty={difficulty}
-            busy={busy}
-            error={error}
-            settings={settings}
-            offsetMs={offsetMs}
-            onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), () => decodeFile(file), difficulty)}
-            onDemo={() => analyse('Demo Loop 124', renderDemoTrack, difficulty)}
-            fallbacks={fallbacks}
-            onFallback={(entry) =>
-              analyse(entry.title, async () => audioContext().decodeAudioData(await fetchFallbackAudio(entry)), difficulty)
-            }
-            onDifficulty={changeDifficulty}
-            onStart={start}
-            onCalibrate={() => setScreen('calibrate')}
-            onSettings={updateSettings}
-          />
-        )}
-      </main>
-
-      <footer className="foot">engine {version || '…'} · KUB Testnet 25925</footer>
+      {chain && (
+        <chain.ui.WalletBar
+          onNavigate={(hash) => {
+            setScreen('home')
+            navigate(hash)
+          }}
+        />
+      )}
+      <main>{body}</main>
+      <footer className="foot">
+        engine {version || '…'} · {chain ? `chain ${chain.info.chainId}` : 'ไม่ได้เชื่อม chain'}
+      </footer>
     </div>
   )
+
+  return withChain(page)
 }
 
 export default App
