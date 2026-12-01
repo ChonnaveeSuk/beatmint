@@ -1176,3 +1176,220 @@ html.playing body {
 .shell-wide .marquee p {
   display: none;
 }
+
+/* ---------------------------------------------------------------- making a level */
+
+.forge-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 12px 0;
+  padding: 0;
+  font-size: 13px;
+}
+
+.forge-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+
+.forge-dot {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid currentColor;
+  font-family: var(--display);
+  font-size: 9px;
+}
+
+.forge-steps .forge-done {
+  color: var(--green, #7dff5a);
+}
+
+.forge-steps .forge-active {
+  color: var(--yellow);
+  font-weight: 700;
+}
+
+.forge-steps .forge-active .forge-dot {
+  animation: forge-blink 0.9s steps(2) infinite;
+}
+
+@keyframes forge-blink {
+  50% {
+    background: var(--yellow);
+    color: var(--bg);
+  }
+}
+
+.forge-desk {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+  background: #0b0820;
+  border: 2px solid var(--panel-edge);
+}
+
+.forge-deck {
+  position: relative;
+  width: 112px;
+  height: 112px;
+}
+
+.forge-record {
+  position: absolute;
+  inset: 6px 22px 22px 6px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--pink) 0 16%, #05030f 17% 20%, transparent 21%),
+    repeating-radial-gradient(circle, #1b1640 0 2px, #05030f 2px 5px);
+  box-shadow: 0 0 0 2px var(--panel-edge);
+}
+
+/* A notch on the label, so the spin is visible. */
+.forge-record::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 37%;
+  width: 3px;
+  height: 9px;
+  background: var(--ink);
+}
+
+.forge-deck.spinning .forge-record {
+  animation: forge-spin 1.8s linear infinite;
+}
+
+.forge-arm {
+  position: absolute;
+  right: 14px;
+  top: 4px;
+  width: 4px;
+  height: 52px;
+  background: var(--dim);
+  transform-origin: top center;
+  transform: rotate(-4deg);
+  transition: transform 0.5s;
+}
+
+.forge-deck.spinning .forge-arm {
+  transform: rotate(22deg);
+}
+
+.forge-eq {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  display: flex;
+  gap: 4px;
+  align-items: flex-end;
+  height: 18px;
+}
+
+.forge-eq i {
+  flex: 1;
+  height: 100%;
+  transform-origin: bottom;
+  transform: scaleY(0.25);
+  animation: forge-eq 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes forge-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes forge-eq {
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.forge-line {
+  margin: 0 0 8px;
+}
+
+.forge-prompt {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--cyan);
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.forge-prompt .eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--body);
+}
+
+.forge-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--cyan);
+  animation: forge-blink-caret 0.7s steps(2) infinite;
+}
+
+@keyframes forge-blink-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.forge-clock {
+  margin: 0;
+  color: var(--dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview {
+  margin: 14px 0 0;
+}
+
+.preview canvas {
+  display: block;
+  width: 100%;
+  height: 120px;
+  background: #0b0820;
+  border: 2px solid var(--panel-edge);
+}
+
+.preview figcaption {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 480px) {
+  .forge-desk {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forge-deck.spinning .forge-record,
+  .forge-eq i,
+  .forge-caret,
+  .forge-steps .forge-active .forge-dot {
+    animation: none;
+  }
+  .forge-eq i {
+    transform: scaleY(0.6);
+  }
+}

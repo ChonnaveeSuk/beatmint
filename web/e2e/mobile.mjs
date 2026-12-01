@@ -16,7 +16,6 @@ const stats = (values) => {
   const sorted = [...values].sort((a, b) => a - b)
   return { n: sorted.length, median: sorted[sorted.length >> 1] ?? 0, max: sorted[sorted.length - 1] ?? 0 }
 }
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
 const pageErrors = []

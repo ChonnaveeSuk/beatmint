@@ -5,6 +5,7 @@ import type { FallbackLevel } from '../fallback'
 import type { Settings } from '../settings'
 import { formatMs } from '../game/timing'
 import { MAX_PROMPT_CHARS } from '../songs'
+import { type ForgeState, ForgeSteps, ForgeWait, LevelPreview } from './Forge'
 
 export interface Track {
   title: string
@@ -16,8 +17,10 @@ interface Props {
   level: Level | null
   difficulty: Difficulty
   busy: string
-  /** Which step of making a level `busy` describes, when it is one the server reported. */
-  stage?: string
+  /** Set while a level is being made from a prompt, and kept once it is ready. */
+  forge?: ForgeState | null
+  /** The song's samples, for the preview. */
+  samples?: Float32Array
   error: string
   settings: Settings
   /** Offset currently in force (calibrated, or the browser's reported output latency). */
@@ -124,11 +127,8 @@ export function Home(props: Props) {
             </div>
           </div>
         )}
-        {busy && (
-          <p className="busy" data-stage={props.stage}>
-            {busy}
-          </p>
-        )}
+        {busy && props.forge && props.forge.stage !== 'ready' ? <ForgeWait forge={props.forge} /> : busy && <p className="busy">{busy}</p>}
+        {!busy && props.forge?.stage === 'ready' && level && <ForgeSteps stage="ready" />}
         {error && <p className="warn">{error}</p>}
       </section>
 
@@ -173,6 +173,7 @@ export function Home(props: Props) {
             </div>
           </dl>
         )}
+        {level && props.samples && level.beatmap.notes.length > 0 && <LevelPreview key={level.hash} samples={props.samples} beatmap={level.beatmap} />}
         {level && <p className="hash">beatmap {level.hash.slice(0, 18)}…</p>}
         {level && level.beatmap.notes.length > 0 && props.chainSlot}
         {beatmap && beatmap.notes.length === 0 && <p className="warn">เพลงนี้ไม่พบจังหวะที่ชัดพอจะสร้างโน้ต ลองเพลงอื่น</p>}

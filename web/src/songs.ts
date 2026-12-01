@@ -15,6 +15,8 @@ export interface SongStatus {
   stage: 'planning' | 'composing'
   title?: string
   bpm?: number
+  /** What the music service is being asked for, as rewritten from the player's prompt. */
+  musicPrompt?: string
 }
 
 export interface GeneratedSong {

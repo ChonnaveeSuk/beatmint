@@ -6,6 +6,7 @@ import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } fr
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
 import { navigate, useRoute } from './route'
 import { Calibrate } from './screens/Calibrate'
+import type { ForgeState } from './screens/Forge'
 import { Home, type Track } from './screens/Home'
 import type { PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
@@ -47,7 +48,7 @@ function App() {
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
   const [level, setLevel] = useState<Level | null>(null)
   const [busy, setBusy] = useState('')
-  const [busyStage, setBusyStage] = useState<string | undefined>()
+  const [forge, setForge] = useState<ForgeState | null>(null)
   const [error, setError] = useState('')
   const [auto, setAuto] = useState(false)
   const [result, setResult] = useState<PlayResult | null>(null)
@@ -82,7 +83,9 @@ function App() {
     void loadPlay()
   }, [])
 
-  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty) => {
+  /** Returns whether a level came out of it. `fromPrompt` keeps the prompt flow's progress on screen. */
+  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty, fromPrompt = false): Promise<boolean> => {
+    if (!fromPrompt) setForge(null)
     setError('')
     setLevel(null)
     setBusy('กำลังถอดรหัสเพลง…')
@@ -95,9 +98,11 @@ function App() {
       const mono = toMono(buffer)
       setTrack({ title, buffer, mono, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
       setLevel(buildLevel(mono, buffer.sampleRate, forDifficulty))
+      return true
     } catch (reason) {
       setTrack(null)
       setError(`ใช้เพลงนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
+      return false
     } finally {
       setBusy('')
     }
@@ -107,22 +112,24 @@ function App() {
     setError('')
     setLevel(null)
     setBusy('กำลังส่งคำขอ…')
+    // Each stage below is entered when the server (or this browser) really starts it.
+    setForge({ stage: 'planning', since: performance.now() })
     let song
     try {
       song = await generateSong(prompt, (status) => {
-        setBusyStage(status.stage)
         setBusy(statusText(status))
+        setForge({ ...status, since: performance.now() })
       })
     } catch (reason) {
       setBusy('')
-      setBusyStage(undefined)
+      setForge(null)
       setError(`แต่งเพลงไม่สำเร็จ (${reason instanceof Error ? reason.message : String(reason)}) ลองใหม่ หรือใช้ไฟล์เพลง/ด่านสำรอง`)
       return
     }
     const { plan, audioUrl } = song
-    setBusyStage(undefined)
+    setForge({ stage: 'analysing', title: plan.title, bpm: plan.bpm, musicPrompt: plan.musicPrompt, since: performance.now() })
     setDifficulty(plan.difficulty)
-    await analyse(
+    const made = await analyse(
       plan.title,
       async () => {
         const response = await fetch(audioUrl)
@@ -130,7 +137,9 @@ function App() {
         return decodeBytes(await response.arrayBuffer(), response.headers.get('content-type') ?? 'audio/wav')
       },
       plan.difficulty,
+      true,
     )
+    setForge(made ? { stage: 'ready', title: plan.title, since: performance.now() } : null)
   }
 
   const changeDifficulty = (next: Difficulty) => {
@@ -259,7 +268,8 @@ function App() {
         level={level}
         difficulty={difficulty}
         busy={busy}
-        stage={busyStage}
+        forge={forge}
+        samples={track?.mono}
         error={error}
         settings={settings}
         offsetMs={offsetMs}

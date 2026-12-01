@@ -531,11 +531,11 @@ async fn post_song(
         }
         tokio::time::sleep(pause).await;
         let plan = ai::mock_plan(&prompt);
-        let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm });
+        let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm, "musicPrompt": plan.music_prompt });
         if events.send(song_event("status", composing)).await.is_err() {
             return;
         }
-        tokio::time::sleep(pause).await;
+        tokio::time::sleep(Duration::from_millis(state.config.mock_ai_compose_delay_ms)).await;
         let for_song = plan.clone();
         let saved = match tokio::task::spawn_blocking(move || ai::mock_song(&for_song)).await {
             Ok(wav) => state

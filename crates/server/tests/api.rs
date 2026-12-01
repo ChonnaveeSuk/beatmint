@@ -137,6 +137,7 @@ impl Harness {
                 relayer_max_tx_per_minute_total: 600,
                 relayer_low_balance_wei: alloy_primitives::U256::ZERO,
                 mock_ai_delay_ms: 0,
+                mock_ai_compose_delay_ms: 0,
                 chain: with_chain.then_some(chain),
             },
             store: Store::new(dir),
@@ -565,6 +566,13 @@ async fn a_prompt_becomes_a_song_with_each_stage_reported() {
     assert_eq!(names, ["status", "status", "done"]);
     assert_eq!(stream[0].1["stage"], "planning");
     assert_eq!(stream[1].1["stage"], "composing");
+    assert!(
+        stream[1].1["musicPrompt"]
+            .as_str()
+            .unwrap()
+            .contains("fast edm night drive"),
+        "the composing stage shows what the music service was asked for"
+    );
     let done = &stream[2].1;
     assert_eq!(done["cached"], false);
     assert_eq!(done["plan"]["title"], "fast edm night drive");
