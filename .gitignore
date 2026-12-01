@@ -22,3 +22,6 @@ data/
 
 # benchmark songs (copyrighted audio, never commit)
 fixtures/dtx/
+
+# browser test artifacts
+.playwright-mcp/

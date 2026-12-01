@@ -1,0 +1,99 @@
+import { timingStats } from '../game/timing'
+import { type Settings, clampOffset } from '../settings'
+import { formatMs } from '../game/timing'
+import type { PlayResult } from './Play'
+
+interface Props {
+  title: string
+  result: PlayResult
+  settings: Settings
+  onApplyOffset: (offsetMs: number) => void
+  onRetry: () => void
+  onHome: () => void
+}
+
+const BIN_MS = 15
+const BINS = 18 // covers −135..+135 ms
+
+export function Result({ title, result, settings, onApplyOffset, onRetry, onHome }: Props) {
+  const { summary, hits } = result
+  const stats = timingStats(hits.map((h) => h.deltaMs))
+  const bins = new Array<number>(BINS).fill(0)
+  for (const hit of hits) {
+    bins[Math.max(0, Math.min(BINS - 1, Math.floor((hit.deltaMs + 135) / BIN_MS)))]++
+  }
+  const tallest = Math.max(1, ...bins)
+  const suggested = clampOffset(settings.offsetMs + stats.meanMs)
+  const worthAdjusting = stats.count >= 20 && Math.abs(stats.meanMs) >= 8
+
+  return (
+    <section className="panel result">
+      <p className="eyebrow">{title}</p>
+      <div className="result-top">
+        <div className={`rank rank-${summary.rank}`}>{summary.rank}</div>
+        <div>
+          <div className="score">{String(summary.score).padStart(7, '0')}</div>
+          <div className="sub">
+            ACC {(summary.accuracyBp / 100).toFixed(2)}% · MAX COMBO {summary.maxCombo}
+          </div>
+        </div>
+      </div>
+
+      <ul className="tally">
+        <li className="grade-0">
+          <b>{summary.perfect}</b>PERFECT
+        </li>
+        <li className="grade-1">
+          <b>{summary.great}</b>GREAT
+        </li>
+        <li className="grade-2">
+          <b>{summary.good}</b>GOOD
+        </li>
+        <li className="grade-3">
+          <b>{summary.miss}</b>MISS
+        </li>
+      </ul>
+
+      <div className="timing">
+        <h3>TIMING</h3>
+        {stats.count === 0 ? (
+          <p className="hint">ไม่มีโน้ตที่กดโดน จึงยังวัดจังหวะไม่ได้</p>
+        ) : (
+          <>
+            <div className="histogram" role="img" aria-label="distribution of hit timing error">
+              {bins.map((count, index) => (
+                <i
+                  key={index}
+                  className={Math.abs((index - BINS / 2 + 0.5) * BIN_MS) <= 45 ? 'in-perfect' : ''}
+                  style={{ height: `${(count / tallest) * 100}%` }}
+                />
+              ))}
+            </div>
+            <div className="histogram-axis">
+              <span>เร็ว −135</span>
+              <span>0</span>
+              <span>+135 ช้า</span>
+            </div>
+            <p>
+              เฉลี่ย <b>{formatMs(stats.meanMs)}</b> · แกว่ง ±{stats.spreadMs.toFixed(1)} ms · เร็ว {stats.early} / ช้า {stats.late}
+            </p>
+            {worthAdjusting && (
+              <button type="button" className="btn btn-small" onClick={() => onApplyOffset(suggested)}>
+                ปรับ offset เป็น {formatMs(suggested)}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="row">
+        <button type="button" className="btn btn-primary" onClick={onRetry}>
+          เล่นอีกรอบ
+        </button>
+        <button type="button" className="btn" onClick={onHome}>
+          เลือกเพลงใหม่
+        </button>
+      </div>
+    </section>
+  )
+}

@@ -91,7 +91,7 @@ pub fn parse(text: &str) -> Chart {
                 .filter(|c| c.is_ascii_alphanumeric())
                 .collect();
             let slots = data.len() / 2;
-            for (slot, pair) in data.chunks_exact(2).enumerate() {
+            for (slot, pair) in data.as_chunks::<2>().0.iter().enumerate() {
                 let value: String = pair.iter().collect();
                 if value != "00" {
                     objects.push(Object {

@@ -1,26 +1,138 @@
 import { useEffect, useState } from 'react'
-import init, { engineVersion } from './engine-wasm/beatmint_engine'
+import { decodeFile, renderDemoTrack, resumeAudio, toMono } from './audio'
+import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
+import { Calibrate } from './screens/Calibrate'
+import { Home, type Track } from './screens/Home'
+import { Play, type PlayResult } from './screens/Play'
+import { Result } from './screens/Result'
+import { useSettings } from './settings'
 
-// Phase 1 smoke screen: proves the WASM engine and the server are both reachable.
+type Screen = 'home' | 'play' | 'result' | 'calibrate'
+
+interface Analysed extends Track {
+  mono: Float32Array
+}
+
 function App() {
-  const [engine, setEngine] = useState('loading…')
-  const [server, setServer] = useState('checking…')
+  const [settings, updateSettings] = useSettings()
+  const [screen, setScreen] = useState<Screen>('home')
+  const [track, setTrack] = useState<Analysed | null>(null)
+  const [difficulty, setDifficulty] = useState<Difficulty>('normal')
+  const [level, setLevel] = useState<Level | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [auto, setAuto] = useState(false)
+  const [result, setResult] = useState<PlayResult | null>(null)
+  const [playId, setPlayId] = useState(0)
+  const [version, setVersion] = useState('')
 
   useEffect(() => {
-    init()
-      .then(() => setEngine(engineVersion()))
-      .catch((e: unknown) => setEngine(`failed: ${String(e)}`))
-    fetch('/api/health')
-      .then(async (r) => setServer(r.ok ? await r.text() : `HTTP ${r.status}`))
-      .catch(() => setServer('offline'))
+    loadEngine()
+      .then(() => setVersion(engineVersion()))
+      .catch((reason: unknown) => setError(`โหลด engine ไม่สำเร็จ: ${String(reason)}`))
   }, [])
 
+  const analyse = async (title: string, load: () => Promise<AudioBuffer>, forDifficulty: Difficulty) => {
+    setError('')
+    setLevel(null)
+    setBusy('กำลังถอดรหัสเพลง…')
+    try {
+      await loadEngine()
+      const buffer = await load()
+      setBusy('กำลังสร้างโน้ต…')
+      // Let the status paint before the synchronous analysis runs.
+      await new Promise(requestAnimationFrame)
+      const mono = toMono(buffer)
+      setTrack({ title, buffer, mono })
+      setLevel(buildLevel(mono, buffer.sampleRate, forDifficulty))
+    } catch (reason) {
+      setTrack(null)
+      setError(`อ่านไฟล์เพลงนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const changeDifficulty = (next: Difficulty) => {
+    setDifficulty(next)
+    if (track) setLevel(buildLevel(track.mono, track.buffer.sampleRate, next))
+  }
+
+  const start = async (autoPlay: boolean) => {
+    await resumeAudio()
+    setAuto(autoPlay)
+    setPlayId((id) => id + 1)
+    setScreen('play')
+  }
+
+  if (screen === 'play' && track && level) {
+    return (
+      <Play
+        key={playId}
+        title={track.title}
+        buffer={track.buffer}
+        level={level}
+        settings={settings}
+        auto={auto}
+        onDone={(outcome) => {
+          setResult(outcome)
+          setScreen('result')
+        }}
+        onQuit={() => setScreen('home')}
+      />
+    )
+  }
+
   return (
-    <main>
-      <h1>BeatMint</h1>
-      <p>engine (wasm): {engine}</p>
-      <p>server: {server}</p>
-    </main>
+    <div className="shell">
+      <header className="marquee">
+        <h1>
+          BEAT<span>MINT</span>
+        </h1>
+        <p>พิมพ์ · แต่งเพลง · เล่น · mint</p>
+      </header>
+
+      <main>
+        {screen === 'calibrate' && (
+          <Calibrate
+            settings={settings}
+            onSave={(offsetMs) => {
+              updateSettings({ offsetMs })
+              setScreen('home')
+            }}
+            onBack={() => setScreen('home')}
+          />
+        )}
+        {screen === 'result' && track && result && (
+          <Result
+            title={track.title}
+            result={result}
+            settings={settings}
+            onApplyOffset={(offsetMs) => updateSettings({ offsetMs })}
+            onRetry={() => start(auto)}
+            onHome={() => setScreen('home')}
+          />
+        )}
+        {screen === 'home' && (
+          <Home
+            track={track}
+            level={level}
+            difficulty={difficulty}
+            busy={busy}
+            error={error}
+            settings={settings}
+            onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), () => decodeFile(file), difficulty)}
+            onDemo={() => analyse('Demo Loop 124', renderDemoTrack, difficulty)}
+            onDifficulty={changeDifficulty}
+            onStart={start}
+            onCalibrate={() => setScreen('calibrate')}
+            onSettings={updateSettings}
+          />
+        )}
+      </main>
+
+      <footer className="foot">engine {version || '…'} · KUB Testnet 25925</footer>
+    </div>
   )
 }
 

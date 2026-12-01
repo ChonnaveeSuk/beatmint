@@ -178,17 +178,8 @@ fn report(songs: &[Song]) {
     let params = OnsetParams::default();
     println!("Onsets vs drum chart, tolerance ±{TOLERANCE_MS:.0} ms. Parameters: {params:?}\n");
     println!(
-        "{:<28} {:>6} {:>7} {:>6} {:>6} {:>6} {:>8} {:>9} {:>9}  {}",
-        "song",
-        "drums",
-        "onsets",
-        "prec",
-        "recall",
-        "F1",
-        "hard F1",
-        "our BPM",
-        "chart BPM",
-        "tempo"
+        "{:<28} {:>6} {:>7} {:>6} {:>6} {:>6} {:>8} {:>9} {:>9}  tempo",
+        "song", "drums", "onsets", "prec", "recall", "F1", "hard F1", "our BPM", "chart BPM",
     );
     let mut totals = Match::default();
     let mut f1_sum = 0.0;

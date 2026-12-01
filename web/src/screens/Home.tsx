@@ -1,0 +1,177 @@
+import { useRef, useState } from 'react'
+import { DIFFICULTIES, type Difficulty, type Level } from '../engine'
+import { LANE_KEYS } from '../game/stage'
+import type { Settings } from '../settings'
+import { formatMs } from '../game/timing'
+
+export interface Track {
+  title: string
+  buffer: AudioBuffer
+}
+
+interface Props {
+  track: Track | null
+  level: Level | null
+  difficulty: Difficulty
+  busy: string
+  error: string
+  settings: Settings
+  onFile: (file: File) => void
+  onDemo: () => void
+  onDifficulty: (difficulty: Difficulty) => void
+  onStart: (auto: boolean) => void
+  onCalibrate: () => void
+  onSettings: (change: Partial<Settings>) => void
+}
+
+export function Home(props: Props) {
+  const { track, level, difficulty, busy, error, settings } = props
+  const input = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const beatmap = level?.beatmap
+  const seconds = beatmap ? beatmap.durationMs / 1000 : 0
+
+  return (
+    <div className="home">
+      <section className="panel">
+        <h2>
+          <span className="step">1</span> ใส่เพลง
+        </h2>
+        <div
+          className={`slot ${dragging ? 'slot-over' : ''}`}
+          onDragOver={(event) => {
+            event.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault()
+            setDragging(false)
+            const file = event.dataTransfer.files[0]
+            if (file) props.onFile(file)
+          }}
+        >
+          <p>{track ? track.title : 'ลากไฟล์เพลงมาวาง (mp3, wav, m4a, ogg)'}</p>
+          <div className="row">
+            <button type="button" className="btn" onClick={() => input.current?.click()} disabled={!!busy}>
+              เลือกไฟล์
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={props.onDemo} disabled={!!busy}>
+              ใช้เพลงตัวอย่าง
+            </button>
+          </div>
+          <input
+            ref={input}
+            type="file"
+            accept="audio/*"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) props.onFile(file)
+              event.target.value = ''
+            }}
+          />
+        </div>
+        {busy && <p className="busy">{busy}</p>}
+        {error && <p className="warn">{error}</p>}
+      </section>
+
+      <section className="panel">
+        <h2>
+          <span className="step">2</span> ความยาก
+        </h2>
+        <div className="segmented" role="radiogroup" aria-label="difficulty">
+          {DIFFICULTIES.map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={value === difficulty}
+              className={value === difficulty ? 'on' : ''}
+              onClick={() => props.onDifficulty(value)}
+              disabled={!!busy}
+            >
+              {value.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        {beatmap && (
+          <dl className="stats">
+            <div>
+              <dt>BPM</dt>
+              <dd>{beatmap.bpmX100 ? (beatmap.bpmX100 / 100).toFixed(1) : '—'}</dd>
+            </div>
+            <div>
+              <dt>NOTES</dt>
+              <dd>{beatmap.notes.length}</dd>
+            </div>
+            <div>
+              <dt>NOTES/S</dt>
+              <dd>{seconds ? (beatmap.notes.length / seconds).toFixed(1) : '—'}</dd>
+            </div>
+            <div>
+              <dt>LENGTH</dt>
+              <dd>
+                {Math.floor(seconds / 60)}:{String(Math.floor(seconds % 60)).padStart(2, '0')}
+              </dd>
+            </div>
+          </dl>
+        )}
+        {level && <p className="hash">beatmap {level.hash.slice(0, 18)}…</p>}
+        {beatmap && beatmap.notes.length === 0 && <p className="warn">เพลงนี้ไม่พบจังหวะที่ชัดพอจะสร้างโน้ต ลองเพลงอื่น</p>}
+      </section>
+
+      <section className="panel start-panel">
+        <div className="keys" aria-hidden="true">
+          {LANE_KEYS.map((key, lane) => (
+            <kbd key={key} className={`lane-${lane}`}>
+              {key}
+            </kbd>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary btn-start"
+          onClick={() => props.onStart(false)}
+          disabled={!level || level.beatmap.notes.length === 0 || !!busy}
+        >
+          START
+        </button>
+        {settings.debug && (
+          <button type="button" className="btn btn-small btn-ghost" onClick={() => props.onStart(true)} disabled={!level || !!busy}>
+            AUTO PLAY
+          </button>
+        )}
+      </section>
+
+      <section className="panel options">
+        <h2>ตั้งค่า</h2>
+        <div className="option">
+          <span>
+            Audio offset <b>{formatMs(settings.offsetMs)}</b>
+          </span>
+          <button type="button" className="btn btn-small" onClick={props.onCalibrate}>
+            CALIBRATE
+          </button>
+        </div>
+        <label className="option">
+          <span>
+            ความเร็วโน้ต <b>{(settings.travelMs / 1000).toFixed(1)} วิ</b>
+          </span>
+          <input
+            type="range"
+            min={600}
+            max={2000}
+            step={100}
+            value={settings.travelMs}
+            onChange={(event) => props.onSettings({ travelMs: Number(event.target.value) })}
+          />
+        </label>
+        <label className="option">
+          <span>โหมด debug (แสดง timing error ของทุก hit)</span>
+          <input type="checkbox" checked={settings.debug} onChange={(event) => props.onSettings({ debug: event.target.checked })} />
+        </label>
+      </section>
+    </div>
+  )
+}

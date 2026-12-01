@@ -29,6 +29,7 @@ test-contracts:
     cd contracts && forge test
 
 test-web: build-wasm
+    pnpm --filter web test
     pnpm --filter web build
 
 # Score onset detection against DTXMania drum charts in fixtures/dtx/ (add --sweep to grid-search parameters)
