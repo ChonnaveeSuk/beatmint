@@ -3,17 +3,30 @@ import { useCallback, useState } from 'react'
 export interface Settings {
   /** Subtracted from the audio clock before judging and drawing. Positive = the player hears/presses late. */
   offsetMs: number
+  /** False until the player calibrates or sets the offset; until then the browser's reported output latency is used. */
+  calibrated: boolean
   /** Time a note takes to fall from the top of the lane to the hit line. */
   travelMs: number
   /** Shows per-hit timing error while playing. */
   debug: boolean
 }
 
-export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, travelMs: 1100, debug: false }
+export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false }
 const STORAGE_KEY = 'beatmint.settings.v1'
 
 export function clampOffset(ms: number): number {
   return Math.max(-300, Math.min(300, Math.round(ms)))
+}
+
+/**
+ * The offset actually applied. Sound scheduled at audio time T is heard `outputLatency`
+ * later, so an uncalibrated player would otherwise be judged late by that much
+ * (10-40 ms on wired output, 150 ms or more on Bluetooth).
+ */
+export function resolveOffsetMs(settings: Settings, reportedLatencySeconds: number | undefined): number {
+  if (settings.calibrated) return settings.offsetMs
+  const latency = Number.isFinite(reportedLatencySeconds) ? (reportedLatencySeconds as number) : 0
+  return clampOffset(Math.max(0, latency) * 1000)
 }
 
 export function parseSettings(raw: string | null): Settings {
@@ -24,6 +37,7 @@ export function parseSettings(raw: string | null): Settings {
       offsetMs: typeof saved.offsetMs === 'number' ? clampOffset(saved.offsetMs) : DEFAULT_SETTINGS.offsetMs,
       travelMs: typeof saved.travelMs === 'number' ? Math.max(500, Math.min(2500, saved.travelMs)) : DEFAULT_SETTINGS.travelMs,
       debug: saved.debug === true,
+      calibrated: saved.calibrated === true || (saved.calibrated === undefined && typeof saved.offsetMs === 'number' && saved.offsetMs !== 0),
     }
   } catch {
     return DEFAULT_SETTINGS

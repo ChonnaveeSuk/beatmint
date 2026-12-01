@@ -16,6 +16,8 @@ interface Props {
   busy: string
   error: string
   settings: Settings
+  /** Offset currently in force (calibrated, or the browser's reported output latency). */
+  offsetMs: number
   onFile: (file: File) => void
   onDemo: () => void
   onDifficulty: (difficulty: Difficulty) => void
@@ -148,7 +150,8 @@ export function Home(props: Props) {
         <h2>ตั้งค่า</h2>
         <div className="option">
           <span>
-            Audio offset <b>{formatMs(settings.offsetMs)}</b>
+            Audio offset <b>{formatMs(props.offsetMs)}</b>
+            {settings.calibrated ? '' : ' (อัตโนมัติ ยังไม่ได้ calibrate)'}
           </span>
           <button type="button" className="btn btn-small" onClick={props.onCalibrate}>
             CALIBRATE

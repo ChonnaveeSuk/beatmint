@@ -16,6 +16,8 @@ interface Run {
   /** AudioContext time of the first measured beat, in seconds. */
   firstBeatAt: number
   taps: number[]
+  /** Scheduled metronome clicks, so they can be silenced when the screen closes. */
+  clicks: OscillatorNode[]
 }
 
 interface Props {
@@ -33,9 +35,24 @@ export function Calibrate({ settings, onSave, onBack }: Props) {
   const run = useRef<Run | null>(null)
   const pulse = useRef<HTMLDivElement>(null)
 
+  const stopClicks = () => {
+    for (const osc of run.current?.clicks ?? []) {
+      try {
+        osc.stop()
+      } catch {
+        // already finished
+      }
+      osc.disconnect()
+    }
+  }
+  // Leaving mid-run must not leave the metronome ticking over the next screen.
+  useEffect(() => stopClicks, [])
+
   const start = async () => {
     const context = await resumeAudio()
+    stopClicks()
     const firstClickAt = context.currentTime + 0.6
+    const clicks: OscillatorNode[] = []
     for (let i = 0; i < COUNT_IN + MEASURED; i++) {
       const at = firstClickAt + (i * PERIOD_MS) / 1000
       const osc = context.createOscillator()
@@ -46,8 +63,9 @@ export function Calibrate({ settings, onSave, onBack }: Props) {
       osc.connect(gain).connect(context.destination)
       osc.start(at)
       osc.stop(at + 0.08)
+      clicks.push(osc)
     }
-    run.current = { context, firstBeatAt: firstClickAt + (COUNT_IN * PERIOD_MS) / 1000, taps: [] }
+    run.current = { context, firstBeatAt: firstClickAt + (COUNT_IN * PERIOD_MS) / 1000, taps: [], clicks }
     setTapCount(0)
     setResult(null)
     setBeat(-COUNT_IN)
@@ -157,7 +175,7 @@ export function Calibrate({ settings, onSave, onBack }: Props) {
           กลับ
         </button>
       </div>
-      <p className="hint">ค่าที่ใช้อยู่ตอนนี้: {formatMs(settings.offsetMs)} · ค่าบวกหมายถึงคุณได้ยินเสียงช้ากว่านาฬิกาของเกม</p>
+      <p className="hint">ค่าที่ใช้อยู่ตอนนี้: {settings.calibrated ? formatMs(settings.offsetMs) : 'อัตโนมัติจากเบราว์เซอร์'} · ค่าบวกหมายถึงคุณได้ยินเสียงช้ากว่านาฬิกาของเกม</p>
     </section>
   )
 }

@@ -16,14 +16,24 @@ export async function decodeFile(file: File): Promise<AudioBuffer> {
   return audioContext().decodeAudioData(await file.arrayBuffer())
 }
 
-/** Averages all channels into one, which is what the engine analyses. */
-export function toMono(buffer: AudioBuffer): Float32Array {
-  const mono = new Float32Array(buffer.length)
-  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-    const data = buffer.getChannelData(channel)
-    for (let i = 0; i < data.length; i++) mono[i] += data[i] / buffer.numberOfChannels
+/** Output latency the browser reports, in seconds (0 when it reports none). */
+export function reportedLatency(): number {
+  const context = audioContext()
+  return context.outputLatency || context.baseLatency || 0
+}
+
+/** Averages channels into one, which is what the engine analyses. */
+export function mixToMono(channels: Float32Array[]): Float32Array {
+  const length = channels[0]?.length ?? 0
+  const mono = new Float32Array(length)
+  for (const data of channels) {
+    for (let i = 0; i < length; i++) mono[i] += data[i] / channels.length
   }
   return mono
+}
+
+export function toMono(buffer: AudioBuffer): Float32Array {
+  return mixToMono(Array.from({ length: buffer.numberOfChannels }, (_, channel) => buffer.getChannelData(channel)))
 }
 
 /** A short synthesised drum-and-bass loop, so the game can be tried without a file. */

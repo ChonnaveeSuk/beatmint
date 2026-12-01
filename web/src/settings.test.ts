@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, clampOffset, parseSettings } from './settings'
+import { DEFAULT_SETTINGS, clampOffset, parseSettings, resolveOffsetMs } from './settings'
 
 describe('parseSettings', () => {
   it('falls back to defaults for missing or broken data', () => {
@@ -8,8 +8,8 @@ describe('parseSettings', () => {
   })
 
   it('keeps valid values and clamps out-of-range ones', () => {
-    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, travelMs: 900, debug: true })
-    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, travelMs: 500, debug: false })
+    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true })
+    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false })
   })
 
   it('ignores fields of the wrong type', () => {
@@ -21,5 +21,29 @@ describe('clampOffset', () => {
   it('rounds and limits to ±300 ms', () => {
     expect(clampOffset(12.6)).toBe(13)
     expect(clampOffset(-450)).toBe(-300)
+  })
+})
+
+describe('resolveOffsetMs', () => {
+  it('uses the reported output latency until the player has calibrated', () => {
+    expect(resolveOffsetMs(DEFAULT_SETTINGS, 0.0427)).toBe(43)
+    expect(resolveOffsetMs(DEFAULT_SETTINGS, 0.18)).toBe(180)
+  })
+
+  it('uses the calibrated value as-is, because calibration already includes output latency', () => {
+    const calibrated = { ...DEFAULT_SETTINGS, offsetMs: 61, calibrated: true }
+    expect(resolveOffsetMs(calibrated, 0.18)).toBe(61)
+    expect(resolveOffsetMs({ ...calibrated, offsetMs: 0 }, 0.18)).toBe(0)
+  })
+
+  it('falls back to zero when the browser reports nothing usable', () => {
+    expect(resolveOffsetMs(DEFAULT_SETTINGS, undefined)).toBe(0)
+    expect(resolveOffsetMs(DEFAULT_SETTINGS, Number.NaN)).toBe(0)
+    expect(resolveOffsetMs(DEFAULT_SETTINGS, -1)).toBe(0)
+  })
+
+  it('treats a saved explicit calibrated flag as authoritative', () => {
+    expect(parseSettings('{"offsetMs":0,"calibrated":true}').calibrated).toBe(true)
+    expect(parseSettings('{"offsetMs":0}').calibrated).toBe(false)
   })
 })

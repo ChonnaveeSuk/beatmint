@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { audioContext } from '../audio'
 import { type Level, LiveJudge, type Summary } from '../engine'
+import { PauseGuard } from '../game/pause'
 import { SongClock } from '../game/clock'
 import { GRADE_LABELS, LANE_KEYS, Stage } from '../game/stage'
 import { formatMs, timingStats } from '../game/timing'
@@ -9,6 +10,7 @@ import type { Settings } from '../settings'
 const KEY_LANES: Record<string, number> = { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3 }
 const LEAD_IN_MS = 2500
 const TAIL_MS = 700
+const MISS_GRADE = 3
 
 export interface HitRecord {
   lane: number
@@ -28,13 +30,15 @@ interface Props {
   buffer: AudioBuffer
   level: Level
   settings: Settings
+  /** Offset to apply, already resolved from calibration or the reported output latency. */
+  offsetMs: number
   /** Plays every note perfectly; for checking the pipeline and for attract mode. */
   auto: boolean
   onDone: (result: PlayResult) => void
   onQuit: () => void
 }
 
-export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: Props) {
+export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, onQuit }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const callbacks = useRef({ onDone, onQuit })
   useEffect(() => {
@@ -44,6 +48,8 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
   const [allDeltas, setAllDeltas] = useState<number[]>([])
   const [renderer, setRenderer] = useState('')
   const [error, setError] = useState('')
+  const [paused, setPaused] = useState(false)
+  const [clockStepMs, setClockStepMs] = useState(0)
 
   useEffect(() => {
     const element = host.current
@@ -60,13 +66,30 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
         setRenderer(stage.rendererName)
         const notes = level.beatmap.notes
         const judge = new LiveJudge(level.json)
-        const clock = new SongClock(audioContext())
+        const context = audioContext()
+        const clock = new SongClock(context)
         const hits: HitRecord[] = []
         const inputLog: PlayResult['inputLog'] = []
         let autoNext = 0
         let finished = false
 
-        const songNow = () => clock.nowMs() - settings.offsetMs
+        const songNow = () => clock.nowMs() - offsetMs
+
+        const guard = new PauseGuard({
+          isHidden: () => document.hidden,
+          suspendAudio: () => void context.suspend(),
+          resumeAudio: () => void context.resume(),
+          onChange: setPaused,
+        })
+        const onVisibility = () => guard.visibilityChanged()
+        const onBlur = () => guard.pause()
+        const onAudioState = () => {
+          if (context.state !== 'running' && !finished) guard.audioStopped()
+        }
+
+        // Largest jump of the audio clock between two frames: shows how coarse timestamps can be on this device.
+        let lastClock = context.currentTime
+        let largestStep = 0
 
         const press = (lane: number, tMs: number) => {
           inputLog.push({ tMs, lane })
@@ -74,12 +97,19 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
           const hit = judge.press(tMs, lane)
           if (!hit) return
           const record = { lane, grade: hit.grade, deltaMs: hit.deltaMs }
-          stage.hit(hit.note, hit.grade, tMs)
+          const note = hit.note
           hit.free()
+          if (record.grade === MISS_GRADE) {
+            // Pressed 136-200 ms early: the note is spent, and it is not a timing sample.
+            stage.miss(note, tMs)
+            return
+          }
+          stage.hit(note, record.grade, tMs)
           hits.push(record)
           if (settings.debug) {
             setRecent(hits.slice(-10).reverse())
             setAllDeltas(hits.map((h) => h.deltaMs))
+            setClockStepMs(largestStep)
           }
         }
 
@@ -88,18 +118,31 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
             callbacks.current.onQuit()
             return
           }
+          if (event.repeat || finished) return
+          // The key that un-pauses must not also count as a press.
+          if (guard.resume()) {
+            event.preventDefault()
+            return
+          }
           const lane = KEY_LANES[event.code]
-          if (lane === undefined || event.repeat || finished) return
+          // Leave browser shortcuts such as Ctrl+D alone.
+          if (lane === undefined || event.ctrlKey || event.metaKey || event.altKey) return
           event.preventDefault()
           press(lane, Math.round(songNow()))
         }
         const onPointerDown = (event: PointerEvent) => {
+          if (finished || guard.resume()) return
           const lane = stage.laneAt(event.clientX - element.getBoundingClientRect().left)
-          if (lane !== undefined && !finished) press(lane, Math.round(songNow()))
+          if (lane !== undefined) press(lane, Math.round(songNow()))
         }
 
         stage.onFrame(() => {
           if (finished) return
+          const clockNow = context.currentTime
+          if (clockNow !== lastClock) {
+            if (!guard.paused) largestStep = Math.max(largestStep, (clockNow - lastClock) * 1000)
+            lastClock = clockNow
+          }
           const now = songNow()
           if (auto) {
             while (autoNext < notes.length && notes[autoNext].tMs <= now) {
@@ -119,13 +162,21 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
         })
 
         window.addEventListener('keydown', onKeyDown)
+        window.addEventListener('blur', onBlur)
+        document.addEventListener('visibilitychange', onVisibility)
+        context.addEventListener('statechange', onAudioState)
         element.addEventListener('pointerdown', onPointerDown)
         clock.start(buffer, LEAD_IN_MS)
 
         cleanup = () => {
           window.removeEventListener('keydown', onKeyDown)
+          window.removeEventListener('blur', onBlur)
+          document.removeEventListener('visibilitychange', onVisibility)
+          context.removeEventListener('statechange', onAudioState)
           element.removeEventListener('pointerdown', onPointerDown)
           clock.stop()
+          // Never leave the shared context suspended for the next screen.
+          if (guard.paused) void context.resume()
           stage.destroy()
           judge.free()
         }
@@ -137,7 +188,7 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
       disposed = true
       cleanup()
     }
-  }, [buffer, level, settings.travelMs, settings.offsetMs, settings.debug, auto])
+  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, auto])
 
   const stats = timingStats(allDeltas)
 
@@ -151,6 +202,12 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
         </span>
       </div>
       <div className="play-stage" ref={host} />
+      {paused && (
+        <div className="paused" role="status">
+          <strong>PAUSED</strong>
+          <span>กดปุ่มใดก็ได้เพื่อเล่นต่อ</span>
+        </div>
+      )}
       {error && <p className="play-error">เปิดตัวเกมไม่สำเร็จ: {error}</p>}
       {settings.debug && (
         <aside className="debug" aria-label="timing debug">
@@ -159,7 +216,11 @@ export function Play({ title, buffer, level, settings, auto, onDone, onQuit }: P
             <dt>renderer</dt>
             <dd>{renderer || '…'}</dd>
             <dt>offset</dt>
-            <dd>{settings.offsetMs} ms</dd>
+            <dd>
+              {offsetMs} ms{settings.calibrated ? '' : ' (auto)'}
+            </dd>
+            <dt>clock step</dt>
+            <dd>{clockStepMs.toFixed(1)} ms</dd>
             <dt>hits</dt>
             <dd>{stats.count}</dd>
             <dt>mean</dt>

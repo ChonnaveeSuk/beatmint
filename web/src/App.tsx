@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { decodeFile, renderDemoTrack, resumeAudio, toMono } from './audio'
+import { decodeFile, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
 import { Calibrate } from './screens/Calibrate'
 import { Home, type Track } from './screens/Home'
 import { Play, type PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
-import { useSettings } from './settings'
+import { resolveOffsetMs, useSettings } from './settings'
 
 type Screen = 'home' | 'play' | 'result' | 'calibrate'
 
@@ -25,6 +25,8 @@ function App() {
   const [result, setResult] = useState<PlayResult | null>(null)
   const [playId, setPlayId] = useState(0)
   const [version, setVersion] = useState('')
+  const [latency, setLatency] = useState(0)
+  const offsetMs = resolveOffsetMs(settings, latency)
 
   useEffect(() => {
     loadEngine()
@@ -47,7 +49,7 @@ function App() {
       setLevel(buildLevel(mono, buffer.sampleRate, forDifficulty))
     } catch (reason) {
       setTrack(null)
-      setError(`อ่านไฟล์เพลงนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
+      setError(`ใช้เพลงนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
     } finally {
       setBusy('')
     }
@@ -55,11 +57,20 @@ function App() {
 
   const changeDifficulty = (next: Difficulty) => {
     setDifficulty(next)
-    if (track) setLevel(buildLevel(track.mono, track.buffer.sampleRate, next))
+    if (!track) return
+    try {
+      setError('')
+      setLevel(buildLevel(track.mono, track.buffer.sampleRate, next))
+    } catch (reason) {
+      setLevel(null)
+      setError(`สร้างโน้ตระดับนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
+    }
   }
 
   const start = async (autoPlay: boolean) => {
     await resumeAudio()
+    // The latency is only known once the context is running.
+    setLatency(reportedLatency())
     setAuto(autoPlay)
     setPlayId((id) => id + 1)
     setScreen('play')
@@ -73,6 +84,7 @@ function App() {
         buffer={track.buffer}
         level={level}
         settings={settings}
+        offsetMs={offsetMs}
         auto={auto}
         onDone={(outcome) => {
           setResult(outcome)
@@ -97,7 +109,7 @@ function App() {
           <Calibrate
             settings={settings}
             onSave={(offsetMs) => {
-              updateSettings({ offsetMs })
+              updateSettings({ offsetMs, calibrated: true })
               setScreen('home')
             }}
             onBack={() => setScreen('home')}
@@ -107,8 +119,8 @@ function App() {
           <Result
             title={track.title}
             result={result}
-            settings={settings}
-            onApplyOffset={(offsetMs) => updateSettings({ offsetMs })}
+            offsetMs={offsetMs}
+            onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}
             onRetry={() => start(auto)}
             onHome={() => setScreen('home')}
           />
@@ -121,6 +133,7 @@ function App() {
             busy={busy}
             error={error}
             settings={settings}
+            offsetMs={offsetMs}
             onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), () => decodeFile(file), difficulty)}
             onDemo={() => analyse('Demo Loop 124', renderDemoTrack, difficulty)}
             onDifficulty={changeDifficulty}

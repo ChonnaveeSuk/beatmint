@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 pub const PERFECT_MS: i64 = 45;
 pub const GREAT_MS: i64 = 90;
 pub const GOOD_MS: i64 = 135;
+/// A press this far ahead of a note (but outside the Good window) spends the note as a Miss.
+/// Without this, hammering every key would collect hits for free.
+pub const EARLY_MISS_MS: i64 = 200;
 
 /// Combo stops adding bonus past this many consecutive hits.
 const COMBO_CAP: u32 = 50;
@@ -133,8 +136,9 @@ impl Judge {
         missed
     }
 
-    /// Registers a key press. Returns the notes that timed out before it and the hit, if any.
-    /// A press that matches no note is ignored.
+    /// Registers a key press. Returns the notes that timed out before it and what the press
+    /// did to the next note in its lane, if anything: a hit, or a `Miss` when it came
+    /// 136–200 ms early. A press further than that from any note is ignored.
     pub fn press(&mut self, t_ms: i64, lane: u8) -> (Vec<u32>, Option<Hit>) {
         let missed = self.advance(t_ms);
         if lane >= LANES {
@@ -145,8 +149,11 @@ impl Judge {
             return (missed, None);
         };
         let delta = t_ms - i64::from(self.notes[idx as usize].t_ms);
-        let Some(grade) = Grade::for_delta(delta) else {
-            return (missed, None);
+        // `advance` already retired notes that are too late, so only "too early" is left to rule out.
+        let grade = match Grade::for_delta(delta) {
+            Some(grade) => grade,
+            None if delta >= -EARLY_MISS_MS => Grade::Miss,
+            None => return (missed, None),
         };
         self.heads[lane] += 1;
         self.apply(grade);
@@ -291,7 +298,9 @@ mod tests {
             (91, Some(Grade::Good)),
             (-135, Some(Grade::Good)),
             (135, Some(Grade::Good)),
-            (-136, None),
+            (-136, Some(Grade::Miss)),
+            (-200, Some(Grade::Miss)),
+            (-201, None),
         ] {
             let mut judge = Judge::new(&map(&[(1000, 0)]));
             let (_, hit) = judge.press(1000 + delta, 0);
@@ -406,6 +415,44 @@ mod tests {
         assert_eq!(
             judge_log(&b, &spam),
             Err(InputLogError::TooManyEvents(1011))
+        );
+    }
+
+    #[test]
+    fn pressing_too_early_spends_the_note_as_a_miss() {
+        let b = map(&[(1000, 0), (2000, 0)]);
+        // 150 ms early: the note is gone, and pressing again on time cannot recover it.
+        let s = judge_log(&b, &[ev(850, 0), ev(1000, 0), ev(2000, 0)]).unwrap();
+        assert_eq!((s.perfect, s.miss), (1, 1));
+        assert_eq!(s.max_combo, 1);
+    }
+
+    #[test]
+    fn hammering_every_key_scores_far_below_honest_play() {
+        let notes: Vec<(u32, u8)> = (0..120)
+            .map(|i| (1000 + i * 250, ((i * 5 + i / 3) % 4) as u8))
+            .collect();
+        let b = map(&notes);
+        let honest: Vec<InputEvent> = notes.iter().map(|&(t, l)| ev(t as i32 + 20, l)).collect();
+        // All four keys, every 60 ms, for the whole song.
+        let mash: Vec<InputEvent> = (0..540)
+            .flat_map(|i| (0..4).map(move |lane| ev(900 + i * 60, lane)))
+            .collect();
+
+        let honest = judge_log(&b, &honest).unwrap();
+        let mashed = judge_log(&b, &mash).unwrap();
+        assert_eq!(honest.rank, 'S');
+        assert_eq!(mashed.rank, 'D');
+        assert!(
+            mashed.miss * 10 >= 120 * 9,
+            "mashing should miss nearly everything, missed {}",
+            mashed.miss
+        );
+        assert!(
+            mashed.score * 20 < honest.score,
+            "mash {} vs honest {}",
+            mashed.score,
+            honest.score
         );
     }
 

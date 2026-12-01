@@ -1,12 +1,13 @@
 import { timingStats } from '../game/timing'
-import { type Settings, clampOffset } from '../settings'
+import { clampOffset } from '../settings'
 import { formatMs } from '../game/timing'
 import type { PlayResult } from './Play'
 
 interface Props {
   title: string
   result: PlayResult
-  settings: Settings
+  /** Offset that was in force during this play. */
+  offsetMs: number
   onApplyOffset: (offsetMs: number) => void
   onRetry: () => void
   onHome: () => void
@@ -15,7 +16,7 @@ interface Props {
 const BIN_MS = 15
 const BINS = 18 // covers −135..+135 ms
 
-export function Result({ title, result, settings, onApplyOffset, onRetry, onHome }: Props) {
+export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome }: Props) {
   const { summary, hits } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
   const bins = new Array<number>(BINS).fill(0)
@@ -23,7 +24,7 @@ export function Result({ title, result, settings, onApplyOffset, onRetry, onHome
     bins[Math.max(0, Math.min(BINS - 1, Math.floor((hit.deltaMs + 135) / BIN_MS)))]++
   }
   const tallest = Math.max(1, ...bins)
-  const suggested = clampOffset(settings.offsetMs + stats.meanMs)
+  const suggested = clampOffset(offsetMs + stats.meanMs)
   const worthAdjusting = stats.count >= 20 && Math.abs(stats.meanMs) >= 8
 
   return (
