@@ -62,10 +62,11 @@ dev-local: build-wasm
     pnpm --filter web dev --port 5173 --strictPort &
     wait
 
-# Build the web app and serve the production build (with the offline service worker) on :4173
+# Demo-day mode: production web build (offline cache, /api proxied) on :4173 plus the server.
+# Reads contract addresses and keys from .env.
 preview: build-wasm
     pnpm --filter web build
-    pnpm --filter web exec vite preview --port 4173 --strictPort
+    trap 'kill 0' EXIT; cargo run --release -p beatmint-server & pnpm --filter web exec vite preview --port 4173 --strictPort & wait
 
 # Run every test suite
 test: test-rust test-contracts test-web

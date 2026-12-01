@@ -15,7 +15,7 @@ just setup             # install JS deps
 just dev               # server + web
 just chain             # local chain: anvil + contracts + 100 MockUSDT for three test wallets
 just dev-local         # server + web against that local chain (run in a second terminal)
-just preview           # production build with offline cache, as used on demo day
+just preview           # demo-day mode: production build with offline cache + server
 just test              # cargo test + forge test + web tests and build
 just deploy            # deploy to KUB Testnet (chain 25925) and verify
 just bench             # score onset detection against drum charts in fixtures/dtx/
