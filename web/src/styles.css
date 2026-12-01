@@ -794,3 +794,12 @@ input:focus-visible {
     transition: none;
   }
 }
+
+.debug .debug-bad {
+  color: #ff3d81;
+}
+
+.debug .debug-note {
+  opacity: 0.6;
+  font-size: 0.85em;
+}

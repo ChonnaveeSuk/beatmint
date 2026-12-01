@@ -1,14 +1,50 @@
 /**
- * Song time derived only from AudioContext.currentTime, the same clock the audio hardware
- * is scheduled on. Never from timers or frame counts.
+ * Song time comes from the audio hardware's clock, never from timers or frame counts.
+ *
+ * Default: `AudioContext.currentTime`. It only moves once per audio block (about 3 ms, but
+ * 10 ms or more with some drivers), so presses and note positions are quantised to that step.
+ *
+ * Precise mode (feature flag `preciseClock`): the same clock, read between blocks. The
+ * browser reports which audio time was at the output at which `performance.now()`
+ * (`getOutputTimestamp`); an event's own timestamp is placed on that line.
  */
+export interface ClockSource {
+  readonly currentTime: number
+  readonly state?: string
+  readonly outputLatency?: number
+  readonly baseLatency?: number
+  getOutputTimestamp?: () => { contextTime?: number; performanceTime?: number }
+}
+
+/** Precise readings further than this from `currentTime` are treated as a broken report. */
+const MAX_DISAGREEMENT_S = 0.1
+
+/**
+ * Audio-clock time in seconds for something that happened at `perfMs` (an event's
+ * `timeStamp`, or `performance.now()`). Falls back to `currentTime` whenever the precise
+ * reading is unavailable or implausible, so turning the flag on can never be worse than off.
+ */
+export function audioTimeAt(context: ClockSource, perfMs: number | undefined, precise: boolean): number {
+  const coarse = context.currentTime
+  if (!precise || perfMs === undefined || (context.state !== undefined && context.state !== 'running')) return coarse
+  const stamp = context.getOutputTimestamp?.()
+  if (!stamp || !stamp.performanceTime || stamp.contextTime === undefined) return coarse
+  // The stamp is the time now leaving the speakers, which trails `currentTime` by the output
+  // latency. Adding it back keeps offsets calibrated in either mode valid in the other.
+  const latency = context.outputLatency || context.baseLatency || 0
+  const precise_ = stamp.contextTime + (perfMs - stamp.performanceTime) / 1000 + latency
+  return Number.isFinite(precise_) && Math.abs(precise_ - coarse) <= MAX_DISAGREEMENT_S ? precise_ : coarse
+}
+
 export class SongClock {
   private startAt = 0
   private source?: AudioBufferSourceNode
   private readonly context: AudioContext
+  private readonly precise: boolean
 
-  constructor(context: AudioContext) {
+  constructor(context: AudioContext, precise = false) {
     this.context = context
+    this.precise = precise
   }
 
   /** Schedules playback `leadInMs` from now; song time is negative until the audio starts. */
@@ -20,8 +56,9 @@ export class SongClock {
     this.source.start(this.startAt)
   }
 
-  nowMs(): number {
-    return (this.context.currentTime - this.startAt) * 1000
+  /** Song time now, or at `perfMs` when given (used only in precise mode). */
+  nowMs(perfMs?: number): number {
+    return (audioTimeAt(this.context, perfMs, this.precise) - this.startAt) * 1000
   }
 
   stop(): void {

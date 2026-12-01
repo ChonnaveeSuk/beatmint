@@ -1,3 +1,4 @@
+import { audioTimeAt } from '../game/clock'
 import { useEffect, useRef, useState } from 'react'
 import { resumeAudio } from '../audio'
 import { type Calibration, MIN_CALIBRATION_TAPS, calibrate, tapErrors } from '../game/timing'
@@ -72,10 +73,12 @@ export function Calibrate({ settings, onSave, onBack }: Props) {
     setPhase('running')
   }
 
-  const tap = () => {
+  const tap = (perfMs: number) => {
     const current = run.current
     if (!current || phase !== 'running') return
-    current.taps.push((current.context.currentTime - current.firstBeatAt) * 1000)
+    // Same clock the game judges with, so the offset carries over.
+    const at = audioTimeAt(current.context, perfMs, settings.preciseClock)
+    current.taps.push((at - current.firstBeatAt) * 1000)
     setTapCount(current.taps.length)
   }
   const tapRef = useRef(tap)
@@ -87,7 +90,7 @@ export function Calibrate({ settings, onSave, onBack }: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!TAP_KEYS.has(event.code) || event.repeat) return
       event.preventDefault()
-      tapRef.current()
+      tapRef.current(event.timeStamp)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -132,7 +135,7 @@ export function Calibrate({ settings, onSave, onBack }: Props) {
         เกมจะคำนวณค่า offset แล้วใช้ตอนตัดสินโน้ต
       </p>
 
-      <button type="button" className="tap-pad" onPointerDown={tap} disabled={phase !== 'running'} aria-label="tap">
+      <button type="button" className="tap-pad" onPointerDown={(event) => tap(event.timeStamp)} disabled={phase !== 'running'} aria-label="tap">
         <div className="tap-pulse" ref={pulse} />
         <span>
           {phase === 'idle' && 'กด START'}

@@ -5,13 +5,12 @@ import { PauseGuard } from '../game/pause'
 import { SongClock } from '../game/clock'
 import { GRADE_LABELS, LANE_KEYS } from '../game/lanes'
 import { Stage } from '../game/stage'
-import { formatMs, timingStats } from '../game/timing'
+import { ClockStepMeter, type ClockStepStats, formatMs, timingStats } from '../game/timing'
 import type { Settings } from '../settings'
 
 const KEY_LANES: Record<string, number> = { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3 }
 const LEAD_IN_MS = 2500
 const TAIL_MS = 700
-const MISS_GRADE = 3
 
 export interface HitRecord {
   lane: number
@@ -50,7 +49,8 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
   const [renderer, setRenderer] = useState('')
   const [error, setError] = useState('')
   const [paused, setPaused] = useState(false)
-  const [clockStepMs, setClockStepMs] = useState(0)
+  const [clockStep, setClockStep] = useState<ClockStepStats>({ windows: 0, minMs: 0, medianMs: 0, maxMs: 0 })
+  const [strays, setStrays] = useState(0)
 
   useEffect(() => {
     const element = host.current
@@ -68,19 +68,23 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
         const notes = level.beatmap.notes
         const judge = new LiveJudge(level.json)
         const context = audioContext()
-        const clock = new SongClock(context)
+        const clock = new SongClock(context, settings.preciseClock)
         const hits: HitRecord[] = []
         const inputLog: PlayResult['inputLog'] = []
         let autoNext = 0
         let finished = false
 
-        const songNow = () => clock.nowMs() - offsetMs
+        /** `perfMs`: when it happened on the performance clock (an event's timeStamp). */
+        const songNow = (perfMs: number) => clock.nowMs(perfMs) - offsetMs
 
         const guard = new PauseGuard({
           isHidden: () => document.hidden,
           suspendAudio: () => void context.suspend(),
           resumeAudio: () => void context.resume(),
-          onChange: setPaused,
+          onChange: (isPaused) => {
+            meter.interrupt()
+            setPaused(isPaused)
+          },
         })
         const onVisibility = () => guard.visibilityChanged()
         const onBlur = () => guard.pause()
@@ -88,29 +92,27 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
           if (context.state !== 'running' && !finished) guard.audioStopped()
         }
 
-        // Largest jump of the audio clock between two frames: shows how coarse timestamps can be on this device.
-        let lastClock = context.currentTime
-        let largestStep = 0
+        // How coarse the audio clock is on this device; shown in the debug panel.
+        const meter = new ClockStepMeter()
+        let frames = 0
 
         const press = (lane: number, tMs: number) => {
           inputLog.push({ tMs, lane })
           stage.press(lane, tMs)
           const hit = judge.press(tMs, lane)
-          if (!hit) return
+          if (!hit) {
+            // A stray tap: nothing is spent, a few points come off.
+            if (settings.debug) setStrays(judge.strays)
+            return
+          }
           const record = { lane, grade: hit.grade, deltaMs: hit.deltaMs }
           const note = hit.note
           hit.free()
-          if (record.grade === MISS_GRADE) {
-            // Pressed 136-200 ms early: the note is spent, and it is not a timing sample.
-            stage.miss(note, tMs)
-            return
-          }
           stage.hit(note, record.grade, tMs)
           hits.push(record)
           if (settings.debug) {
             setRecent(hits.slice(-10).reverse())
             setAllDeltas(hits.map((h) => h.deltaMs))
-            setClockStepMs(largestStep)
           }
         }
 
@@ -129,22 +131,22 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
           // Leave browser shortcuts such as Ctrl+D alone.
           if (lane === undefined || event.ctrlKey || event.metaKey || event.altKey) return
           event.preventDefault()
-          press(lane, Math.round(songNow()))
+          press(lane, Math.round(songNow(event.timeStamp)))
         }
         const onPointerDown = (event: PointerEvent) => {
           if (finished || guard.resume()) return
           const lane = stage.laneAt(event.clientX - element.getBoundingClientRect().left)
-          if (lane !== undefined) press(lane, Math.round(songNow()))
+          if (lane !== undefined) press(lane, Math.round(songNow(event.timeStamp)))
         }
 
         stage.onFrame(() => {
           if (finished) return
-          const clockNow = context.currentTime
-          if (clockNow !== lastClock) {
-            if (!guard.paused) largestStep = Math.max(largestStep, (clockNow - lastClock) * 1000)
-            lastClock = clockNow
+          const perfNow = performance.now()
+          if (settings.debug && !guard.paused) {
+            meter.sample(context.currentTime * 1000)
+            if (++frames % 60 === 0) setClockStep(meter.stats())
           }
-          const now = songNow()
+          const now = songNow(perfNow)
           if (auto) {
             while (autoNext < notes.length && notes[autoNext].tMs <= now) {
               press(notes[autoNext].lane, notes[autoNext].tMs)
@@ -189,7 +191,7 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
       disposed = true
       cleanup()
     }
-  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, auto])
+  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, auto])
 
   const stats = timingStats(allDeltas)
 
@@ -220,8 +222,18 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
             <dd>
               {offsetMs} ms{settings.calibrated ? '' : ' (auto)'}
             </dd>
+            <dt>clock</dt>
+            <dd>{settings.preciseClock ? 'precise (flag on)' : 'currentTime'}</dd>
             <dt>clock step</dt>
-            <dd>{clockStepMs.toFixed(1)} ms</dd>
+            <dd className={clockStep.medianMs > 12 ? 'debug-bad' : ''}>
+              {clockStep.windows === 0
+                ? 'measuring…'
+                : `${clockStep.minMs.toFixed(1)} / ${clockStep.medianMs.toFixed(1)} / ${clockStep.maxMs.toFixed(1)} ms`}
+            </dd>
+            <dt />
+            <dd className="debug-note">min / median / max</dd>
+            <dt>stray taps</dt>
+            <dd>{strays}</dd>
             <dt>hits</dt>
             <dd>{stats.count}</dd>
             <dt>mean</dt>

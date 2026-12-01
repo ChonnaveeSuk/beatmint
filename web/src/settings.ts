@@ -9,9 +9,11 @@ export interface Settings {
   travelMs: number
   /** Shows per-hit timing error while playing. */
   debug: boolean
+  /** Feature flag: read the audio clock between its steps (see game/clock.ts). Off unless the measured clock step is too coarse. */
+  preciseClock: boolean
 }
 
-export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false }
+export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false }
 const STORAGE_KEY = 'beatmint.settings.v1'
 
 export function clampOffset(ms: number): number {
@@ -37,6 +39,7 @@ export function parseSettings(raw: string | null): Settings {
       offsetMs: typeof saved.offsetMs === 'number' ? clampOffset(saved.offsetMs) : DEFAULT_SETTINGS.offsetMs,
       travelMs: typeof saved.travelMs === 'number' ? Math.max(500, Math.min(2500, saved.travelMs)) : DEFAULT_SETTINGS.travelMs,
       debug: saved.debug === true,
+      preciseClock: saved.preciseClock === true,
       calibrated: saved.calibrated === true || (saved.calibrated === undefined && typeof saved.offsetMs === 'number' && saved.offsetMs !== 0),
     }
   } catch {

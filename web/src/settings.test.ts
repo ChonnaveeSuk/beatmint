@@ -8,8 +8,14 @@ describe('parseSettings', () => {
   })
 
   it('keeps valid values and clamps out-of-range ones', () => {
-    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true })
-    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false })
+    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false })
+    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false })
+  })
+
+  it('keeps the precise clock off unless it was switched on', () => {
+    expect(parseSettings('{"preciseClock":true}').preciseClock).toBe(true)
+    expect(parseSettings('{"preciseClock":"yes"}').preciseClock).toBe(false)
+    expect(parseSettings('{}').preciseClock).toBe(false)
   })
 
   it('ignores fields of the wrong type', () => {

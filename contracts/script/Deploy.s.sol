@@ -18,9 +18,10 @@ contract Deploy is Script {
         address usdt = vm.envOr("MOCK_USDT_ADDRESS", address(0));
         address levels = vm.envOr("LEVEL_NFT_ADDRESS", address(0));
         address vault = vm.envOr("ARCADE_VAULT_ADDRESS", address(0));
-        // 1 USDT per play; rounds can be closed 5 minutes after their first play.
+        // 1 USDT per play; a round can be closed 60 seconds after its first play
+        // (short on purpose, for the demo). Both are fixed at deploy time.
         uint256 playFee = vm.envOr("PLAY_FEE", uint256(1e6));
-        uint256 minRoundDuration = vm.envOr("MIN_ROUND_DURATION", uint256(5 minutes));
+        uint256 minRoundDuration = vm.envOr("MIN_ROUND_DURATION", uint256(60));
 
         vm.startBroadcast(deployerKey);
         if (usdt == address(0)) usdt = address(new MockUSDT());

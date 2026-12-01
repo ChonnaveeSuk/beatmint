@@ -7,9 +7,26 @@ use serde::{Deserialize, Serialize};
 pub const PERFECT_MS: i64 = 45;
 pub const GREAT_MS: i64 = 90;
 pub const GOOD_MS: i64 = 135;
-/// A press this far ahead of a note (but outside the Good window) spends the note as a Miss.
-/// Without this, hammering every key would collect hits for free.
-pub const EARLY_MISS_MS: i64 = 200;
+
+/// Tunable scoring rules. The browser and the server must use the same values, so change
+/// [`Rules::DEFAULT`] rather than passing different rules on each side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rules {
+    /// Points taken off for a stray tap: a press with no note inside the Good window of
+    /// its lane. The note is not spent and the combo is kept, so one early or nervous tap
+    /// costs little, but hammering every key costs more than it earns.
+    pub stray_penalty: u32,
+}
+
+impl Rules {
+    pub const DEFAULT: Rules = Rules { stray_penalty: 150 };
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 /// Combo stops adding bonus past this many consecutive hits.
 const COMBO_CAP: u32 = 50;
@@ -81,6 +98,8 @@ pub struct Summary {
     pub great: u32,
     pub good: u32,
     pub miss: u32,
+    /// Presses that hit nothing; each one cost `Rules::stray_penalty` points.
+    pub stray: u32,
     pub rank: char,
 }
 
@@ -95,11 +114,17 @@ pub struct Judge {
     score: u32,
     counts: [u32; 4],
     weight_sum: u32,
+    strays: u32,
+    rules: Rules,
 }
 
 impl Judge {
     /// The beatmap must have passed [`Beatmap::validate`].
     pub fn new(beatmap: &Beatmap) -> Self {
+        Self::with_rules(beatmap, Rules::DEFAULT)
+    }
+
+    pub fn with_rules(beatmap: &Beatmap, rules: Rules) -> Self {
         let mut lanes: [Vec<u32>; LANES as usize] = Default::default();
         for (i, note) in beatmap.notes.iter().enumerate() {
             lanes[note.lane as usize].push(i as u32);
@@ -113,6 +138,8 @@ impl Judge {
             score: 0,
             counts: [0; 4],
             weight_sum: 0,
+            strays: 0,
+            rules,
         }
     }
 
@@ -136,24 +163,24 @@ impl Judge {
         missed
     }
 
-    /// Registers a key press. Returns the notes that timed out before it and what the press
-    /// did to the next note in its lane, if anything: a hit, or a `Miss` when it came
-    /// 136–200 ms early. A press further than that from any note is ignored.
+    /// Registers a key press. Returns the notes that timed out before it, and the hit if the
+    /// press landed inside the Good window of the next note in its lane. Any other press is a
+    /// stray tap: no note is spent, and `Rules::stray_penalty` comes off the score.
     pub fn press(&mut self, t_ms: i64, lane: u8) -> (Vec<u32>, Option<Hit>) {
         let missed = self.advance(t_ms);
         if lane >= LANES {
             return (missed, None);
         }
         let lane = lane as usize;
-        let Some(&idx) = self.lanes[lane].get(self.heads[lane]) else {
+        // `advance` already retired notes that are too late, so a note out of reach is too early.
+        let target = self.lanes[lane].get(self.heads[lane]).and_then(|&idx| {
+            let delta = t_ms - i64::from(self.notes[idx as usize].t_ms);
+            Grade::for_delta(delta).map(|grade| (idx, grade, delta))
+        });
+        let Some((idx, grade, delta)) = target else {
+            self.strays += 1;
+            self.score = self.score.saturating_sub(self.rules.stray_penalty);
             return (missed, None);
-        };
-        let delta = t_ms - i64::from(self.notes[idx as usize].t_ms);
-        // `advance` already retired notes that are too late, so only "too early" is left to rule out.
-        let grade = match Grade::for_delta(delta) {
-            Some(grade) => grade,
-            None if delta >= -EARLY_MISS_MS => Grade::Miss,
-            None => return (missed, None),
         };
         self.heads[lane] += 1;
         self.apply(grade);
@@ -193,6 +220,10 @@ impl Judge {
         self.score
     }
 
+    pub fn strays(&self) -> u32 {
+        self.strays
+    }
+
     pub fn summary(&self) -> Summary {
         let judged: u32 = self.counts.iter().sum();
         let accuracy_bp = (self.weight_sum * 100).checked_div(judged).unwrap_or(0);
@@ -211,6 +242,7 @@ impl Judge {
             great: self.counts[Grade::Great as usize],
             good: self.counts[Grade::Good as usize],
             miss: self.counts[Grade::Miss as usize],
+            stray: self.strays,
             rank,
         }
     }
@@ -240,8 +272,34 @@ impl std::fmt::Display for InputLogError {
 
 impl std::error::Error for InputLogError {}
 
+/// Result of replaying an input log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replay {
+    pub summary: Summary,
+    /// Timing error of every hit, in press order.
+    pub deltas_ms: Vec<i32>,
+}
+
+/// Hits needed before timing can say anything about who was playing.
+pub const AUTOMATION_MIN_HITS: usize = 20;
+/// No person keeps every hit within this many ms of the note.
+pub const AUTOMATION_MAX_ABS_MS: i32 = 2;
+
+impl Replay {
+    /// True when the timing is too exact to be a person: the built-in AUTO mode and simple
+    /// bots press at the note's own timestamp. A bot that adds human-like jitter passes;
+    /// this is a tripwire for honest mistakes and lazy cheats, not proof of a human.
+    pub fn looks_automated(&self) -> bool {
+        self.deltas_ms.len() >= AUTOMATION_MIN_HITS
+            && self
+                .deltas_ms
+                .iter()
+                .all(|delta| delta.abs() <= AUTOMATION_MAX_ABS_MS)
+    }
+}
+
 /// Replays a whole input log against a beatmap. Used by the server to compute the score it signs.
-pub fn judge_log(beatmap: &Beatmap, events: &[InputEvent]) -> Result<Summary, InputLogError> {
+pub fn replay_log(beatmap: &Beatmap, events: &[InputEvent]) -> Result<Replay, InputLogError> {
     let limit = beatmap.notes.len() * 10 + 1000;
     if events.len() > limit {
         return Err(InputLogError::TooManyEvents(events.len()));
@@ -255,11 +313,21 @@ pub fn judge_log(beatmap: &Beatmap, events: &[InputEvent]) -> Result<Summary, In
         }
     }
     let mut judge = Judge::new(beatmap);
+    let mut deltas_ms = Vec::new();
     for event in events {
-        judge.press(i64::from(event.t_ms), event.lane);
+        if let (_, Some(hit)) = judge.press(i64::from(event.t_ms), event.lane) {
+            deltas_ms.push(hit.delta_ms);
+        }
     }
     judge.finish();
-    Ok(judge.summary())
+    Ok(Replay {
+        summary: judge.summary(),
+        deltas_ms,
+    })
+}
+
+pub fn judge_log(beatmap: &Beatmap, events: &[InputEvent]) -> Result<Summary, InputLogError> {
+    replay_log(beatmap, events).map(|replay| replay.summary)
 }
 
 #[cfg(test)]
@@ -298,9 +366,8 @@ mod tests {
             (91, Some(Grade::Good)),
             (-135, Some(Grade::Good)),
             (135, Some(Grade::Good)),
-            (-136, Some(Grade::Miss)),
-            (-200, Some(Grade::Miss)),
-            (-201, None),
+            (-136, None),
+            (-200, None),
         ] {
             let mut judge = Judge::new(&map(&[(1000, 0)]));
             let (_, hit) = judge.press(1000 + delta, 0);
@@ -355,21 +422,43 @@ mod tests {
     }
 
     #[test]
-    fn wrong_lane_and_stray_presses_are_ignored() {
-        let b = map(&[(1000, 0)]);
+    fn stray_presses_cost_points_but_never_a_note_or_the_combo() {
+        let b = map(&[(1000, 0), (1500, 0)]);
         let s = judge_log(
             &b,
             &[
-                ev(200, 0),
-                ev(1000, 1),
-                ev(1000, 3),
-                ev(1010, 0),
-                ev(1020, 0),
+                ev(1000, 0), // perfect: 1010
+                ev(1000, 1), // wrong lane
+                ev(1010, 0), // next note in the lane is 490 ms away
+                ev(1500, 0), // perfect with the combo intact: 1020
             ],
         )
         .unwrap();
-        assert_eq!((s.perfect, s.miss), (1, 0));
-        assert_eq!(s.score, 1010);
+        assert_eq!((s.perfect, s.miss, s.stray), (2, 0, 2));
+        assert_eq!(s.max_combo, 2);
+        assert_eq!(s.score, 1010 + 1020 - 2 * Rules::DEFAULT.stray_penalty);
+        assert_eq!(s.accuracy_bp, 10_000);
+    }
+
+    #[test]
+    fn stray_penalty_is_configurable_and_never_goes_below_zero() {
+        let b = map(&[(1000, 0)]);
+        let mut free = Judge::with_rules(&b, Rules { stray_penalty: 0 });
+        let mut harsh = Judge::with_rules(&b, Rules { stray_penalty: 400 });
+        for judge in [&mut free, &mut harsh] {
+            judge.press(100, 0);
+            judge.press(1000, 0);
+            judge.press(1100, 2);
+            judge.finish();
+        }
+        assert_eq!(free.score(), 1010);
+        // The first stray found an empty score; only the one after the hit could take points.
+        assert_eq!(harsh.score(), 1010 - 400);
+        assert_eq!((free.strays(), harsh.strays()), (2, 2));
+        for _ in 0..10 {
+            harsh.press(5000, 1);
+        }
+        assert_eq!(harsh.score(), 0);
     }
 
     #[test]
@@ -419,41 +508,88 @@ mod tests {
     }
 
     #[test]
-    fn pressing_too_early_spends_the_note_as_a_miss() {
+    fn pressing_too_early_does_not_spend_the_note() {
         let b = map(&[(1000, 0), (2000, 0)]);
-        // 150 ms early: the note is gone, and pressing again on time cannot recover it.
+        // 150 ms early is a stray tap; pressing again on time still gets the note.
         let s = judge_log(&b, &[ev(850, 0), ev(1000, 0), ev(2000, 0)]).unwrap();
-        assert_eq!((s.perfect, s.miss), (1, 1));
-        assert_eq!(s.max_combo, 1);
+        assert_eq!((s.perfect, s.miss, s.stray), (2, 0, 1));
+        assert_eq!(s.max_combo, 2);
     }
 
-    #[test]
-    fn hammering_every_key_scores_far_below_honest_play() {
+    fn mash_song() -> (Beatmap, Vec<InputEvent>) {
         let notes: Vec<(u32, u8)> = (0..120)
             .map(|i| (1000 + i * 250, ((i * 5 + i / 3) % 4) as u8))
             .collect();
-        let b = map(&notes);
-        let honest: Vec<InputEvent> = notes.iter().map(|&(t, l)| ev(t as i32 + 20, l)).collect();
-        // All four keys, every 60 ms, for the whole song.
+        let honest = notes.iter().map(|&(t, l)| ev(t as i32 + 20, l)).collect();
+        (map(&notes), honest)
+    }
+
+    #[test]
+    fn hammering_every_key_scores_nothing() {
+        let (b, honest) = mash_song();
+        // All four keys, every 60 ms, for the whole song: every note gets hit on time,
+        // so only the stray penalty stands between this and a top score.
         let mash: Vec<InputEvent> = (0..540)
             .flat_map(|i| (0..4).map(move |lane| ev(900 + i * 60, lane)))
             .collect();
-
         let honest = judge_log(&b, &honest).unwrap();
         let mashed = judge_log(&b, &mash).unwrap();
         assert_eq!(honest.rank, 'S');
-        assert_eq!(mashed.rank, 'D');
-        assert!(
-            mashed.miss * 10 >= 120 * 9,
-            "mashing should miss nearly everything, missed {}",
-            mashed.miss
-        );
+        assert_eq!(honest.stray, 0);
+        assert!(mashed.stray > 1900, "strays {}", mashed.stray);
         assert!(
             mashed.score * 20 < honest.score,
             "mash {} vs honest {}",
             mashed.score,
             honest.score
         );
+    }
+
+    #[test]
+    fn pressing_all_keys_once_per_note_window_stays_well_below_honest_play() {
+        let (b, honest) = mash_song();
+        // The cheapest mash: all four keys once per Good window (every 250 ms, 110 ms off
+        // the beat). Each note is hit as a Good and three taps are strays.
+        let mash: Vec<InputEvent> = (0..125)
+            .flat_map(|i| (0..4).map(move |lane| ev(1110 + i * 250, lane)))
+            .collect();
+        let honest = judge_log(&b, &honest).unwrap();
+        let mashed = judge_log(&b, &mash).unwrap();
+        assert!(mashed.good > 100, "the mash does hit notes: {mashed:?}");
+        assert!(
+            mashed.score * 4 < honest.score,
+            "mash {} vs honest {}",
+            mashed.score,
+            honest.score
+        );
+        assert!(matches!(mashed.rank, 'C' | 'D'), "rank {}", mashed.rank);
+    }
+
+    #[test]
+    fn exact_timing_on_every_note_is_flagged_as_automated() {
+        let (b, honest) = mash_song();
+        let auto: Vec<InputEvent> = b.notes.iter().map(|n| ev(n.t_ms as i32, n.lane)).collect();
+        assert!(replay_log(&b, &auto).unwrap().looks_automated());
+
+        // A constant 20 ms offset is not human either, but it is outside the tripwire; a
+        // realistic spread certainly is.
+        assert!(!replay_log(&b, &honest).unwrap().looks_automated());
+        let human: Vec<InputEvent> = b
+            .notes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| ev(n.t_ms as i32 + [-31, 12, 4, -9, 27, -2, 18][i % 7], n.lane))
+            .collect();
+        let replay = replay_log(&b, &human).unwrap();
+        assert!(!replay.looks_automated());
+        assert_eq!(replay.deltas_ms.len(), 120);
+    }
+
+    #[test]
+    fn a_short_exact_run_is_not_enough_to_call_it_automated() {
+        let b = map(&[(1000, 0), (1500, 1), (2000, 2)]);
+        let exact = [ev(1000, 0), ev(1500, 1), ev(2000, 2)];
+        assert!(!replay_log(&b, &exact).unwrap().looks_automated());
     }
 
     /// The live game calls `advance` every frame; the server only replays presses.

@@ -65,3 +65,65 @@ export function formatMs(ms: number): string {
   const rounded = Math.round(ms * 10) / 10
   return `${rounded > 0 ? '+' : ''}${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} ms`
 }
+
+export interface ClockStepStats {
+  /** Completed measurement windows; zero means there is nothing to show yet. */
+  windows: number
+  minMs: number
+  medianMs: number
+  maxMs: number
+}
+
+/** Greatest common divisor of two durations, tolerant of floating-point noise. */
+function commonStep(a: number, b: number): number {
+  while (b > 0.05) [a, b] = [b, a % b]
+  return a
+}
+
+/**
+ * Measures how coarse the audio clock is. `currentTime` only ever moves by whole steps, so
+ * every change seen between two frames is a multiple of the step, and the step is the
+ * common divisor of those changes. Each window of frames gives one estimate; min / median /
+ * max are over windows. Needs only the audio clock itself, no timers.
+ */
+export class ClockStepMeter {
+  private last: number | undefined
+  private frames = 0
+  private step = 0
+  private readonly heights: number[] = []
+  private readonly size: number
+
+  constructor(framesPerWindow = 60) {
+    this.size = framesPerWindow
+  }
+
+  /** Call once per frame with `currentTime` in milliseconds. */
+  sample(audioMs: number): void {
+    if (this.last !== undefined && audioMs > this.last) {
+      const change = audioMs - this.last
+      this.step = this.step === 0 ? change : commonStep(Math.max(this.step, change), Math.min(this.step, change))
+    }
+    this.last = audioMs
+    if (++this.frames < this.size) return
+    if (this.step > 0) this.heights.push(this.step)
+    this.frames = 0
+    this.step = 0
+  }
+
+  /** Drops the unfinished window; call when playback pauses, so the gap is not measured. */
+  interrupt(): void {
+    this.last = undefined
+    this.frames = 0
+    this.step = 0
+  }
+
+  stats(): ClockStepStats {
+    if (this.heights.length === 0) return { windows: 0, minMs: 0, medianMs: 0, maxMs: 0 }
+    return {
+      windows: this.heights.length,
+      minMs: Math.min(...this.heights),
+      medianMs: median(this.heights),
+      maxMs: Math.max(...this.heights),
+    }
+  }
+}

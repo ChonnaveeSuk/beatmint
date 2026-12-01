@@ -190,6 +190,14 @@ export function Home(props: Props) {
           <span>โหมด debug (แสดง timing error ของทุก hit)</span>
           <input type="checkbox" checked={settings.debug} onChange={(event) => props.onSettings({ debug: event.target.checked })} />
         </label>
+        <label className="option">
+          <span>นาฬิกาละเอียด (ทดลอง: เปิดเมื่อ clock step ใน debug เกิน 12 ms แล้ว calibrate ใหม่)</span>
+          <input
+            type="checkbox"
+            checked={settings.preciseClock}
+            onChange={(event) => props.onSettings({ preciseClock: event.target.checked })}
+          />
+        </label>
       </section>
     </div>
   )

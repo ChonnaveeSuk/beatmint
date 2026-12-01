@@ -37,7 +37,7 @@ pub fn beatmap_hash(beatmap_json: &str) -> Result<String, JsError> {
 #[derive(Clone, Copy)]
 pub struct HitResult {
     pub note: u32,
-    /// 0 perfect, 1 great, 2 good.
+    /// 0 perfect, 1 great, 2 good. A press that hits nothing returns no result.
     pub grade: u8,
     #[wasm_bindgen(js_name = deltaMs)]
     pub delta_ms: i32,
@@ -94,7 +94,19 @@ impl LiveJudge {
         self.inner.score()
     }
 
-    /// Summary as JSON: score, maxCombo, accuracyBp, perfect, great, good, miss, rank.
+    /// Presses so far that hit nothing.
+    #[wasm_bindgen(getter)]
+    pub fn strays(&self) -> u32 {
+        self.inner.strays()
+    }
+
+    /// Points one stray press costs.
+    #[wasm_bindgen(getter, js_name = strayPenalty)]
+    pub fn stray_penalty(&self) -> u32 {
+        crate::judge::Rules::DEFAULT.stray_penalty
+    }
+
+    /// Summary as JSON: score, maxCombo, accuracyBp, perfect, great, good, miss, stray, rank.
     pub fn summary(&self) -> Result<String, JsError> {
         Ok(serde_json::to_string(&self.inner.summary())?)
     }

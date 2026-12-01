@@ -11,6 +11,6 @@ mod wasm;
 
 pub use beatmap::{Beatmap, Difficulty, Note};
 pub use generate::{GenerateError, generate};
-pub use judge::{Grade, Hit, InputEvent, Judge, Summary, judge_log};
+pub use judge::{Grade, Hit, InputEvent, Judge, Replay, Rules, Summary, judge_log, replay_log};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

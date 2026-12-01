@@ -25,6 +25,8 @@ export interface Summary {
   great: number
   good: number
   miss: number
+  /** Presses that hit nothing. */
+  stray: number
   rank: string
 }
 

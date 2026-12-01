@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calibrate, median, tapErrors, timingStats } from './timing'
+import { ClockStepMeter, calibrate, median, tapErrors, timingStats } from './timing'
 
 describe('timingStats', () => {
   it('reports mean, spread and early/late counts', () => {
@@ -60,5 +60,49 @@ describe('calibrate', () => {
 
   it('refuses to calibrate from too few taps', () => {
     expect(calibrate([10, 12, 9])).toBeNull()
+  })
+})
+
+describe('ClockStepMeter', () => {
+  /** Runs `frames` frames at `fps` against an audio clock that only moves every `stepMs`. */
+  function run(meter: ClockStepMeter, stepMs: number, frames: number, fps = 60, startMs = 0) {
+    for (let frame = 0; frame < frames; frame++) {
+      const realMs = startMs + frame * (1000 / fps)
+      meter.sample(Math.floor(realMs / stepMs) * stepMs)
+    }
+  }
+
+  it('has nothing to report before a full window', () => {
+    const meter = new ClockStepMeter(60)
+    run(meter, 10, 59)
+    expect(meter.stats()).toEqual({ windows: 0, minMs: 0, medianMs: 0, maxMs: 0 })
+  })
+
+  it.each([
+    ['128 frames at 48 kHz', 128000 / 48000],
+    ['128 frames at 44.1 kHz', 128000 / 44100],
+    ['10 ms driver', 10],
+    ['1024 frames at 48 kHz', 1024000 / 48000],
+  ])('recovers the step size: %s', (_name, stepMs) => {
+    for (const fps of [60, 144]) {
+      const meter = new ClockStepMeter(60)
+      run(meter, stepMs, 600, fps)
+      const stats = meter.stats()
+      expect(stats.windows).toBe(10)
+      expect(stats.minMs).toBeCloseTo(stepMs, 1)
+      expect(stats.medianMs).toBeCloseTo(stepMs, 1)
+      expect(stats.maxMs).toBeCloseTo(stepMs, 1)
+    }
+  })
+
+  it('does not count a pause as a clock step', () => {
+    const meter = new ClockStepMeter(60)
+    run(meter, 10, 30)
+    meter.interrupt()
+    // The audio clock resumes 7.3 s later; that jump is not a step.
+    run(meter, 10, 60, 60, 7300)
+    const stats = meter.stats()
+    expect(stats.windows).toBe(1)
+    expect(stats.maxMs).toBeCloseTo(10, 1)
   })
 })

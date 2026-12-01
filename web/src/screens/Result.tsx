@@ -54,6 +54,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
           <b>{summary.miss}</b>MISS
         </li>
       </ul>
+      {summary.stray > 0 && <p className="hint">กดพลาด (ไม่โดนโน้ต) {summary.stray} ครั้ง ถูกหักคะแนนครั้งละเล็กน้อย</p>}
 
       <div className="timing">
         <h3>TIMING</h3>
