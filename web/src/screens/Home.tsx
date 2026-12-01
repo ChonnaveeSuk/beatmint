@@ -227,6 +227,10 @@ export function Home(props: Props) {
           />
         </label>
         <label className="option">
+          <span>เสียง effect (เสียงตอนกดโดน, combo, นับถอยหลัง)</span>
+          <input type="checkbox" checked={settings.sfx} onChange={(event) => props.onSettings({ sfx: event.target.checked })} />
+        </label>
+        <label className="option">
           <span>โหมด debug (แสดง timing error ของทุก hit)</span>
           <input type="checkbox" checked={settings.debug} onChange={(event) => props.onSettings({ debug: event.target.checked })} />
         </label>

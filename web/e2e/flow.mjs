@@ -2,6 +2,7 @@
 //   prompt → song → mint → a guest with no wallet pays and plays through the relayer →
 //   a wallet player pays and plays → scores → close round → claim → withdraw
 // Run with `just e2e`, which starts anvil, the server and the web app first.
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { privateKeyToAccount } from 'viem/accounts'
 
@@ -54,6 +55,10 @@ const switchAccount = async (address) => {
  */
 async function playRun(on, beatmapHash, skipEvery) {
   await on.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
+  if (process.env.E2E_SHOT_DIR) {
+    await on.waitForFunction(() => window.__beatmintSongNow() > -1500, null, { timeout: 30_000 })
+    await on.screenshot({ path: `${process.env.E2E_SHOT_DIR}/countdown-${skipEvery}.png` })
+  }
   await on.evaluate(
     async ({ beatmapHash, skipEvery }) => {
       const map = await (await fetch(`/api/levels/${beatmapHash}/beatmap.json`)).json()
@@ -111,6 +116,7 @@ try {
   await composing.locator('.forge-active', { hasText: 'แต่งเพลง' }).waitFor({ timeout: 10_000 })
   check('each generation stage was shown while it ran', (await composing.locator('.forge-done').count()) === 1)
   const asked = await composing.locator('.forge-prompt [aria-label]').getAttribute('aria-label')
+  if (process.env.E2E_SHOT_DIR) await page.screenshot({ path: `${process.env.E2E_SHOT_DIR}/forge.png`, fullPage: true })
   check('the rewritten music prompt is shown while composing', asked.includes('BPM') && asked.includes(PROMPT), asked)
   const count = page.locator('[data-testid=preview-count]')
   await count.waitFor({ timeout: 30_000 })
@@ -118,6 +124,7 @@ try {
   const early = Number(await count.locator('b').textContent())
   await page.waitForFunction((all) => document.querySelector('[data-testid=preview-count] b')?.textContent === String(all), total, { timeout: 10_000 })
   check('the notes appear over the waveform a few at a time', total > 30 && early < total, `${early} of ${total} on first look`)
+  if (process.env.E2E_SHOT_DIR) await page.screenshot({ path: `${process.env.E2E_SHOT_DIR}/ready.png`, fullPage: true })
   check('the last step, mint, is the one waiting', (await page.locator('.forge-steps .forge-active').textContent()).includes('mint'))
   await button(page, 'MINT').waitFor({ timeout: 30_000 })
   check('a guest cannot mint', await button(page, 'MINT').isDisabled())
@@ -165,6 +172,12 @@ try {
   check('wallet player paid and scored higher than the guest', shown > guestShown, `${shown} vs ${guestShown}`)
   const line = await page.locator('[data-testid=commentary]').textContent({ timeout: 10_000 })
   check('the result has a line of commentary naming the level', line.includes(PROMPT), line)
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15_000 }), button(page, 'บันทึกการ์ดผล').click()])
+  const cardPath = process.env.E2E_CARD_PATH ?? (await download.path())
+  if (process.env.E2E_CARD_PATH) await download.saveAs(cardPath)
+  const card = await readFile(cardPath)
+  const png = card.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+  check('the result card downloads as a 1080×1350 PNG named after the level', png && card.readUInt32BE(16) === 1080 && card.readUInt32BE(20) === 1350 && download.suggestedFilename() === 'beatmint-synthwave-night-drive-fast.png', download.suggestedFilename())
   const signed = await submitScore(page)
   check('server signed the same score the browser showed', signed === shown, `${signed} vs ${shown}`)
 

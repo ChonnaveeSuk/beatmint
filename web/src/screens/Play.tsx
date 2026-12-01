@@ -4,6 +4,7 @@ import { type Level, LiveJudge, type Summary } from '../engine'
 import { PauseGuard } from '../game/pause'
 import { SongClock } from '../game/clock'
 import { GRADE_LABELS, LANE_KEYS } from '../game/lanes'
+import { Sfx, comboMilestone, countdownDigit } from '../game/sfx'
 import { Stage } from '../game/stage'
 import { ClockStepMeter, type ClockStepStats, type DelayStats, delayStats, formatMs, timingStats } from '../game/timing'
 import type { Settings } from '../settings'
@@ -62,7 +63,8 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
     let disposed = false
     let cleanup = () => {}
 
-    Stage.create(element, level.beatmap, settings.travelMs, !window.matchMedia('(pointer: coarse)').matches)
+    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    Stage.create(element, level.beatmap, settings.travelMs, !window.matchMedia('(pointer: coarse)').matches, motion)
       .then((stage) => {
         if (disposed) {
           stage.destroy()
@@ -73,6 +75,17 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
         const judge = new LiveJudge(level.json)
         const context = audioContext()
         const clock = new SongClock(context, settings.preciseClock)
+        const sfx = new Sfx(context, settings.sfx)
+        let lastCombo = 0
+        let lastDigit: number | null = null
+        /** After anything that can change the combo: fanfare when it crosses 50, 100, ... */
+        const comboChanged = (now: number) => {
+          const mark = comboMilestone(lastCombo, judge.combo)
+          lastCombo = judge.combo
+          if (!mark) return
+          stage.celebrate(mark, now)
+          sfx.combo(mark)
+        }
         const hits: HitRecord[] = []
         const inputLog: PlayResult['inputLog'] = []
         let autoNext = 0
@@ -121,6 +134,8 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
           const note = hit.note
           hit.free()
           stage.hit(note, record.grade, tMs)
+          sfx.grade(record.grade)
+          comboChanged(tMs)
           hits.push(record)
           if (settings.debug) {
             setRecent(hits.slice(-10).reverse())
@@ -177,7 +192,20 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
               autoNext++
             }
           }
-          for (const note of judge.advance(now)) stage.miss(note, now)
+          let missed = false
+          for (const note of judge.advance(now)) {
+            stage.miss(note, now)
+            missed = true
+          }
+          if (missed) {
+            sfx.grade(3)
+            lastCombo = judge.combo
+          }
+          const digit = countdownDigit(now)
+          if (digit !== lastDigit) {
+            if (digit !== null && lastDigit !== 0) sfx.countdown(digit)
+            lastDigit = digit
+          }
           stage.render(now, judge.score, judge.combo)
 
           if (now > level.beatmap.durationMs + TAIL_MS) {
@@ -216,6 +244,7 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
           // Never leave the shared context suspended for the next screen.
           if (guard.paused) void context.resume()
           stage.destroy()
+          sfx.dispose()
           judge.free()
         }
         if (disposed) cleanup()
@@ -226,7 +255,7 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
       disposed = true
       cleanup()
     }
-  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, auto])
+  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.sfx, auto])
 
   const stats = timingStats(allDeltas)
 

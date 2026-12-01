@@ -16,10 +16,11 @@ export function qrPath(text: string): { size: number; path: string } {
   return { size, path }
 }
 
-/** The same code as a standalone SVG document, for drawing onto a canvas. */
-export function qrSvg(text: string): string {
-  const { size, path } = qrPath(text)
-  const quiet = 4
-  const full = size + quiet * 2
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-quiet} ${-quiet} ${full} ${full}" shape-rendering="crispEdges"><rect x="${-quiet}" y="${-quiet}" width="${full}" height="${full}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`
+/** The code as rows of cells, true where dark, for drawing onto a canvas. */
+export function qrModules(text: string): boolean[][] {
+  const qr = qrcode(0, 'M')
+  qr.addData(text)
+  qr.make()
+  const size = qr.getModuleCount()
+  return Array.from({ length: size }, (_, row) => Array.from({ length: size }, (_, column) => qr.isDark(row, column)))
 }

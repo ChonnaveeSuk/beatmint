@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
+import { downloadCard } from '../card'
 import { timingStats } from '../game/timing'
 import { clampOffset } from '../settings'
 import { formatMs } from '../game/timing'
@@ -17,12 +18,15 @@ interface Props {
   chainSlot?: ReactNode
   /** A line about this run from the server's commentator, when it has one. */
   commentary?: string | null
+  /** Where this level can be played by others; goes on the result card as a QR code. */
+  levelUrl?: string
 }
 
 const BIN_MS = 15
 const BINS = 18 // covers −135..+135 ms
 
-export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary }: Props) {
+export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary, levelUrl }: Props) {
+  const [cardError, setCardError] = useState('')
   const { summary, hits } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
   const bins = new Array<number>(BINS).fill(0)
@@ -108,10 +112,21 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
             เล่นอีกรอบ
           </button>
         )}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setCardError('')
+            downloadCard({ title, summary, levelUrl }).catch((reason: unknown) => setCardError(String(reason)))
+          }}
+        >
+          บันทึกการ์ดผล (.png)
+        </button>
         <button type="button" className="btn" onClick={onHome}>
           {chainSlot ? 'หน้าแรก' : 'เลือกเพลงใหม่'}
         </button>
       </div>
+      {cardError && <p className="warn">สร้างรูปไม่สำเร็จ: {cardError}</p>}
     </section>
   )
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { qrPath, qrSvg } from './qr'
+import { qrModules, qrPath } from './qr'
 
 describe('qrPath', () => {
   it('makes a square code with the three finder patterns', () => {
@@ -25,11 +25,13 @@ describe('qrPath', () => {
   })
 })
 
-describe('qrSvg', () => {
-  it('is a standalone black-on-white SVG', () => {
-    const svg = qrSvg('hello')
-    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true)
-    expect(svg).toContain('fill="#fff"')
-    expect(svg).toContain('fill="#000"')
+describe('qrModules', () => {
+  it('agrees with the path cell for cell', () => {
+    const text = 'http://192.168.1.20:4173/#/level/12'
+    const modules = qrModules(text)
+    const { size, path } = qrPath(text)
+    expect(modules).toHaveLength(size)
+    const dark = new Set(path.match(/M\d+ \d+/g))
+    modules.forEach((row, r) => row.forEach((cell, c) => expect(cell).toBe(dark.has(`M${c} ${r}`))))
   })
 })

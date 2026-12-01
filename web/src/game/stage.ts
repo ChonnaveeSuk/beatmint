@@ -1,6 +1,7 @@
 import { Application, Graphics, Text } from 'pixi.js'
 import type { Beatmap } from '../engine'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
+import { countdownDigit } from './sfx'
 
 const GRADE_COLORS = [0xffd23f, 0x35e0ff, 0x7dff5a, 0xff3d81]
 const MISS = 3
@@ -38,6 +39,12 @@ export class Stage {
   private bursts: Burst[] = []
   private judged = { grade: 0, atMs: -1e9 }
   private comboChangedAt = -1e9
+  private shakeAt = -1e9
+  private shakeSize = 0
+  private milestone = { value: 0, atMs: -1e9 }
+  private readonly milestoneText: Text
+  /** False when the player asked for reduced motion: no shake, no zooming text. */
+  private readonly motion: boolean
   private lastCombo = 0
 
   private width = 0
@@ -50,7 +57,8 @@ export class Stage {
   private readonly beatmap: Beatmap
   private readonly travelMs: number
 
-  private constructor(app: Application, beatmap: Beatmap, travelMs: number, keyLabels: boolean) {
+  private constructor(app: Application, beatmap: Beatmap, travelMs: number, keyLabels: boolean, motion: boolean) {
+    this.motion = motion
     this.app = app
     this.beatmap = beatmap
     this.travelMs = travelMs
@@ -75,14 +83,15 @@ export class Stage {
     this.comboText = text(44, 0xffffff)
     this.comboLabel = text(12, 0xb9b0e6)
     this.scoreText = text(18, 0xffffff)
+    this.milestoneText = text(22, 0xffd23f)
 
     app.stage.addChild(this.background, this.notes, this.effects, ...this.keyLabels)
-    app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.scoreText)
+    app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.scoreText, this.milestoneText)
   }
 
   /** Prefers WebGPU and falls back to WebGL when the browser has no usable adapter. */
   /** `keyLabels`: print D F J K under the lanes; pointless on a touch screen. */
-  static async create(host: HTMLElement, beatmap: Beatmap, travelMs: number, keyLabels = true): Promise<Stage> {
+  static async create(host: HTMLElement, beatmap: Beatmap, travelMs: number, keyLabels = true, motion = true): Promise<Stage> {
     await document.fonts.load(`16px ${DISPLAY_FONT}`).catch(() => undefined)
     const app = new Application()
     await app.init({
@@ -94,7 +103,7 @@ export class Stage {
       resolution: Math.min(window.devicePixelRatio || 1, 2),
     })
     host.appendChild(app.canvas)
-    return new Stage(app, beatmap, travelMs, keyLabels)
+    return new Stage(app, beatmap, travelMs, keyLabels, motion)
   }
 
   onFrame(callback: () => void): void {
@@ -125,6 +134,19 @@ export class Stage {
   miss(note: number, nowMs: number): void {
     this.noteState[note] = MISSED
     this.judged = { grade: MISS, atMs: nowMs }
+    this.shake(nowMs, 3)
+  }
+
+  /** A short, light jolt of the whole playfield, `size` pixels at its start. */
+  shake(nowMs: number, size: number): void {
+    this.shakeAt = nowMs
+    this.shakeSize = size
+  }
+
+  /** Celebrates a combo milestone (50, 100, ...) with a banner and a flash down the lanes. */
+  celebrate(combo: number, nowMs: number): void {
+    this.milestone = { value: combo, atMs: nowMs }
+    this.shake(nowMs, 5)
   }
 
   private layout(width: number, height: number): void {
@@ -153,6 +175,7 @@ export class Stage {
     this.comboText.position.set(width / 2, height * 0.24)
     this.comboLabel.position.set(width / 2, height * 0.24 + 40)
     this.judgeText.position.set(width / 2, hitY - Math.min(190, height * 0.3))
+    this.milestoneText.position.set(width / 2, height * 0.24 - 62)
   }
 
   private yAt(noteMs: number, nowMs: number): number {
@@ -207,17 +230,44 @@ export class Stage {
       })
     }
 
-    if (nowMs < 0) {
-      this.judgeText.text = nowMs < -1000 ? 'READY' : 'GO!'
-      this.judgeText.style.fill = 0xffffff
+    // The jolt dies away in 140 ms; drawn by moving the whole scene, never the hit line's timing.
+    const shakeAge = nowMs - this.shakeAt
+    if (this.motion && shakeAge >= 0 && shakeAge < 140) {
+      const size = this.shakeSize * (1 - shakeAge / 140)
+      this.app.stage.position.set(Math.sin(shakeAge * 0.9) * size, Math.cos(shakeAge * 1.3) * size * 0.6)
+    } else {
+      this.app.stage.position.set(0, 0)
+    }
+
+    const milestoneAge = nowMs - this.milestone.atMs
+    if (milestoneAge >= 0 && milestoneAge < 1100) {
+      const fade = 1 - milestoneAge / 1100
+      this.milestoneText.text = `${this.milestone.value} COMBO!`
+      this.milestoneText.alpha = Math.min(1, fade * 2)
+      this.milestoneText.scale.set(this.motion ? 1 + 0.5 * Math.max(0, 1 - milestoneAge / 180) : 1)
+      if (this.motion) {
+        for (let lane = 0; lane < 4; lane++) {
+          fx.rect(left + lane * laneWidth, 0, laneWidth, this.height).fill({ color: LANE_COLORS[lane], alpha: 0.22 * fade * fade })
+        }
+      }
+    } else {
+      this.milestoneText.alpha = 0
+    }
+
+    const digit = countdownDigit(nowMs)
+    if (nowMs < 0 || (nowMs < 500 && this.judged.atMs < 0)) {
+      // 3, 2, 1 through the lead-in, then GO until the first note is judged.
+      this.judgeText.text = digit === null ? 'READY' : digit === 0 ? 'GO!' : String(digit)
+      this.judgeText.style.fill = digit === 0 ? 0x7dff5a : 0xffffff
       this.judgeText.alpha = 1
-      this.judgeText.scale.set(1)
+      const sinceTick = digit === null || digit === 0 ? nowMs : (nowMs + 2400) % 800
+      this.judgeText.scale.set(this.motion && digit !== null ? 1 + 0.6 * Math.max(0, 1 - Math.max(0, sinceTick) / 200) : 1)
     } else {
       const age = nowMs - this.judged.atMs
       this.judgeText.text = GRADE_LABELS[this.judged.grade]
       this.judgeText.style.fill = GRADE_COLORS[this.judged.grade]
       this.judgeText.alpha = age < 0 || age > 650 ? 0 : age < 450 ? 1 : 1 - (age - 450) / 200
-      this.judgeText.scale.set(1 + 0.35 * Math.max(0, 1 - age / 110))
+      this.judgeText.scale.set(this.motion ? 1 + 0.35 * Math.max(0, 1 - age / 110) : 1)
     }
 
     if (combo !== this.lastCombo) {
@@ -227,7 +277,7 @@ export class Stage {
     const showCombo = combo >= 2
     this.comboText.text = showCombo ? String(combo) : ''
     this.comboLabel.text = showCombo ? 'COMBO' : ''
-    this.comboText.scale.set(1 + 0.25 * Math.max(0, 1 - (nowMs - this.comboChangedAt) / 100))
+    this.comboText.scale.set(this.motion ? 1 + 0.25 * Math.max(0, 1 - (nowMs - this.comboChangedAt) / 100) : 1)
     this.scoreText.text = String(score).padStart(7, '0')
   }
 

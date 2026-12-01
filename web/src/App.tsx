@@ -4,6 +4,7 @@ import { type ChainInfo, fetchAudio, fetchBeatmap, loadChainInfo } from './chain
 import type { ChainRun } from './chain/ui'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
+import { joinUrl } from './host'
 import { navigate, useRoute } from './route'
 import { Calibrate } from './screens/Calibrate'
 import type { ForgeState } from './screens/Forge'
@@ -238,6 +239,7 @@ function App() {
         title={stage.title}
         result={result}
         commentary={commentary}
+        levelUrl={chain && chainRun ? joinUrl(window.location.origin, chain.info.publicBaseUrl, chainRun.levelId).url : undefined}
         offsetMs={offsetMs}
         onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}
         onRetry={() => start(auto)}
