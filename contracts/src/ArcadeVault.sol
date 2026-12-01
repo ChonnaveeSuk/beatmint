@@ -23,6 +23,8 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
 
     bytes32 public constant SCORE_TYPEHASH =
         keccak256("Score(uint256 playId,address player,uint256 levelId,uint256 score,uint256 deadline)");
+    bytes32 public constant PLAY_TYPEHASH =
+        keccak256("Play(address player,uint256 levelId,uint256 nonce,uint256 deadline)");
 
     struct Play {
         address player;
@@ -58,6 +60,8 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
     mapping(uint256 playId => Play) public plays;
     mapping(uint256 levelId => uint256) public currentRound;
     mapping(address => uint256) public withdrawable;
+    /// @notice Next nonce a player must sign for `payToPlayFor`; each signature works once.
+    mapping(address player => uint256) public playNonces;
     mapping(uint256 levelId => mapping(uint256 round => Round)) private _rounds;
     mapping(uint256 levelId => mapping(uint256 round => Entry[])) private _boards;
 
@@ -118,13 +122,39 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
     /// @notice Pay the fee for one play of `levelId`. Needs a USDT allowance of `playFee`.
     /// @return playId Pass this to the score server and to `submitScore`.
     function payToPlay(uint256 levelId) external nonReentrant returns (uint256 playId) {
+        return _pay(msg.sender, levelId);
+    }
+
+    /// @notice Pay for one play on behalf of `player`, who signed for it (EIP-712 `Play`).
+    ///         Anyone may send this; the fee still comes from `player`, who must have given
+    ///         the vault an allowance. The signature names the level, expires at `deadline`
+    ///         and is tied to `playNonces[player]`, so it cannot be reused or redirected.
+    function payToPlayFor(address player, uint256 levelId, uint256 deadline, bytes calldata signature)
+        external
+        nonReentrant
+        returns (uint256 playId)
+    {
+        if (block.timestamp > deadline) revert SignatureExpired();
+        uint256 nonce = playNonces[player]++;
+        (address recovered, ECDSA.RecoverError err,) =
+            ECDSA.tryRecover(hashPlay(player, levelId, nonce, deadline), signature);
+        if (err != ECDSA.RecoverError.NoError || recovered != player || player == address(0)) revert BadSignature();
+        return _pay(player, levelId);
+    }
+
+    /// @notice EIP-712 digest a player signs to let someone else send their `payToPlay`.
+    function hashPlay(address player, uint256 levelId, uint256 nonce, uint256 deadline) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(PLAY_TYPEHASH, player, levelId, nonce, deadline)));
+    }
+
+    function _pay(address player, uint256 levelId) private returns (uint256 playId) {
         address creator = levels.creatorOf(levelId);
         if (creator == address(0)) revert UnknownLevel(levelId);
 
         // Split what actually arrived, so a token that charges a transfer fee cannot
         // leave the vault owing more than it holds.
         uint256 before = usdt.balanceOf(address(this));
-        usdt.safeTransferFrom(msg.sender, address(this), playFee);
+        usdt.safeTransferFrom(player, address(this), playFee);
         uint256 received = usdt.balanceOf(address(this)) - before;
         if (received == 0) revert NothingReceived();
 
@@ -139,17 +169,29 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
         withdrawable[creator] += creatorShare;
 
         playId = ++totalPlays;
-        plays[playId] = Play({player: msg.sender, levelId: uint64(levelId), round: uint32(round), scored: false});
+        plays[playId] = Play({player: player, levelId: uint64(levelId), round: uint32(round), scored: false});
 
-        emit Played(playId, levelId, msg.sender, round, creatorShare, poolShare);
+        emit Played(playId, levelId, player, round, creatorShare, poolShare);
     }
 
     /// @notice Record the score of a paid play. `signature` comes from the score server,
     ///         which replays the player's inputs and signs the result.
     function submitScore(uint256 playId, uint256 score, uint256 deadline, bytes calldata signature) external {
+        if (plays[playId].player != address(0) && plays[playId].player != msg.sender) revert NotYourPlay();
+        _submit(playId, score, deadline, signature);
+    }
+
+    /// @notice Same as `submitScore`, sent by anyone on the player's behalf. The score goes
+    ///         to the player who paid for the play, never to the sender. No signature from
+    ///         the player is needed: the score server's signature already names the play,
+    ///         the player and the score, and nothing of the player's is spent.
+    function submitScoreFor(uint256 playId, uint256 score, uint256 deadline, bytes calldata signature) external {
+        _submit(playId, score, deadline, signature);
+    }
+
+    function _submit(uint256 playId, uint256 score, uint256 deadline, bytes calldata signature) private {
         Play storage play = plays[playId];
         if (play.player == address(0)) revert UnknownPlay(playId);
-        if (play.player != msg.sender) revert NotYourPlay();
         if (play.scored) revert ScoreAlreadySubmitted();
         if (block.timestamp > deadline) revert SignatureExpired();
         uint256 levelId = play.levelId;
@@ -163,8 +205,8 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
         if (err != ECDSA.RecoverError.NoError || recovered != scoreSigner) revert BadSignature();
 
         play.scored = true;
-        _record(_boards[levelId][round], msg.sender, score);
-        emit ScoreSubmitted(playId, levelId, msg.sender, round, score);
+        _record(_boards[levelId][round], play.player, score);
+        emit ScoreSubmitted(playId, levelId, play.player, round, score);
     }
 
     /// @notice EIP-712 digest the score server signs.
@@ -238,17 +280,29 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
 
     /// @notice The winner of a closed round collects its prize pool.
     function claimPrize(uint256 levelId, uint256 round) external nonReentrant {
+        if (_rounds[levelId][round].closed && _rounds[levelId][round].winner != msg.sender) revert NotWinner();
+        _claim(levelId, round);
+    }
+
+    /// @notice Sends a closed round's prize to its winner. Anyone may call it (a relayer
+    ///         does, for winners with no gas coin); the money only ever goes to the winner.
+    function claimPrizeFor(uint256 levelId, uint256 round) external nonReentrant {
+        _claim(levelId, round);
+    }
+
+    function _claim(uint256 levelId, uint256 round) private {
         Round storage r = _rounds[levelId][round];
         if (!r.closed) revert RoundNotClosed();
-        if (r.winner != msg.sender) revert NotWinner();
+        address winner = r.winner;
+        if (winner == address(0)) revert NotWinner();
         if (r.claimed) revert PrizeAlreadyClaimed();
 
         uint256 prize = r.pool;
         r.claimed = true;
         r.pool = 0;
-        usdt.safeTransfer(msg.sender, prize);
+        usdt.safeTransfer(winner, prize);
 
-        emit PrizeClaimed(levelId, round, msg.sender, prize);
+        emit PrizeClaimed(levelId, round, winner, prize);
     }
 
     /// @notice Creators collect their share of the play fees.
