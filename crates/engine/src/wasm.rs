@@ -24,7 +24,7 @@ pub fn generate_beatmap(pcm: &[f32], sample_rate: u32, difficulty: u8) -> Result
         pcm,
         sample_rate,
         difficulty,
-    ))?)
+    )?)?)
 }
 
 /// keccak256 of the beatmap as a 0x-prefixed hex string.

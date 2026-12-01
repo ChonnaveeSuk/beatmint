@@ -110,6 +110,55 @@ fn unsnapped(onsets: &[Onset]) -> Vec<Candidate> {
         .collect()
 }
 
+/// Length of the stretches in which the tempo grid is checked against the music.
+const SECTION_MS: f64 = 8000.0;
+/// Share of onset strength that must sit on the 16th-note grid for a section to be snapped.
+const MIN_GRID_FIT: f64 = 0.7;
+
+/// Strength-weighted share of onsets that lie on the 16th-note grid of `tempo`.
+fn grid_fit(onsets: &[Onset], tempo: &Tempo) -> f64 {
+    let step = tempo.period_ms / 4.0;
+    let tolerance = (step * 0.3).min(25.0);
+    let (mut on_grid, mut total) = (0.0, 0.0);
+    for onset in onsets {
+        let weight = f64::from(onset.strength.max(0.0));
+        let nearest = ((onset.t_ms - tempo.offset_ms) / step).round() * step + tempo.offset_ms;
+        if (onset.t_ms - nearest).abs() <= tolerance {
+            on_grid += weight;
+        }
+        total += weight;
+    }
+    if total > 0.0 { on_grid / total } else { 0.0 }
+}
+
+/// Places onsets on the tempo grid section by section. A section the song-wide tempo does
+/// not fit (a tempo change, a free-time break) gets its own tempo if it has a steady one,
+/// and otherwise keeps the raw onset times, so notes always follow what is actually heard.
+fn place_on_grid(onsets: &[Onset], song_tempo: Option<Tempo>, subdivisions: u32) -> Vec<Candidate> {
+    let Some(song_tempo) = song_tempo else {
+        return unsnapped(onsets);
+    };
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < onsets.len() {
+        let section_end_ms = ((onsets[start].t_ms / SECTION_MS).floor() + 1.0) * SECTION_MS;
+        let end = start + onsets[start..].partition_point(|o| o.t_ms < section_end_ms);
+        let section = &onsets[start..end];
+        let fits = |tempo: &Tempo| grid_fit(section, tempo) >= MIN_GRID_FIT;
+        let tempo = if fits(&song_tempo) {
+            Some(song_tempo)
+        } else {
+            estimate(section).filter(|local| local.is_steady() && fits(local))
+        };
+        match tempo {
+            Some(tempo) => out.extend(snap_to_grid(section, &tempo, subdivisions)),
+            None => out.extend(unsnapped(section)),
+        }
+        start = end;
+    }
+    out
+}
+
 /// Keeps the strongest candidates that respect the minimum gap and the density cap.
 fn thin(mut candidates: Vec<Candidate>, profile: &Profile, duration_ms: f64) -> Vec<Candidate> {
     candidates.retain(|c| c.t_ms >= LEAD_IN_MS && c.t_ms <= duration_ms - LEAD_OUT_MS);
@@ -274,27 +323,99 @@ fn assign_lanes(notes: &[Candidate], chords: &[bool], profile: &Profile) -> Vec<
     out
 }
 
+pub const MIN_SAMPLE_RATE: u32 = 8_000;
+pub const MAX_SAMPLE_RATE: u32 = 192_000;
+pub const MIN_SECONDS: f64 = 5.0;
+pub const MAX_SECONDS: f64 = 600.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GenerateError {
+    SampleRate(u32),
+    TooShort {
+        seconds: f64,
+    },
+    TooLong {
+        seconds: f64,
+    },
+    /// The samples contain NaN or infinity, which means the decoder produced garbage.
+    NotFinite,
+    /// Nothing rhythmic enough to place notes on (for example, silence).
+    NoBeats,
+}
+
+impl std::fmt::Display for GenerateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SampleRate(rate) => {
+                write!(
+                    f,
+                    "sample rate {rate} Hz is not supported ({MIN_SAMPLE_RATE}-{MAX_SAMPLE_RATE} Hz)"
+                )
+            }
+            Self::TooShort { seconds } => {
+                write!(
+                    f,
+                    "the audio is {seconds:.1} s long; at least {MIN_SECONDS:.0} s is needed"
+                )
+            }
+            Self::TooLong { seconds } => {
+                write!(
+                    f,
+                    "the audio is {seconds:.0} s long; the limit is {MAX_SECONDS:.0} s"
+                )
+            }
+            Self::NotFinite => write!(f, "the audio contains invalid samples (NaN or infinity)"),
+            Self::NoBeats => write!(
+                f,
+                "no clear beats were found; the audio may be silent or have no rhythm"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for GenerateError {}
+
 /// Builds a beatmap from mono PCM samples.
-pub fn generate(pcm: &[f32], sample_rate: u32, difficulty: Difficulty) -> Beatmap {
-    let duration_ms = pcm.len() as f64 * 1000.0 / f64::from(sample_rate.max(1));
+pub fn generate(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: Difficulty,
+) -> Result<Beatmap, GenerateError> {
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
+        return Err(GenerateError::SampleRate(sample_rate));
+    }
+    let duration_ms = pcm.len() as f64 * 1000.0 / f64::from(sample_rate);
+    if duration_ms < MIN_SECONDS * 1000.0 {
+        return Err(GenerateError::TooShort {
+            seconds: duration_ms / 1000.0,
+        });
+    }
+    if duration_ms > MAX_SECONDS * 1000.0 {
+        return Err(GenerateError::TooLong {
+            seconds: duration_ms / 1000.0,
+        });
+    }
+    if pcm.iter().any(|s| !s.is_finite()) {
+        return Err(GenerateError::NotFinite);
+    }
     let profile = difficulty.profile();
 
     let onsets = pick_onsets(&spectral_flux(pcm, sample_rate));
     let tempo = estimate(&onsets).filter(Tempo::is_steady);
-    let candidates = match &tempo {
-        Some(tempo) => snap_to_grid(&onsets, tempo, profile.subdivisions),
-        None => unsnapped(&onsets),
-    };
+    let candidates = place_on_grid(&onsets, tempo, profile.subdivisions);
     let selected = thin(candidates, &profile, duration_ms);
     let chords = mark_chords(&selected, &profile);
     let notes = assign_lanes(&selected, &chords, &profile);
+    if notes.is_empty() {
+        return Err(GenerateError::NoBeats);
+    }
 
-    Beatmap {
+    Ok(Beatmap {
         format: FORMAT,
         difficulty,
         bpm_x100: tempo.map_or(0, |t| (t.bpm() * 100.0).round() as u32),
         offset_ms: tempo.map_or(0, |t| t.offset_ms.round() as u32),
         duration_ms: duration_ms.round() as u32,
         notes,
-    }
+    })
 }

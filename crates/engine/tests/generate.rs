@@ -4,97 +4,8 @@ use beatmint_engine::onset::{pick_onsets, spectral_flux};
 use beatmint_engine::tempo::estimate;
 use beatmint_engine::{Beatmap, Difficulty, generate};
 
-const SR: u32 = 44_100;
-
-/// Small deterministic noise source so the fixtures are identical on every run.
-struct Noise(u32);
-
-impl Noise {
-    fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (self.0 >> 8) as f32 / (1 << 23) as f32 - 1.0
-    }
-}
-
-fn add_burst(pcm: &mut [f32], sr: u32, at_s: f64, len_s: f64, mut sample: impl FnMut(f64) -> f32) {
-    let start = (at_s * f64::from(sr)).round() as usize;
-    let len = (len_s * f64::from(sr)) as usize;
-    for i in 0..len {
-        if let Some(slot) = pcm.get_mut(start + i) {
-            *slot += sample(i as f64 / f64::from(sr));
-        }
-    }
-}
-
-fn kick(pcm: &mut [f32], sr: u32, at_s: f64) {
-    add_burst(pcm, sr, at_s, 0.15, |t| {
-        let freq = 50.0 + 90.0 * (-t * 30.0).exp();
-        (0.9 * (std::f64::consts::TAU * freq * t).sin() * (-t * 22.0).exp()) as f32
-    });
-}
-
-fn snare(pcm: &mut [f32], sr: u32, at_s: f64, noise: &mut Noise) {
-    add_burst(pcm, sr, at_s, 0.12, |t| {
-        let body = (std::f64::consts::TAU * 190.0 * t).sin() * 0.3;
-        ((body + f64::from(noise.next()) * 0.4) * (-t * 28.0).exp()) as f32
-    });
-}
-
-fn hat(pcm: &mut [f32], sr: u32, at_s: f64, noise: &mut Noise) {
-    let mut prev = 0.0;
-    add_burst(pcm, sr, at_s, 0.03, |t| {
-        let n = noise.next();
-        let high = n - prev; // first difference = crude high-pass
-        prev = n;
-        high * 0.2 * (-t * 120.0).exp() as f32
-    });
-}
-
-/// One percussive click per beat, first beat at `first_s`.
-fn click_track(bpm: f64, first_s: f64, seconds: f64, sr: u32) -> (Vec<f32>, Vec<f64>) {
-    let mut pcm = vec![0f32; (seconds * f64::from(sr)) as usize];
-    let mut noise = Noise(7);
-    let mut times = Vec::new();
-    let mut t = first_s;
-    while t < seconds - 0.2 {
-        snare(&mut pcm, sr, t, &mut noise);
-        times.push(t * 1000.0);
-        t += 60.0 / bpm;
-    }
-    (pcm, times)
-}
-
-/// Kick on every beat, snare on beats 2 and 4, hats on 8ths, 16th hats in every 4th bar,
-/// over a quiet sustained pad.
-fn drum_loop(bpm: f64, seconds: f64, sr: u32) -> Vec<f32> {
-    let n = (seconds * f64::from(sr)) as usize;
-    let mut pcm: Vec<f32> = (0..n)
-        .map(|i| (0.05 * (std::f64::consts::TAU * 220.0 * i as f64 / f64::from(sr)).sin()) as f32)
-        .collect();
-    let mut noise = Noise(42);
-    let beat = 60.0 / bpm;
-    let mut sixteenth = 0u32;
-    loop {
-        let t = 0.5 + f64::from(sixteenth) * beat / 4.0;
-        if t > seconds - 0.3 {
-            break;
-        }
-        let in_beat = sixteenth % 4;
-        let beat_no = sixteenth / 4;
-        let busy_bar = (beat_no / 4) % 4 == 3;
-        if in_beat == 0 {
-            kick(&mut pcm, sr, t);
-            if beat_no % 2 == 1 {
-                snare(&mut pcm, sr, t, &mut noise);
-            }
-        }
-        if in_beat.is_multiple_of(2) || busy_bar {
-            hat(&mut pcm, sr, t, &mut noise);
-        }
-        sixteenth += 1;
-    }
-    pcm
-}
+mod common;
+use common::{Noise, SR, click_track, drum_loop, snare};
 
 fn nearest_distance(sorted: &[f64], t: f64) -> f64 {
     let at = sorted.partition_point(|&v| v < t);
@@ -174,7 +85,7 @@ fn drum_loop_charts_are_valid_playable_and_on_the_beat() {
     let mut counts = Vec::new();
 
     for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
-        let beatmap = generate(&pcm, SR, difficulty);
+        let beatmap = generate(&pcm, SR, difficulty).unwrap();
         let profile = difficulty.profile();
         beatmap.validate().unwrap();
         assert!(
@@ -261,8 +172,8 @@ fn drum_loop_charts_are_valid_playable_and_on_the_beat() {
 #[test]
 fn generation_is_deterministic() {
     let pcm = drum_loop(110.0, 20.0, SR);
-    let a = generate(&pcm, SR, Difficulty::Hard);
-    let b = generate(&pcm, SR, Difficulty::Hard);
+    let a = generate(&pcm, SR, Difficulty::Hard).unwrap();
+    let b = generate(&pcm, SR, Difficulty::Hard).unwrap();
     assert_eq!(a, b);
     assert_eq!(a.hash(), b.hash());
 }
@@ -270,8 +181,8 @@ fn generation_is_deterministic() {
 #[test]
 fn other_sample_rates_give_the_same_musical_result() {
     let bpm = 128.0;
-    let at_48k = generate(&drum_loop(bpm, 30.0, 48_000), 48_000, Difficulty::Normal);
-    let at_44k = generate(&drum_loop(bpm, 30.0, SR), SR, Difficulty::Normal);
+    let at_48k = generate(&drum_loop(bpm, 30.0, 48_000), 48_000, Difficulty::Normal).unwrap();
+    let at_44k = generate(&drum_loop(bpm, 30.0, SR), SR, Difficulty::Normal).unwrap();
     at_48k.validate().unwrap();
     assert!((f64::from(at_48k.bpm_x100) / 100.0 - bpm).abs() < 0.15);
     let (a, b) = (note_times(&at_48k), note_times(&at_44k));
@@ -297,7 +208,7 @@ fn audio_without_a_steady_beat_still_yields_a_valid_chart() {
         snare(&mut pcm, SR, t, &mut noise);
         t += 0.31 + f64::from(step.next().abs()) * 0.9;
     }
-    let beatmap = generate(&pcm, SR, Difficulty::Normal);
+    let beatmap = generate(&pcm, SR, Difficulty::Normal).unwrap();
     beatmap.validate().unwrap();
     assert_eq!(beatmap.bpm_x100, 0, "no tempo should be claimed");
     assert!(
@@ -305,13 +216,4 @@ fn audio_without_a_steady_beat_still_yields_a_valid_chart() {
         "onsets should still become notes, got {}",
         beatmap.notes.len()
     );
-}
-
-#[test]
-fn silence_and_tiny_inputs_produce_empty_charts() {
-    for pcm in [vec![], vec![0.0; 10], vec![0.0; 5 * SR as usize]] {
-        let beatmap = generate(&pcm, SR, Difficulty::Hard);
-        beatmap.validate().unwrap();
-        assert!(beatmap.notes.is_empty());
-    }
 }

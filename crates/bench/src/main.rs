@@ -189,8 +189,9 @@ fn report(songs: &[Song]) {
         let detected: Vec<f64> = onsets.iter().map(|o| o.t_ms).collect();
         let result = match_events(&song.reference, &detected, TOLERANCE_MS);
 
-        let chart = generate(&song.pcm, SAMPLE_RATE, Difficulty::Hard);
-        let mut notes: Vec<f64> = chart.notes.iter().map(|n| f64::from(n.t_ms)).collect();
+        let mut notes: Vec<f64> = generate(&song.pcm, SAMPLE_RATE, Difficulty::Hard)
+            .map(|chart| chart.notes.iter().map(|n| f64::from(n.t_ms)).collect())
+            .unwrap_or_default();
         notes.dedup();
         let chart_result = match_events(&song.reference, &notes, TOLERANCE_MS);
 

@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
 
     let started = std::time::Instant::now();
-    let beatmap = generate(&pcm, SAMPLE_RATE, difficulty);
+    let beatmap = generate(&pcm, SAMPLE_RATE, difficulty)?;
     let elapsed = started.elapsed();
     beatmap.validate()?;
 
