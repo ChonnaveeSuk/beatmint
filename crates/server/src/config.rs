@@ -6,6 +6,9 @@ use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct ChainConfig {
     pub rpc_url: String,
+    /// The RPC address browsers are told to use. Usually the same; a path such as `/rpc`
+    /// when the web server proxies a chain that phones cannot reach directly (local anvil).
+    pub public_rpc_url: String,
     pub chain_id: u64,
     pub usdt: Address,
     pub levels: Address,
@@ -87,10 +90,12 @@ impl Config {
                     Some(_) => number("CHAIN_ID", 0)?,
                     None => number("KUB_TESTNET_CHAIN_ID", 25925)?,
                 };
+                let rpc_url = var("RPC_URL")
+                    .or_else(|| var("KUB_TESTNET_RPC_URL"))
+                    .unwrap_or_else(|| "https://rpc-testnet.bitkubchain.io".into());
                 Some(ChainConfig {
-                    rpc_url: var("RPC_URL")
-                        .or_else(|| var("KUB_TESTNET_RPC_URL"))
-                        .unwrap_or_else(|| "https://rpc-testnet.bitkubchain.io".into()),
+                    public_rpc_url: var("PUBLIC_RPC_URL").unwrap_or_else(|| rpc_url.clone()),
+                    rpc_url,
                     chain_id,
                     usdt,
                     levels,

@@ -50,7 +50,7 @@ export class Stage {
   private readonly beatmap: Beatmap
   private readonly travelMs: number
 
-  private constructor(app: Application, beatmap: Beatmap, travelMs: number) {
+  private constructor(app: Application, beatmap: Beatmap, travelMs: number, keyLabels: boolean) {
     this.app = app
     this.beatmap = beatmap
     this.travelMs = travelMs
@@ -68,6 +68,7 @@ export class Stage {
     this.keyLabels = LANE_KEYS.map((key, lane) => {
       const label = text(16, LANE_COLORS[lane])
       label.text = key
+      label.visible = keyLabels
       return label
     })
     this.judgeText = text(26, 0xffffff)
@@ -80,7 +81,8 @@ export class Stage {
   }
 
   /** Prefers WebGPU and falls back to WebGL when the browser has no usable adapter. */
-  static async create(host: HTMLElement, beatmap: Beatmap, travelMs: number): Promise<Stage> {
+  /** `keyLabels`: print D F J K under the lanes; pointless on a touch screen. */
+  static async create(host: HTMLElement, beatmap: Beatmap, travelMs: number, keyLabels = true): Promise<Stage> {
     await document.fonts.load(`16px ${DISPLAY_FONT}`).catch(() => undefined)
     const app = new Application()
     await app.init({
@@ -92,7 +94,7 @@ export class Stage {
       resolution: Math.min(window.devicePixelRatio || 1, 2),
     })
     host.appendChild(app.canvas)
-    return new Stage(app, beatmap, travelMs)
+    return new Stage(app, beatmap, travelMs, keyLabels)
   }
 
   onFrame(callback: () => void): void {
@@ -103,6 +105,11 @@ export class Stage {
   laneAt(x: number): number | undefined {
     const lane = Math.floor((x - this.left) / this.laneWidth)
     return lane >= 0 && lane < 4 ? lane : undefined
+  }
+
+  /** Like `laneAt`, but a touch just outside the playfield counts for the nearest lane. */
+  laneNear(x: number): number {
+    return Math.max(0, Math.min(3, Math.floor((x - this.left) / this.laneWidth)))
   }
 
   press(lane: number, nowMs: number): void {

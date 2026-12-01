@@ -7,7 +7,9 @@ import { submitBlocker } from '../submission'
 import { levelsAbi, usdtAbi, vaultAbi } from './abi'
 import { type SignedScore, requestScore, uploadLevel } from './api'
 import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
-import { guestApi, signPermit, signPlay } from './guest'
+import { type RelayerStatus, guestApi, loadRelayerStatus, signPermit, signPlay } from './guest'
+import { formatCoin, joinUrl, playsInRound } from '../host'
+import { QrCode } from '../QrCode'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
@@ -507,6 +509,116 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
       <button type="button" className="btn" onClick={onLevel}>
         กลับไปหน้าด่าน
       </button>
+    </section>
+  )
+}
+
+const HOST_POLL_MS = 2000
+
+/**
+ * The projector screen for a room playing one level together: a QR code to join and the
+ * round's leaderboard, re-read from the chain every two seconds.
+ */
+export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: (levelId: number) => void }) {
+  const { config, info } = useWallet()
+  const [level, setLevel] = useState<LevelState | null | undefined>(undefined)
+  const [relayer, setRelayer] = useState<RelayerStatus | null>(null)
+  const [stale, setStale] = useState(false)
+  /** Scores as of the previous poll, to mark rows that just changed. */
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set())
+
+  useEffect(() => {
+    if (levelId === null) return
+    let current = true
+    let known = new Map<string, bigint>()
+    let first = true
+    const poll = async () => {
+      // A hidden tab would only be throttled; skip the work until it is shown again.
+      if (document.hidden) return
+      const [next, status] = await Promise.all([loadLevel(config, info, levelId).catch(() => undefined), info.relayer ? loadRelayerStatus() : null])
+      if (!current) return
+      setRelayer(status)
+      if (next === undefined) return setStale(true)
+      setStale(false)
+      setLevel(next)
+      if (!next) return
+      const scores = new Map(next.board.map((entry) => [entry.player.toLowerCase(), entry.score]))
+      const changed = new Set([...scores].filter(([player, score]) => known.get(player) !== score).map(([player]) => player))
+      setFresh(first ? new Set() : changed)
+      known = scores
+      first = false
+    }
+    void poll()
+    const timer = setInterval(() => void poll(), HOST_POLL_MS)
+    return () => {
+      current = false
+      clearInterval(timer)
+    }
+  }, [config, info, levelId])
+
+  if (levelId === null) {
+    return (
+      <>
+        <p className="hint panel">เลือกด่านที่จะให้ทั้งห้องเล่นพร้อมกัน แล้วเปิดหน้านี้บนโปรเจกเตอร์</p>
+        <LevelList onOpen={onPick} />
+      </>
+    )
+  }
+  if (level === undefined) return <p className="busy">{stale ? 'ติดต่อ chain ไม่ได้ กำลังลองใหม่…' : 'กำลังโหลดด่าน…'}</p>
+  if (level === null) return <p className="warn">ไม่มีด่านหมายเลข {levelId}</p>
+
+  const join = joinUrl(window.location.origin, info.publicBaseUrl, levelId)
+  const plays = playsInRound(level.current.pool, level.fee)
+  return (
+    <section className="host" data-level={levelId}>
+      <div className="host-join">
+        <p className="eyebrow">สแกนเพื่อเล่น · ไม่ต้องมี wallet</p>
+        <QrCode text={join.url} label={`QR code ไปยัง ${join.url}`} />
+        <p className="host-url mono">{join.url.replace(/^https?:\/\//, '')}</p>
+        {!join.reachable && (
+          <p className="warn">
+            มือถือเปิด localhost ของเครื่องนี้ไม่ได้ ให้เปิดหน้านี้ด้วย IP ของเครื่อง (เช่น http://192.168.x.x:4173/#/host/{levelId}) หรือตั้ง PUBLIC_BASE_URL
+          </p>
+        )}
+        {!info.relayer && <p className="warn">server ยังไม่ได้ตั้ง relayer: ผู้เล่นต้องมี wallet และ tKUB เอง</p>}
+      </div>
+      <div className="host-board">
+        <p className="eyebrow">LEVEL #{levelId} · รอบ {level.round + 1}</p>
+        <h2>{level.title}</h2>
+        <dl className="host-stats">
+          <div>
+            <dt>เงินรางวัล</dt>
+            <dd data-testid="host-pool">{formatUsdt(level.current.pool)} USDT</dd>
+          </div>
+          <div>
+            <dt>เล่นไปแล้ว</dt>
+            <dd data-testid="host-plays">{plays} ครั้ง</dd>
+          </div>
+        </dl>
+        {level.board.length === 0 ? (
+          <p className="host-empty">ยังไม่มีคะแนน ใครจะเป็นคนแรก?</p>
+        ) : (
+          <ol className="host-ranks">
+            {level.board.map((entry, index) => (
+              <li key={entry.player} className={fresh.has(entry.player.toLowerCase()) ? 'fresh' : ''}>
+                <span className="board-rank">{index + 1}</span>
+                <span className="mono">{shortAddress(entry.player)}</span>
+                <b>{entry.score.toString()}</b>
+              </li>
+            ))}
+          </ol>
+        )}
+        <p className="host-foot" role="status">
+          {stale ? 'ติดต่อ chain ไม่ได้ ข้อมูลอาจไม่ใช่ล่าสุด · ' : ''}
+          อัปเดตทุก {HOST_POLL_MS / 1000} วินาที · แสดง 10 อันดับแรก
+        </p>
+        {relayer && (
+          <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
+            relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} tKUB
+            {relayer.low ? ` · ต่ำกว่า ${formatCoin(BigInt(relayer.lowBalanceWei))} เติมก่อนที่ guest จะเล่นไม่ได้` : ''}
+          </p>
+        )}
+      </div>
     </section>
   )
 }

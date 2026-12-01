@@ -246,6 +246,8 @@ function App() {
         <chain.ui.LevelPage key={route.id} levelId={route.id} debug={settings.debug} loading={busy} onPlay={startChainRun} />
       </>
     )
+  } else if (chain && route.name === 'host') {
+    body = <chain.ui.HostPage key={route.id} levelId={route.id} onPick={(id) => navigate(`#/host/${id}`)} />
   } else if (chain && route.name === 'levels') {
     body = <chain.ui.LevelList onOpen={openLevel} />
   } else if (chain && route.name === 'creator') {
@@ -281,7 +283,7 @@ function App() {
   }
 
   const page = (
-    <div className="shell">
+    <div className={route.name === 'host' ? 'shell shell-wide' : 'shell'}>
       <header className="marquee">
         <h1>
           BEAT<span>MINT</span>

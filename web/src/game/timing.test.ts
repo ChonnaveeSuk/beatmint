@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ClockStepMeter, calibrate, median, tapErrors, timingStats } from './timing'
+import { ClockStepMeter, calibrate, delayStats, median, tapErrors, timingStats } from './timing'
 
 describe('timingStats', () => {
   it('reports mean, spread and early/late counts', () => {
@@ -104,5 +104,18 @@ describe('ClockStepMeter', () => {
     const stats = meter.stats()
     expect(stats.windows).toBe(1)
     expect(stats.maxMs).toBeCloseTo(10, 1)
+  })
+})
+
+describe('delayStats', () => {
+  it('is empty for no samples', () => {
+    expect(delayStats([])).toEqual({ count: 0, medianMs: 0, maxMs: 0 })
+  })
+
+  it('reports the median and the worst case without reordering the input', () => {
+    const delays = [9, 1, 5]
+    expect(delayStats(delays)).toEqual({ count: 3, medianMs: 5, maxMs: 9 })
+    expect(delays).toEqual([9, 1, 5])
+    expect(delayStats([4, 2, 8, 6])).toEqual({ count: 4, medianMs: 5, maxMs: 8 })
   })
 })

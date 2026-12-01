@@ -97,7 +97,7 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
     let chain = state.config.chain.as_ref().map(|chain| {
         json!({
             "chainId": chain.chain_id,
-            "rpcUrl": chain.rpc_url,
+            "rpcUrl": chain.public_rpc_url,
             "explorerUrl": chain.explorer_url,
             "txType": chain.tx_type,
             "usdt": chain.usdt,

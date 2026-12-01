@@ -11,6 +11,8 @@ export interface ChainInfo {
   scoreSigner: `0x${string}` | null
   /** Address that pays gas for guests; null when guest play is off. */
   relayer: `0x${string}` | null
+  /** Where the server says the site is reachable from other devices. */
+  publicBaseUrl: string | null
   /** `auto`: EIP-1559 where the chain has a base fee. `legacy`: always the old format (set TX_TYPE=legacy on the server). */
   txType: 'auto' | 'legacy'
 }
@@ -20,8 +22,10 @@ export async function loadChainInfo(): Promise<ChainInfo | null> {
   try {
     const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
     if (!response.ok) return null
-    const body = (await response.json()) as { chain?: ChainInfo | null }
-    return body.chain ?? null
+    const body = (await response.json()) as { chain?: ChainInfo | null; publicBaseUrl?: string }
+    if (!body.chain) return null
+    // The server may hand out a path (`/rpc`) that this web server proxies to the chain.
+    return { ...body.chain, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null }
   } catch {
     return null
   }

@@ -40,7 +40,11 @@ function offlineServiceWorker(): Plugin {
   }
 }
 
-const apiProxy = { '/api': `http://localhost:${process.env.PORT ?? 8787}` }
+const apiProxy = {
+  '/api': `http://localhost:${process.env.PORT ?? 8787}`,
+  // Lets phones on the same Wi-Fi use a chain that only listens on this machine (local anvil).
+  '/rpc': { target: process.env.RPC_URL ?? 'http://127.0.0.1:8545', rewrite: () => '/' },
+}
 
 export default defineConfig({
   plugins: [react(), offlineServiceWorker()],

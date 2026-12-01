@@ -118,6 +118,7 @@ impl Harness {
         plays.insert(6, play(ALICE, hash));
         let chain = ChainConfig {
             rpc_url: "http://unused".into(),
+            public_rpc_url: "/rpc".into(),
             chain_id: 31337,
             usdt: Address::ZERO,
             levels: Address::ZERO,
@@ -511,6 +512,10 @@ async fn config_exposes_addresses_but_no_key() {
     let config: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(config["chain"]["chainId"], 31337);
     assert_eq!(config["chain"]["txType"], "auto");
+    assert_eq!(
+        config["chain"]["rpcUrl"], "/rpc",
+        "browsers get the public RPC address"
+    );
     assert_eq!(
         config["chain"]["scoreSigner"],
         "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"

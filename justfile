@@ -35,7 +35,8 @@ chain:
     set -euo pipefail
     # A new chain starts play ids from 1 again, so score records from the last one must go.
     rm -rf ./data/anvil
-    anvil --chain-id 31337 --mnemonic "{{anvil_mnemonic}}" --silent &
+    # ANVIL_BLOCK_TIME=5 mines a block every 5 seconds, like a real chain, instead of one per transaction.
+    anvil --chain-id 31337 --mnemonic "{{anvil_mnemonic}}" --silent ${ANVIL_BLOCK_TIME:+--block-time $ANVIL_BLOCK_TIME} &
     trap 'kill %1 2>/dev/null' EXIT
     until cast chain-id --rpc-url {{anvil_rpc}} >/dev/null 2>&1; do sleep 0.2; done
     key() { cast wallet private-key "{{anvil_mnemonic}}" "$1"; }
@@ -61,18 +62,21 @@ dev-local: build-wasm
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
     # Anvil account 8 pays gas for guests.
     export RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
-    export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5173
+    export DATA_DIR=./data/anvil PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-http://localhost:5173}"
     export TX_TYPE="${TX_TYPE:-auto}"
+    # Browsers reach anvil through the web server, so phones on the Wi-Fi can use it too.
+    export PUBLIC_RPC_URL=/rpc
     # No API keys locally: songs and commentary come from the server's stand-ins.
     export MOCK_AI="${MOCK_AI:-1}"
     cargo run -p beatmint-server &
-    pnpm --filter web dev --port 5173 --strictPort &
+    # BEATMINT_LAN=1 (set by `just party`) also listens on the network, not only on this machine.
+    pnpm --filter web exec vite --port 5173 --strictPort ${BEATMINT_LAN:+--host} &
     wait
 
 # Whole product in a headless browser on a fresh local chain: mint, pay, play, submit,
 # close round, claim, withdraw. Needs ports 8545, 8787 and 5173 free. First run:
 # `pnpm --filter web exec playwright install chromium`. TX_TYPE=legacy just e2e tests legacy fees.
-e2e: build-wasm
+e2e *scripts="flow.mjs mobile.mjs": build-wasm
     #!/usr/bin/env bash
     set -uo pipefail
     mkdir -p target/tmp
@@ -99,13 +103,27 @@ e2e: build-wasm
         sleep 1
     done
     curl -sf http://localhost:5173/api/config >/dev/null || { tail -20 target/tmp/e2e-dev.log; exit 1; }
-    cd web && node e2e/flow.mjs
+    cd web && for script in {{scripts}}; do node "e2e/$script" || exit 1; done
+
+# 50 guests join, pay, play and submit at the same moment on a fresh local chain.
+# LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
+load: (e2e "flow.mjs" "load.mjs")
+
+# Party mode on the local chain: like dev-local, but reachable from phones on the same Wi-Fi.
+# Open the printed address plus /#/host on this machine, and scan the QR code with a phone.
+party:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    echo "host screen: http://${ip:-<this machine's IP>}:5173/#/host   (same Wi-Fi; under WSL2 see docs/DEMO_CHECKLIST.md)"
+    BEATMINT_LAN=1 PUBLIC_BASE_URL="http://${ip:-localhost}:5173" just dev-local
 
 # Demo-day mode: production web build (offline cache, /api proxied) on :4173 plus the server.
+# Listens on the network so phones on the same Wi-Fi can join from the host screen's QR code.
 # Reads contract addresses and keys from .env.
 preview: build-wasm
     pnpm --filter web build
-    trap 'kill 0' EXIT; cargo run --release -p beatmint-server & pnpm --filter web exec vite preview --port 4173 --strictPort & wait
+    trap 'kill 0' EXIT; cargo run --release -p beatmint-server & pnpm --filter web exec vite preview --port 4173 --strictPort --host & wait
 
 # Run every test suite
 test: test-rust test-contracts test-web

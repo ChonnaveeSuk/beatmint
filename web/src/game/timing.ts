@@ -86,6 +86,21 @@ function commonStep(a: number, b: number): number {
  * common divisor of those changes. Each window of frames gives one estimate; min / median /
  * max are over windows. Needs only the audio clock itself, no timers.
  */
+export interface DelayStats {
+  count: number
+  medianMs: number
+  maxMs: number
+}
+
+/** Median and worst case of a list of delays, for the debug panel. */
+export function delayStats(delays: readonly number[]): DelayStats {
+  if (delays.length === 0) return { count: 0, medianMs: 0, maxMs: 0 }
+  const sorted = [...delays].sort((a, b) => a - b)
+  const middle = sorted.length >> 1
+  const medianMs = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+  return { count: sorted.length, medianMs, maxMs: sorted[sorted.length - 1] }
+}
+
 export class ClockStepMeter {
   private last: number | undefined
   private frames = 0
