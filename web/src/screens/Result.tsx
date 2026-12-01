@@ -1,6 +1,7 @@
 import { timingStats } from '../game/timing'
 import { clampOffset } from '../settings'
 import { formatMs } from '../game/timing'
+import { submitBlocker } from '../submission'
 import type { PlayResult } from './Play'
 
 interface Props {
@@ -25,6 +26,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
   }
   const tallest = Math.max(1, ...bins)
   const suggested = clampOffset(offsetMs + stats.meanMs)
+  const blocker = submitBlocker(result)
   const worthAdjusting = stats.count >= 20 && Math.abs(stats.meanMs) >= 8
 
   return (
@@ -40,6 +42,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
         </div>
       </div>
 
+      {blocker && <p className="warn">{blocker}</p>}
       <ul className="tally">
         <li className="grade-0">
           <b>{summary.perfect}</b>PERFECT

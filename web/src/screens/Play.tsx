@@ -23,6 +23,9 @@ export interface PlayResult {
   hits: HitRecord[]
   /** Every key press with its judged timestamp; the server replays this to verify the score. */
   inputLog: { tMs: number; lane: number }[]
+  /** Set by the game itself from how the run was started; such runs are never sent for signing. */
+  auto: boolean
+  debug: boolean
 }
 
 interface Props {
@@ -160,7 +163,7 @@ export function Play({ title, buffer, level, settings, offsetMs, auto, onDone, o
             finished = true
             judge.finish()
             const summary = JSON.parse(judge.summary()) as Summary
-            callbacks.current.onDone({ summary, hits, inputLog })
+            callbacks.current.onDone({ summary, hits, inputLog, auto, debug: settings.debug })
           }
         })
 

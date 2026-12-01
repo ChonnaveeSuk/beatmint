@@ -1,0 +1,164 @@
+//! Levels and issued scores on the filesystem, under `DATA_DIR`.
+
+use beatmint_engine::Beatmap;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelMeta {
+    pub title: String,
+    /// MIME type of the stored audio; None until the audio is uploaded.
+    pub audio_type: Option<String>,
+}
+
+/// The one score the server agreed to sign for a paid play.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreRecord {
+    /// keccak256 of the input log that earned it.
+    pub log_hash: String,
+    pub score: u64,
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+/// `0x` followed by 64 lowercase hex digits; anything else never touches the filesystem.
+pub fn is_hash(text: &str) -> bool {
+    text.len() == 66
+        && text.starts_with("0x")
+        && text[2..]
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Store {
+    pub fn new(root: impl Into<PathBuf>) -> Store {
+        Store { root: root.into() }
+    }
+
+    fn level(&self, hash: &str) -> PathBuf {
+        debug_assert!(is_hash(hash));
+        self.root.join("levels").join(hash)
+    }
+
+    async fn read_json<T: for<'de> Deserialize<'de>>(path: PathBuf) -> std::io::Result<Option<T>> {
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(std::io::Error::other),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Writes through a temporary file so a crash never leaves half a file behind.
+    async fn write(path: PathBuf, bytes: &[u8]) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let temporary = path.with_extension("tmp");
+        tokio::fs::write(&temporary, bytes).await?;
+        tokio::fs::rename(&temporary, &path).await
+    }
+
+    pub async fn beatmap(&self, hash: &str) -> std::io::Result<Option<Beatmap>> {
+        Self::read_json(self.level(hash).join("beatmap.json")).await
+    }
+
+    pub async fn meta(&self, hash: &str) -> std::io::Result<Option<LevelMeta>> {
+        Self::read_json(self.level(hash).join("meta.json")).await
+    }
+
+    /// The first upload of a level wins; later ones leave it untouched.
+    pub async fn save_level(
+        &self,
+        hash: &str,
+        title: &str,
+        beatmap: &Beatmap,
+    ) -> std::io::Result<()> {
+        if self.meta(hash).await?.is_some() {
+            return Ok(());
+        }
+        let dir = self.level(hash);
+        Self::write(
+            dir.join("beatmap.json"),
+            &serde_json::to_vec(beatmap).map_err(std::io::Error::other)?,
+        )
+        .await?;
+        let meta = LevelMeta {
+            title: title.to_string(),
+            audio_type: None,
+        };
+        Self::write(
+            dir.join("meta.json"),
+            &serde_json::to_vec(&meta).map_err(std::io::Error::other)?,
+        )
+        .await
+    }
+
+    /// Returns false when the level is unknown. Audio, too, is only stored once.
+    pub async fn save_audio(
+        &self,
+        hash: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> std::io::Result<bool> {
+        let Some(mut meta) = self.meta(hash).await? else {
+            return Ok(false);
+        };
+        if meta.audio_type.is_some() {
+            return Ok(true);
+        }
+        let dir = self.level(hash);
+        Self::write(dir.join("audio.bin"), bytes).await?;
+        meta.audio_type = Some(content_type.to_string());
+        Self::write(
+            dir.join("meta.json"),
+            &serde_json::to_vec(&meta).map_err(std::io::Error::other)?,
+        )
+        .await?;
+        Ok(true)
+    }
+
+    pub async fn audio(&self, hash: &str) -> std::io::Result<Option<(String, Vec<u8>)>> {
+        let Some(LevelMeta {
+            audio_type: Some(kind),
+            ..
+        }) = self.meta(hash).await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            kind,
+            tokio::fs::read(self.level(hash).join("audio.bin")).await?,
+        )))
+    }
+
+    fn score_path(&self, scope: &str, play_id: u64) -> PathBuf {
+        self.root
+            .join("scores")
+            .join(scope)
+            .join(format!("{play_id}.json"))
+    }
+
+    /// `scope` separates deployments (chain id + vault address).
+    pub async fn score(&self, scope: &str, play_id: u64) -> std::io::Result<Option<ScoreRecord>> {
+        Self::read_json(self.score_path(scope, play_id)).await
+    }
+
+    pub async fn save_score(
+        &self,
+        scope: &str,
+        play_id: u64,
+        record: &ScoreRecord,
+    ) -> std::io::Result<()> {
+        Self::write(
+            self.score_path(scope, play_id),
+            &serde_json::to_vec(record).map_err(std::io::Error::other)?,
+        )
+        .await
+    }
+}

@@ -215,6 +215,17 @@ contract ArcadeVaultScoreTest is VaultFixture {
         );
     }
 
+    /// The server signs with its own EIP-712 code (crates/server/src/signer.rs). Both sides
+    /// are pinned to this one vector, so neither can drift without a test failing.
+    function test_HashScore_MatchesServerVector() public {
+        address deployed = 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0;
+        vm.etch(deployed, address(vault).code);
+        vm.chainId(25925);
+        bytes32 digest =
+            ArcadeVault(deployed).hashScore(7, 0x70997970C51812dc3A010C7d01b50e0d17dc79C8, 3, 182_750, 1_800_000_000);
+        assertEq(digest, 0xa91e5333427aa0015ebde5f63486a84c9910dcb1cd9370b996201caec1bb15e3);
+    }
+
     function test_ValidSignature_RecordsScore() public {
         bytes memory signature = _sign(SIGNER_KEY, vault, playId, alice, levelId, 4242, deadline);
         vm.expectEmit(true, true, true, true);

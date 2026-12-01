@@ -1,0 +1,96 @@
+//! Everything the server is told from outside comes from environment variables.
+
+use alloy_primitives::Address;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug)]
+pub struct ChainConfig {
+    pub rpc_url: String,
+    pub chain_id: u64,
+    pub usdt: Address,
+    pub levels: Address,
+    pub vault: Address,
+    /// Base URL of a block explorer, empty when the chain has none (local anvil).
+    pub explorer_url: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub port: u16,
+    pub data_dir: PathBuf,
+    /// Where browsers reach this server; token URIs are built from it.
+    pub public_base_url: String,
+    /// Seconds a signed score stays valid.
+    pub score_ttl_seconds: u64,
+    /// None until the contracts are deployed and their addresses are set.
+    pub chain: Option<ChainConfig>,
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn address(name: &str) -> Result<Option<Address>, String> {
+    match var(name) {
+        None => Ok(None),
+        Some(text) => text
+            .parse()
+            .map(Some)
+            .map_err(|_| format!("{name} is not a valid address")),
+    }
+}
+
+impl Config {
+    pub fn from_env() -> Result<Config, String> {
+        let number = |name: &str, default: u64| match var(name) {
+            None => Ok(default),
+            Some(text) => text
+                .parse::<u64>()
+                .map_err(|_| format!("{name} must be a whole number")),
+        };
+        let port = number("PORT", 8787)?;
+        let chain = match (
+            address("MOCK_USDT_ADDRESS")?,
+            address("LEVEL_NFT_ADDRESS")?,
+            address("ARCADE_VAULT_ADDRESS")?,
+        ) {
+            (Some(usdt), Some(levels), Some(vault)) => {
+                // RPC_URL / CHAIN_ID point the server at another chain (local anvil).
+                let chain_id = match var("CHAIN_ID") {
+                    Some(_) => number("CHAIN_ID", 0)?,
+                    None => number("KUB_TESTNET_CHAIN_ID", 25925)?,
+                };
+                Some(ChainConfig {
+                    rpc_url: var("RPC_URL")
+                        .or_else(|| var("KUB_TESTNET_RPC_URL"))
+                        .unwrap_or_else(|| "https://rpc-testnet.bitkubchain.io".into()),
+                    chain_id,
+                    usdt,
+                    levels,
+                    vault,
+                    explorer_url: var("EXPLORER_URL").unwrap_or_else(|| {
+                        if chain_id == 25925 {
+                            "https://testnet.kubscan.com".into()
+                        } else {
+                            String::new()
+                        }
+                    }),
+                })
+            }
+            _ => None,
+        };
+        Ok(Config {
+            port: u16::try_from(port).map_err(|_| "PORT is out of range".to_string())?,
+            data_dir: var("DATA_DIR").unwrap_or_else(|| "data".into()).into(),
+            public_base_url: var("PUBLIC_BASE_URL")
+                .unwrap_or_else(|| "http://localhost:5173".into())
+                .trim_end_matches('/')
+                .to_string(),
+            score_ttl_seconds: number("SCORE_TTL_SECONDS", 600)?,
+            chain,
+        })
+    }
+}
