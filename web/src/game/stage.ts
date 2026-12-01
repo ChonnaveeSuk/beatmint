@@ -1,9 +1,7 @@
 import { Application, Graphics, Text } from 'pixi.js'
 import type { Beatmap } from '../engine'
+import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 
-export const LANE_COLORS = [0xff3d81, 0x35e0ff, 0xffd23f, 0x7dff5a]
-export const LANE_KEYS = ['D', 'F', 'J', 'K']
-export const GRADE_LABELS = ['PERFECT', 'GREAT', 'GOOD', 'MISS']
 const GRADE_COLORS = [0xffd23f, 0x35e0ff, 0x7dff5a, 0xff3d81]
 const MISS = 3
 const DISPLAY_FONT = '"Press Start 2P", monospace'

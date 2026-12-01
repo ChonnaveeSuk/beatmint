@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { DIFFICULTIES, type Difficulty, type Level } from '../engine'
-import { LANE_KEYS } from '../game/stage'
+import { LANE_KEYS } from '../game/lanes'
+import type { FallbackLevel } from '../fallback'
 import type { Settings } from '../settings'
 import { formatMs } from '../game/timing'
 
@@ -20,6 +21,9 @@ interface Props {
   offsetMs: number
   onFile: (file: File) => void
   onDemo: () => void
+  /** Backup levels bundled with the build. */
+  fallbacks: FallbackLevel[]
+  onFallback: (level: FallbackLevel) => void
   onDifficulty: (difficulty: Difficulty) => void
   onStart: (auto: boolean) => void
   onCalibrate: () => void
@@ -74,6 +78,18 @@ export function Home(props: Props) {
             }}
           />
         </div>
+        {props.fallbacks.length > 0 && (
+          <div className="backup">
+            <h3>ด่านสำรอง (เล่นได้แม้ไม่มีเน็ต)</h3>
+            <div className="row">
+              {props.fallbacks.map((entry) => (
+                <button key={entry.audio} type="button" className="btn btn-small" onClick={() => props.onFallback(entry)} disabled={!!busy}>
+                  {entry.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {busy && <p className="busy">{busy}</p>}
         {error && <p className="warn">{error}</p>}
       </section>

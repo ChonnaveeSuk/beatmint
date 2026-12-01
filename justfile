@@ -19,6 +19,11 @@ build-wasm:
 dev: build-wasm
     trap 'kill 0' EXIT; cargo run -p beatmint-server & pnpm --filter web dev & wait
 
+# Build the web app and serve the production build (with the offline service worker) on :4173
+preview: build-wasm
+    pnpm --filter web build
+    pnpm --filter web exec vite preview --port 4173 --strictPort
+
 # Run every test suite
 test: test-rust test-contracts test-web
 

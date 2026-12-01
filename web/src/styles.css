@@ -265,6 +265,15 @@ input:focus-visible {
   background: rgb(125 255 90 / 0.08);
 }
 
+.backup {
+  margin-top: 16px;
+}
+
+.loading-game {
+  text-align: center;
+  padding-top: 40vh;
+}
+
 .segmented {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

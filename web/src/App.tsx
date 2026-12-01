@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react'
-import { decodeFile, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
+import { Suspense, lazy, useEffect, useState } from 'react'
+import { audioContext, decodeFile, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
 import { Calibrate } from './screens/Calibrate'
 import { Home, type Track } from './screens/Home'
-import { Play, type PlayResult } from './screens/Play'
+import type { PlayResult } from './screens/Play'
+import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
 import { Result } from './screens/Result'
 import { resolveOffsetMs, useSettings } from './settings'
+
+// The game screen pulls in PixiJS; loading it separately lets the first screen appear sooner.
+const loadPlay = () => import('./screens/Play')
+const Play = lazy(() => loadPlay().then((module) => ({ default: module.Play })))
 
 type Screen = 'home' | 'play' | 'result' | 'calibrate'
 
@@ -27,11 +32,15 @@ function App() {
   const [version, setVersion] = useState('')
   const [latency, setLatency] = useState(0)
   const offsetMs = resolveOffsetMs(settings, latency)
+  const [fallbacks, setFallbacks] = useState<FallbackLevel[]>([])
 
   useEffect(() => {
     loadEngine()
       .then(() => setVersion(engineVersion()))
       .catch((reason: unknown) => setError(`โหลด engine ไม่สำเร็จ: ${String(reason)}`))
+    void loadFallbackLevels().then(setFallbacks)
+    // Fetch the game screen in the background so START is instant.
+    void loadPlay()
   }, [])
 
   const analyse = async (title: string, load: () => Promise<AudioBuffer>, forDifficulty: Difficulty) => {
@@ -78,8 +87,9 @@ function App() {
 
   if (screen === 'play' && track && level) {
     return (
-      <Play
-        key={playId}
+      <Suspense fallback={<p className="busy loading-game">กำลังโหลดตัวเกม…</p>}>
+        <Play
+          key={playId}
         title={track.title}
         buffer={track.buffer}
         level={level}
@@ -91,7 +101,8 @@ function App() {
           setScreen('result')
         }}
         onQuit={() => setScreen('home')}
-      />
+        />
+      </Suspense>
     )
   }
 
@@ -136,6 +147,10 @@ function App() {
             offsetMs={offsetMs}
             onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), () => decodeFile(file), difficulty)}
             onDemo={() => analyse('Demo Loop 124', renderDemoTrack, difficulty)}
+            fallbacks={fallbacks}
+            onFallback={(entry) =>
+              analyse(entry.title, async () => audioContext().decodeAudioData(await fetchFallbackAudio(entry)), difficulty)
+            }
             onDifficulty={changeDifficulty}
             onStart={start}
             onCalibrate={() => setScreen('calibrate')}
