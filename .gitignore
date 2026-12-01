@@ -25,3 +25,4 @@ fixtures/dtx/
 
 # browser test artifacts
 .playwright-mcp/
+web/e2e/failure.png

@@ -17,6 +17,7 @@ just chain             # local chain: anvil + contracts + 100 MockUSDT for three
 just dev-local         # server + web against that local chain (run in a second terminal)
 just preview           # demo-day mode: production build with offline cache + server
 just test              # cargo test + forge test + web tests and build
+just e2e               # whole flow in a headless browser on a fresh local chain (mint → withdraw)
 just deploy            # deploy to KUB Testnet (chain 25925) and verify
 just bench             # score onset detection against drum charts in fixtures/dtx/
 ```
@@ -42,6 +43,11 @@ See [docs/DEMO_CHECKLIST.md](docs/DEMO_CHECKLIST.md) for the pre-stage checks, b
 The anvil mnemonic in the `justfile` is the public default that ships with Foundry. Those accounts are known to everyone: never send them real funds or use them on another network. `ANVIL_MIN_ROUND_DURATION=0 just chain` lets a round be closed immediately.
 
 Flow that was walked through in a browser on anvil: use the demo track → MINT → switch to wallet 2 → PAY TO PLAY → play → submit score → switch to wallet 1 → close round → wallet 2 claims → wallet 1 withdraws. End state: vault balance 0, creator +0.7 USDT, player −1 +0.3 USDT.
+
+`just e2e` starts both of those itself (ports 8545, 8787 and 5173 must be free) and walks mint → pay → play → submit → close round → claim → withdraw in headless Chromium, then checks the USDT balances and the fee of every transaction. First run: `pnpm --filter web exec playwright install chromium`.
+
+## Transaction fees
+The web app reads the gas price and base fee just before each transaction and offers 20% more (`web/src/chain/fees.ts`). `TX_TYPE=auto` (default) sends EIP-1559 transactions where the chain has a base fee; `TX_TYPE=legacy` forces legacy ones. `TX_TYPE=legacy just e2e` tests the legacy path.
 
 ## Server
 - `PUT /api/levels/{hash}/beatmap`, `PUT /api/levels/{hash}/audio`: the creator's browser stores the level; the hash in the path must be the beatmap's own hash.

@@ -33,6 +33,8 @@ dev: build-wasm
 chain:
     #!/usr/bin/env bash
     set -euo pipefail
+    # A new chain starts play ids from 1 again, so score records from the last one must go.
+    rm -rf ./data/anvil
     anvil --chain-id 31337 --mnemonic "{{anvil_mnemonic}}" --silent &
     trap 'kill %1 2>/dev/null' EXIT
     until cast chain-id --rpc-url {{anvil_rpc}} >/dev/null 2>&1; do sleep 0.2; done
@@ -58,9 +60,42 @@ dev-local: build-wasm
     export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
     export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5173
+    export TX_TYPE="${TX_TYPE:-auto}"
     cargo run -p beatmint-server &
     pnpm --filter web dev --port 5173 --strictPort &
     wait
+
+# Whole product in a headless browser on a fresh local chain: mint, pay, play, submit,
+# close round, claim, withdraw. Needs ports 8545, 8787 and 5173 free. First run:
+# `pnpm --filter web exec playwright install chromium`. TX_TYPE=legacy just e2e tests legacy fees.
+e2e: build-wasm
+    #!/usr/bin/env bash
+    set -uo pipefail
+    mkdir -p target/tmp
+    for port in 8545 8787 5173; do
+        if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
+            echo "port $port is in use; stop whatever is running there first"; exit 1
+        fi
+    done
+    pids=()
+    # Each helper runs in its own process group so everything it started can be stopped together.
+    cleanup() { for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null; done; }
+    trap cleanup EXIT
+    setsid just chain > target/tmp/e2e-chain.log 2>&1 &
+    pids+=($!)
+    for attempt in $(seq 1 120); do
+        grep -q "anvil is running" target/tmp/e2e-chain.log 2>/dev/null && break
+        sleep 0.5
+    done
+    grep -q "anvil is running" target/tmp/e2e-chain.log || { cat target/tmp/e2e-chain.log; exit 1; }
+    setsid just dev-local > target/tmp/e2e-dev.log 2>&1 &
+    pids+=($!)
+    for attempt in $(seq 1 300); do
+        curl -sf http://localhost:5173/api/config >/dev/null 2>&1 && break
+        sleep 1
+    done
+    curl -sf http://localhost:5173/api/config >/dev/null || { tail -20 target/tmp/e2e-dev.log; exit 1; }
+    cd web && node e2e/flow.mjs
 
 # Demo-day mode: production web build (offline cache, /api proxied) on :4173 plus the server.
 # Reads contract addresses and keys from .env.
