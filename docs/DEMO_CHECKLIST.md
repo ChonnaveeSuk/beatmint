@@ -65,6 +65,35 @@
 - [ ] ตั้ง `DEMO_FALLBACK=1` แล้วกดสร้างด่าน ต้องได้ด่านสำรองทันที
 - [ ] รู้ว่าด่านสำรองใน build อยู่ตรงไหนของหน้าจอ (หัวข้อ "ด่านสำรอง" ใต้ช่องใส่เพลง)
 
+## Party mode (ทั้งห้องเล่นพร้อมกัน) ⏳ ยังไม่ได้ลองกับมือถือจริง
+
+### เตรียม relayer (ครั้งเดียว ก่อน deploy หรือหลังก็ได้)
+1. `cast wallet new` สร้าง wallet ใหม่สำหรับ relayer โดยเฉพาะ ห้ามใช้ wallet ที่ deploy หรือ SCORE_SIGNER
+2. ใส่ private key ใน `.env` ที่ `RELAYER_PRIVATE_KEY=` แล้วขอ tKUB จาก faucet ให้ address นั้น
+3. เปิด server แล้วดูบรรทัด `guest play is on · relayer 0x…` และ `/api/relayer` ต้องตอบยอด tKUB
+4. หนึ่งคนเล่นหนึ่งรอบใช้ 4 transaction ครั้งแรก (faucet, permit, จ่าย, ส่งคะแนน) และ 2 ครั้งถัดไป ประมาณ gas จากการทดลองจริงบน testnet หนึ่งรอบก่อน แล้วคูณจำนวนคน
+5. ค่าจำกัดเริ่มต้น: 8 transaction ต่อ guest ต่อนาที, 600 รวมทั้งห้อง (`RELAYER_MAX_TX_PER_MINUTE`, `RELAYER_MAX_TX_PER_MINUTE_TOTAL`)
+
+### เปิดให้มือถือเข้า
+- วันงาน: `just preview` ฟังทุก network interface อยู่แล้ว เปิด `http://<IP เครื่อง>:4173/#/host` บนเครื่องที่ต่อโปรเจกเตอร์ (อย่าเปิดด้วย `localhost` เพราะ QR จะชี้ไป localhost และหน้าจอจะเตือน)
+- ซ้อมบน anvil: `just party` แล้วเปิด `http://<IP เครื่อง>:5173/#/host`
+- เครื่องนี้เป็น WSL2: มือถือเข้า IP ของ WSL ตรงๆ ไม่ได้ เลือกทางใดทางหนึ่ง
+  - เปิด mirrored networking: ใส่ `[wsl2]` กับ `networkingMode=mirrored` ใน `%UserProfile%\.wslconfig` แล้ว `wsl --shutdown`
+  - หรือ forward port จาก PowerShell (admin): `netsh interface portproxy add v4tov4 listenport=4173 listenaddress=0.0.0.0 connectport=4173 connectaddress=<IP ของ WSL>` และเปิด port ใน Windows Firewall
+- มือถือกับเครื่องต้องอยู่ Wi-Fi เดียวกัน และ Wi-Fi ต้องไม่กั้นเครื่องลูกข่ายออกจากกัน (Wi-Fi งานอีเวนต์มักกั้น: เตรียม hotspot ของตัวเองไว้)
+- หน้านี้เป็น `http` ธรรมดา: เล่นได้ แต่โหมด offline (service worker) จะไม่ทำงานบนมือถือ
+
+### ก่อนขึ้นเวที
+- [ ] หน้า host แสดง QR, ชื่อด่าน และบรรทัด relayer ไม่ขึ้นสีเตือน
+- [ ] สแกนด้วยมือถือหนึ่งเครื่อง: ขึ้นป้าย GUEST, กด PAY TO PLAY แล้วเข้าเกม, ส่งคะแนนแล้วขึ้นจอ host ภายในไม่กี่วินาที
+- [ ] จอ host แสดง 10 อันดับแรกเท่านั้น (เท่าที่ contract เก็บ)
+- [ ] ถ้ายอด relayer ต่ำกว่า `RELAYER_LOW_BALANCE` (ค่าเริ่มต้น 0.5 tKUB) จอ host จะเตือน ให้โอน tKUB เพิ่ม
+
+### ข้อจำกัดของ guest
+- key ของ guest อยู่ใน localStorage ของเบราว์เซอร์ ล้างข้อมูลเว็บหรือเปิดโหมดไม่ระบุตัวตนแล้วจะได้ wallet ใหม่ ใช้กับเหรียญทดสอบเท่านั้น
+- guest จ่าย เล่น ส่งคะแนน และรับรางวัลได้ แต่ mint, ปิดรอบ และถอนรายได้ต้องใช้ wallet จริง
+- faucet ให้ 100 USDT ต่อ wallet ต่อชั่วโมง พอสำหรับ 100 รอบ
+
 ## ถ้าแต่ละส่วนพัง
 
 | อาการ | ทำทันที | ถ้ายังไม่หาย |
@@ -113,6 +142,10 @@ SCORE_SIGNER คือ key ที่ server ใช้เซ็นรับรอ
 ค่าที่ตั้งได้ตอน deploy เท่านั้น (เปลี่ยนทีหลังต้อง deploy vault ใหม่): `PLAY_FEE` (default 1 USDT) และ `MIN_ROUND_DURATION` (default 60 วินาที สำหรับ demo)
 
 ## ข้อจำกัดที่รู้อยู่
+- `POST /api/scores` ไม่ตรวจว่าใครเป็นคนขอ: คนที่รู้ play id และ address ของผู้เล่นคนอื่นส่ง log มั่วแทนได้ ทำให้ play นั้นได้คะแนนต่ำและขอเซ็นใหม่ไม่ได้
+- ตัวเลข touch latency ยังไม่มีจากเครื่องจริง: เปิดโหมด debug แล้วดู "input delay" กับ "clock step" บนมือถือที่จะใช้ ถ้า touch ช้ากว่าคีย์บอร์ดชัดเจนให้เปิด "นาฬิกาละเอียด" แล้ว calibrate ใหม่
+- เสียงและคำพากย์ AI ยังเป็น MOCK_AI: ห้ามตั้ง `MOCK_AI=1` บนเวที (เพลงเป็นเสียงสังเคราะห์ทดสอบ)
+
 
 - ยังไม่มีคนจริงทดสอบเล่น ค่า timing ทั้งหมดมาจากการทดสอบอัตโนมัติ
 - WebGPU ยังไม่เคยรันจริง (เครื่องทดสอบไม่มี GPU adapter) มีแต่ WebGL ที่ทดสอบแล้ว

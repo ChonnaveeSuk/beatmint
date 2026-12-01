@@ -28,3 +28,16 @@
 **ตัดสินใจ:** เว็บบวกเผื่อ 20% จากราคาที่ RPC รายงานทุกครั้ง ทั้งแบบ legacy และ EIP-1559
 
 **เหตุผล:** หลัง hardfork Zurich testnet มี base fee และ `eth_gasPrice` ตอบเท่ากับ base fee พอดี ถ้า base fee ขยับขึ้นระหว่างที่ transaction รออยู่ transaction จะค้าง ซึ่งรับไม่ได้บนเวที ส่วนเกินของแบบ EIP-1559 ไม่ถูกเก็บจริง ส่วนแบบ legacy จ่ายแพงขึ้น 20% ซึ่งบน testnet ไม่มีต้นทุน
+
+## Relayed score and prize calls carry no player signature (2 Dec 2026)
+
+`payToPlayFor` checks the player's EIP-712 signature because it moves the player's USDT.
+`submitScoreFor` and `claimPrizeFor` can be sent by anyone and take no player signature:
+
+- `submitScoreFor` only records a score for the player who paid for that play, and only with
+  the server's signature over (level, player, play, score). The sender gains nothing.
+- `claimPrizeFor` pays the round's winner, never the sender.
+
+Cost of this choice: someone else can submit a player's signed score or trigger a winner's
+payout earlier than they would have. Neither changes who gets what. Adding player signatures
+would cost one more signing step per play on phones. Revisit if the user wants it.

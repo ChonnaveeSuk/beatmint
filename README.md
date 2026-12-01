@@ -18,6 +18,8 @@ just dev-local         # server + web against that local chain (run in a second 
 just preview           # demo-day mode: production build with offline cache + server
 just test              # cargo test + forge test + web tests and build
 just e2e               # whole flow in a headless browser on a fresh local chain (mint → withdraw)
+just load              # 50 guests join, pay, play and submit at once on a fresh local chain
+just party             # local chain stack reachable from phones on the same Wi-Fi; open /#/host
 just deploy            # deploy to KUB Testnet (chain 25925) and verify
 just bench             # score onset detection against drum charts in fixtures/dtx/
 ```
@@ -51,6 +53,9 @@ With `MOCK_AI=1` (the default under `just dev-local` and `just e2e`) the server 
 
 ## Guest play and the relayer
 With `RELAYER_PRIVATE_KEY` set, a visitor with no wallet gets a throwaway one made in the browser (kept in localStorage) and can pay, play, submit and claim without any gas coin: they sign EIP-712 messages and the server sends the transactions. The relayer can only make five calls, each to this deployment's own contracts: `faucetTo` and `permit` on MockUSDT, `payToPlayFor`, `submitScoreFor` and `claimPrizeFor` on the vault. Every call is simulated first, so a request that would revert costs nothing, and each guest is limited to `RELAYER_MAX_TX_PER_MINUTE` transactions. `GET /api/relayer` reports the relayer's balance. Minting, closing a round and withdrawing still need a real wallet. The guest key is readable by anything running on the page: it is for test tokens only.
+
+## Party mode
+`/#/host` lists levels; `/#/host/12` is the screen for a projector: a QR code to the level and the round's leaderboard, re-read from the chain every two seconds, plus the relayer's gas balance. Phones that scan the code play as guests with four on-screen lanes (multi-touch). Open the host screen by the machine's network address, not `localhost`, so the QR code is reachable. `just load` measures the server with 50 simultaneous guests; `ANVIL_BLOCK_TIME=2 just load` does it on a chain with real block times.
 
 ## Transaction fees
 The web app reads the gas price and base fee just before each transaction and offers 20% more (`web/src/chain/fees.ts`). `TX_TYPE=legacy` sends legacy transactions and is the default on KUB testnet and mainnet; `TX_TYPE=auto` sends EIP-1559 ones where the chain has a base fee and is the default elsewhere (local anvil). `TX_TYPE=legacy just e2e` tests the legacy path.
