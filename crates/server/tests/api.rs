@@ -119,6 +119,7 @@ impl Harness {
             levels: Address::ZERO,
             vault: VAULT,
             explorer_url: String::new(),
+            tx_type: "auto".into(),
         };
         let state = Arc::new(AppState {
             config: Config {
@@ -499,6 +500,7 @@ async fn config_exposes_addresses_but_no_key() {
     let text = String::from_utf8(bytes).unwrap();
     let config: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(config["chain"]["chainId"], 31337);
+    assert_eq!(config["chain"]["txType"], "auto");
     assert_eq!(
         config["chain"]["scoreSigner"],
         "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"

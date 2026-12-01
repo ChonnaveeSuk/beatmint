@@ -12,6 +12,8 @@ pub struct ChainConfig {
     pub vault: Address,
     /// Base URL of a block explorer, empty when the chain has none (local anvil).
     pub explorer_url: String,
+    /// Transaction format the web app should use: "auto" or "legacy".
+    pub tx_type: String,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +80,11 @@ impl Config {
                             String::new()
                         }
                     }),
+                    tx_type: match var("TX_TYPE").as_deref() {
+                        None | Some("auto") => "auto".into(),
+                        Some("legacy") => "legacy".into(),
+                        Some(_) => return Err("TX_TYPE must be auto or legacy".into()),
+                    },
                 })
             }
             _ => None,

@@ -82,6 +82,7 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "chainId": chain.chain_id,
             "rpcUrl": chain.rpc_url,
             "explorerUrl": chain.explorer_url,
+            "txType": chain.tx_type,
             "usdt": chain.usdt,
             "levels": chain.levels,
             "vault": chain.vault,

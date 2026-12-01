@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useState } from 'react'
 import type { Config } from 'wagmi'
-import { getGasPrice, simulateContract, waitForTransactionReceipt, writeContract } from 'wagmi/actions'
+import { getBlock, getGasPrice, getPublicClient, simulateContract, waitForTransactionReceipt, writeContract } from 'wagmi/actions'
 import type { Abi, TransactionReceipt } from 'viem'
 import type { ChainInfo } from './api'
+import { type FeeMode, type TxFees, feesFor } from './fees'
 import { explainError } from './format'
 
 export type Address = `0x${string}`
@@ -42,6 +43,20 @@ export function useWallet(): Wallet {
   return wallet
 }
 
+/** Reads what the chain is charging right now and turns it into padded fees for one transaction. */
+export async function currentFees(config: Config, chainId: number, mode: FeeMode): Promise<TxFees> {
+  const [gasPrice, block, priorityFee] = await Promise.all([
+    getGasPrice(config, { chainId }),
+    getBlock(config, { chainId }),
+    // Not every RPC has this method; the gas price then stands in for it.
+    getPublicClient(config, { chainId })
+      ?.request({ method: 'eth_maxPriorityFeePerGas' })
+      .then((hex) => BigInt(hex))
+      .catch(() => null) ?? null,
+  ])
+  return feesFor({ gasPrice, baseFeePerGas: block.baseFeePerGas, priorityFee }, mode)
+}
+
 export type TxState =
   | { phase: 'idle' }
   | { phase: 'wallet'; label: string }
@@ -60,7 +75,7 @@ export interface TxRequest {
 
 /**
  * Sends one transaction at a time and tracks it from the wallet prompt to the receipt.
- * KUB has no EIP-1559, so every transaction is `legacy` with the gas price the RPC reports.
+ * Fees are read from the chain just before sending and padded by 20% (see fees.ts).
  */
 export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequest) => Promise<TransactionReceipt | null>; reset: () => void } {
   const { config, info, account } = useWallet()
@@ -83,8 +98,8 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
         }
         // Dry run first: a revert shows its reason here instead of costing gas.
         await simulateContract(config, call)
-        const gasPrice = await getGasPrice(config, { chainId: info.chainId })
-        hash = await writeContract(config, { ...call, type: 'legacy', gasPrice })
+        const fees = await currentFees(config, info.chainId, info.txType)
+        hash = await writeContract(config, { ...call, ...fees })
         setState({ phase: 'pending', label, hash })
         const receipt = await waitForTransactionReceipt(config, { hash, chainId: info.chainId })
         if (receipt.status !== 'success') throw new Error('transaction ถูก revert บน chain')
@@ -95,7 +110,7 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
         return null
       }
     },
-    [config, info.chainId, account],
+    [config, info.chainId, info.txType, account],
   )
 
   const busy = state.phase === 'wallet' || state.phase === 'pending'
