@@ -10,13 +10,28 @@ const BAND_EDGES_HZ: [f32; BANDS + 1] = [30.0, 200.0, 800.0, 4000.0, 16000.0];
 const MIN_ONSET_GAP_MS: f64 = 50.0;
 /// Peaks from different detection functions this close together are one event.
 const MERGE_MS: f64 = 30.0;
-/// A peak must exceed `local mean × RISE_RATIO + RISE_FLOOR` (in units of the song's mean flux).
-const RISE_RATIO: f32 = 1.2;
-const RISE_FLOOR: f32 = 0.15;
-/// Peaks seen in a single band count for less than peaks in the full-range flux.
-const BAND_PEAK_WEIGHT: f32 = 0.5;
-/// Onsets weaker than this share of the 90th-percentile onset are discarded.
-const WEAK_ONSET_RATIO: f32 = 0.1;
+/// Tunable sensitivity of the peak picker. `just bench` measures these against drum charts.
+#[derive(Clone, Copy, Debug)]
+pub struct OnsetParams {
+    /// A peak must exceed `local mean × rise_ratio + rise_floor` (in units of the song's mean flux).
+    pub rise_ratio: f32,
+    pub rise_floor: f32,
+    /// Peaks seen in a single band count for less than peaks in the full-range flux.
+    pub band_peak_weight: f32,
+    /// Onsets weaker than this share of the 90th-percentile onset are discarded.
+    pub weak_onset_ratio: f32,
+}
+
+impl Default for OnsetParams {
+    fn default() -> Self {
+        OnsetParams {
+            rise_ratio: 1.2,
+            rise_floor: 0.15,
+            band_peak_weight: 0.5,
+            weak_onset_ratio: 0.1,
+        }
+    }
+}
 
 pub struct Envelope {
     /// Duration of one frame step in milliseconds.
@@ -96,7 +111,7 @@ pub fn spectral_flux(pcm: &[f32], sample_rate: u32) -> Envelope {
 
 /// Peaks of one detection function that rise clearly above their surroundings.
 /// Returns (frame, strength); strength is relative to the function's mean.
-fn peaks(series: &[f32], hop_ms: f64) -> Vec<(usize, f32)> {
+fn peaks(series: &[f32], hop_ms: f64, params: &OnsetParams) -> Vec<(usize, f32)> {
     let n = series.len();
     let mean = series.iter().sum::<f32>() / n as f32;
     if mean <= 1e-9 {
@@ -116,7 +131,7 @@ fn peaks(series: &[f32], hop_ms: f64) -> Vec<(usize, f32)> {
         let lo = i.saturating_sub(avg_radius);
         let hi = (i + avg_radius + 1).min(n);
         let local = ((prefix[hi] - prefix[lo]) / (hi - lo) as f64) as f32;
-        if flux[i] <= local * RISE_RATIO + RISE_FLOOR {
+        if flux[i] <= local * params.rise_ratio + params.rise_floor {
             continue;
         }
         let before = &flux[i.saturating_sub(peak_radius)..i];
@@ -133,17 +148,21 @@ fn peaks(series: &[f32], hop_ms: f64) -> Vec<(usize, f32)> {
 /// are the same event. Looking at bands separately keeps a kick or a hi-hat visible under
 /// loud sustained instruments.
 pub fn pick_onsets(env: &Envelope) -> Vec<Onset> {
+    pick_onsets_with(env, &OnsetParams::default())
+}
+
+pub fn pick_onsets_with(env: &Envelope, params: &OnsetParams) -> Vec<Onset> {
     let n = env.total.len();
     if n < 8 {
         return Vec::new();
     }
-    let mut all: Vec<(usize, f32)> = peaks(&env.total, env.hop_ms);
+    let mut all: Vec<(usize, f32)> = peaks(&env.total, env.hop_ms, params);
     for band in 0..BANDS {
         let series: Vec<f32> = env.bands.iter().map(|frame| frame[band]).collect();
         all.extend(
-            peaks(&series, env.hop_ms)
+            peaks(&series, env.hop_ms, params)
                 .into_iter()
-                .map(|(i, s)| (i, s * BAND_PEAK_WEIGHT)),
+                .map(|(i, s)| (i, s * params.band_peak_weight)),
         );
     }
     all.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
@@ -169,7 +188,7 @@ pub fn pick_onsets(env: &Envelope) -> Vec<Onset> {
         .get(strengths.len() * 9 / 10)
         .copied()
         .unwrap_or(0.0)
-        * WEAK_ONSET_RATIO;
+        * params.weak_onset_ratio;
 
     let mut onsets: Vec<Onset> = Vec::new();
     for (i, _, strength) in merged {

@@ -67,6 +67,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "beatmint-bench"
+version = "0.1.0"
+dependencies = [
+ "beatmint-engine",
+]
+
+[[package]]
 name = "beatmint-engine"
 version = "0.1.0"
 dependencies = [

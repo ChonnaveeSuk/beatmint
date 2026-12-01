@@ -31,6 +31,10 @@ test-contracts:
 test-web: build-wasm
     pnpm --filter web build
 
+# Score onset detection against DTXMania drum charts in fixtures/dtx/ (add --sweep to grid-search parameters)
+bench *args:
+    cargo run --release -q -p beatmint-bench -- fixtures/dtx {{args}}
+
 # Deploy contracts to KUB Testnet (legacy tx: KUB has no EIP-1559) and verify on KubScan
 deploy:
     cd contracts && forge script script/Deploy.s.sol --rpc-url {{rpc}} --broadcast --legacy --slow \

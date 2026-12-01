@@ -19,3 +19,6 @@ contracts/broadcast/**/dry-run/
 # generated
 web/src/engine-wasm/
 data/
+
+# benchmark songs (copyrighted audio, never commit)
+fixtures/dtx/
