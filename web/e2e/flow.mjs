@@ -1,13 +1,16 @@
 // End-to-end walk through the whole product on a local chain:
-//   mint → pay → play → submit score → close round → claim → withdraw
+//   prompt → song → mint → a guest with no wallet pays and plays through the relayer →
+//   a wallet player pays and plays → scores → close round → claim → withdraw
 // Run with `just e2e`, which starts anvil, the server and the web app first.
 import { chromium } from 'playwright'
+import { privateKeyToAccount } from 'viem/accounts'
 
 const WEB = process.env.E2E_WEB_URL ?? 'http://localhost:5173'
 const RPC = process.env.E2E_RPC_URL ?? 'http://127.0.0.1:8545'
 const CREATOR = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
 const PLAYER = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
 const EXPECT_TX_TYPE = process.env.TX_TYPE === 'legacy' ? '0x0' : '0x2'
+const PROMPT = 'synthwave night drive fast'
 
 const steps = []
 function check(name, condition, detail = '') {
@@ -35,19 +38,61 @@ async function usdtBalance(usdt, account) {
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
 const page = await browser.newPage()
 const pageErrors = []
-page.on('pageerror', (error) => pageErrors.push(String(error)))
+const watch = (target, who) => target.on('pageerror', (error) => pageErrors.push(`${who}: ${error}`))
+watch(page, 'wallet page')
 
-const button = (text) => page.locator('button', { hasText: text }).first()
-const txDone = (scope, label) => page.locator(`${scope} [data-tx=success]`, { hasText: label }).waitFor({ timeout: 30_000 })
+const button = (on, text) => on.locator('button', { hasText: text }).first()
+const txDone = (on, scope, label) => on.locator(`${scope} [data-tx=success]`, { hasText: label }).waitFor({ timeout: 30_000 })
 const switchAccount = async (address) => {
   await page.locator('select[aria-label=account]').selectOption(address)
   await page.waitForTimeout(500)
 }
 
+/**
+ * A stand-in player: presses each note with a human-like spread and skips every
+ * `skipEvery`-th one. Returns the score shown on the result screen.
+ */
+async function playRun(on, beatmapHash, skipEvery) {
+  await on.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
+  await on.evaluate(
+    async ({ beatmapHash, skipEvery }) => {
+      const map = await (await fetch(`/api/levels/${beatmapHash}/beatmap.json`)).json()
+      const codes = ['KeyD', 'KeyF', 'KeyJ', 'KeyK']
+      let seed = 777 + skipEvery
+      const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed / 0x7fffffff)
+      const plan = map.notes
+        .map((note) => ({ at: note.tMs + Math.round((random() + random() + random() - 1.5) * 40) - 20, lane: note.lane }))
+        .filter((_, index) => index % skipEvery !== skipEvery - 1)
+        .sort((a, b) => a.at - b.at)
+      let next = 0
+      const timer = setInterval(() => {
+        const songNow = window.__beatmintSongNow
+        if (!songNow) return clearInterval(timer)
+        const now = songNow()
+        while (next < plan.length && plan[next].at <= now) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: codes[plan[next].lane], bubbles: true }))
+          next++
+        }
+      }, 2)
+    },
+    { beatmapHash, skipEvery },
+  )
+  await button(on, 'ส่งคะแนนขึ้น chain').waitFor({ timeout: 90_000 })
+  return Number(await on.locator('.result .score').first().textContent())
+}
+
+async function submitScore(on) {
+  await button(on, 'ส่งคะแนนขึ้น chain').click()
+  await txDone(on, '.submit', 'ส่งคะแนน')
+  return Number((await on.locator('[data-testid=signed-score]').textContent()).replace(/\D/g, ''))
+}
+
 try {
   const config = await (await fetch(`${WEB}/api/config`)).json()
   check('server reports the local chain', config.chain?.chainId === 31337, JSON.stringify(config.chain))
-  const { usdt, vault } = config.chain
+  check('server makes songs in mock mode', config.ai === 'mock', String(config.ai))
+  const { usdt, vault, levels, relayer } = config.chain
+  check('server has a relayer for guests', /^0x[0-9a-f]{40}$/i.test(relayer ?? ''), String(relayer))
   const before = { creator: await usdtBalance(usdt, CREATOR), player: await usdtBalance(usdt, PLAYER), vault: await usdtBalance(usdt, vault) }
   const firstBlock = Number(await rpc('eth_blockNumber'))
 
@@ -56,123 +101,130 @@ try {
   await page.evaluate(() => localStorage.clear())
   await page.reload()
 
-  await button('ใช้ wallet ทดสอบ').click()
-  await switchAccount(CREATOR)
-  check('server makes songs in mock mode', config.ai === 'mock', String(config.ai))
-  await page.locator('textarea[aria-label=prompt]').fill('synthwave night drive fast')
-  await button('แต่งเพลง').click()
-  await page.locator('.busy', { hasText: 'AI กำลังคิด' }).waitFor({ timeout: 10_000 })
-  await page.locator('.busy', { hasText: 'กำลังแต่งเพลง "synthwave night drive fast"' }).waitFor({ timeout: 10_000 })
+  // ---- creator: prompt → song → mint
+  await page.locator('.guest-tag').waitFor()
+  check('a visitor starts as a guest without doing anything', true)
+  await page.locator('textarea[aria-label=prompt]').fill(PROMPT)
+  await button(page, 'แต่งเพลง').click()
+  await page.locator('[data-stage=planning]').waitFor({ timeout: 10_000 })
+  await page.locator('[data-stage=composing]', { hasText: PROMPT }).waitFor({ timeout: 10_000 })
   check('each generation stage was shown while it ran', true)
-  await button('MINT').click()
+  await button(page, 'MINT').waitFor({ timeout: 30_000 })
+  check('a guest cannot mint', await button(page, 'MINT').isDisabled())
+  await button(page, 'ใช้ wallet ทดสอบ').click()
+  await switchAccount(CREATOR)
+  await button(page, 'MINT').click()
   await page.locator('.level-page').waitFor({ timeout: 30_000 })
   const levelId = Number(await page.locator('.level-page').getAttribute('data-level'))
   check('creator minted a level', levelId >= 1 && page.url().endsWith(`#/level/${levelId}`))
+  const hashCall = `0x5f7a1c53${levelId.toString(16).padStart(64, '0')}` // beatmapHashOf(uint256)
+  const hash = await rpc('eth_call', [{ to: levels, data: hashCall }, 'latest'])
+  check('level has a beatmap hash on chain', /^0x[0-9a-f]{64}$/.test(hash) && !/^0x0+$/.test(hash), hash)
 
+  // ---- guest: a fresh browser with no wallet, as if a phone had scanned the QR code
+  const guestContext = await browser.newContext()
+  const guestPage = await guestContext.newPage()
+  watch(guestPage, 'guest page')
+  await guestPage.goto(`${WEB}/#/level/${levelId}`)
+  await guestPage.locator('.guest-tag').waitFor()
+  const guest = privateKeyToAccount(await guestPage.evaluate(() => localStorage.getItem('beatmint.guest.key'))).address
+  check('guest starts with no gas coin and no USDT', BigInt(await rpc('eth_getBalance', [guest, 'latest'])) === 0n && (await usdtBalance(usdt, guest)) === 0n)
+  const relayerGasBefore = BigInt(await rpc('eth_getBalance', [relayer, 'latest']))
+  await button(guestPage, 'PAY TO PLAY').click()
+  const guestShown = await playRun(guestPage, hash, 3)
+  check('guest was funded, paid through the relayer and played', guestShown > 0, `score ${guestShown}`)
+  check('guest paid one fee out of the 100 USDT from the faucet', (await usdtBalance(usdt, guest)) === 99_000_000n)
+  const guestSigned = await submitScore(guestPage)
+  check('server signed the same score the guest saw', guestSigned === guestShown, `${guestSigned} vs ${guestShown}`)
+  check('guest still has no gas coin: the relayer paid', BigInt(await rpc('eth_getBalance', [guest, 'latest'])) === 0n)
+  check('relayer spent gas', BigInt(await rpc('eth_getBalance', [relayer, 'latest'])) < relayerGasBefore)
+  await button(guestPage, 'กลับไปหน้าด่าน').click()
+  const guestRow = await guestPage.locator('.board li.me').innerText()
+  check('leaderboard shows the guest with that score', guestRow.includes(String(guestShown)), guestRow.replace(/\n/g, ' '))
+  // A second play needs no setup: one relayed transaction.
+  await button(guestPage, 'PAY TO PLAY').click()
+  await guestPage.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
+  check('guest can pay again with a fresh signature', (await usdtBalance(usdt, guest)) === 98_000_000n)
+  await guestContext.close()
+
+  // ---- wallet player
   await switchAccount(PLAYER)
   const fee = 1_000_000n
-  await button('PAY TO PLAY').click()
-  await page.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
-  check('player paid and the game started', true)
-
-  // A stand-in player: presses each note with a human-like spread, and skips a few.
-  const hash = await page.evaluate(async (id) => {
-    const cfg = await (await fetch('/api/config')).json()
-    const data = `0x5f7a1c53${id.toString(16).padStart(64, '0')}` // beatmapHashOf(uint256)
-    const reply = await fetch(cfg.chain.rpcUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: cfg.chain.levels, data }, 'latest'] }),
-    })
-    return (await reply.json()).result
-  }, levelId)
-  check('level has a beatmap hash on chain', /^0x[0-9a-f]{64}$/.test(hash) && !/^0x0+$/.test(hash), hash)
-  await page.evaluate(async (beatmapHash) => {
-    const map = await (await fetch(`/api/levels/${beatmapHash}/beatmap.json`)).json()
-    const codes = ['KeyD', 'KeyF', 'KeyJ', 'KeyK']
-    let seed = 777
-    const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed / 0x7fffffff)
-    const plan = map.notes
-      .map((note) => ({ at: note.tMs + Math.round((random() + random() + random() - 1.5) * 40) - 20, lane: note.lane }))
-      .filter((_, index) => index % 11 !== 7)
-      .sort((a, b) => a.at - b.at)
-    let next = 0
-    const timer = setInterval(() => {
-      const songNow = window.__beatmintSongNow
-      if (!songNow) return clearInterval(timer)
-      const now = songNow()
-      while (next < plan.length && plan[next].at <= now) {
-        window.dispatchEvent(new KeyboardEvent('keydown', { code: codes[plan[next].lane], bubbles: true }))
-        next++
-      }
-    }, 2)
-  }, hash)
-
-  await button('ส่งคะแนนขึ้น chain').waitFor({ timeout: 90_000 })
-  const shown = Number(await page.locator('.result .score').first().textContent())
-  check('the run scored points', shown > 0, `score ${shown}`)
+  await button(page, 'PAY TO PLAY').click()
+  const shown = await playRun(page, hash, 11)
+  check('wallet player paid and scored higher than the guest', shown > guestShown, `${shown} vs ${guestShown}`)
   const line = await page.locator('[data-testid=commentary]').textContent({ timeout: 10_000 })
-  check('the result has a line of commentary naming the level', line.includes('synthwave night drive fast'), line)
-  await button('ส่งคะแนนขึ้น chain').click()
-  await txDone('.submit', 'ส่งคะแนน')
-  const signed = Number((await page.locator('[data-testid=signed-score]').textContent()).replace(/\D/g, ''))
+  check('the result has a line of commentary naming the level', line.includes(PROMPT), line)
+  const signed = await submitScore(page)
   check('server signed the same score the browser showed', signed === shown, `${signed} vs ${shown}`)
 
-  await button('กลับไปหน้าด่าน').click()
+  await button(page, 'กลับไปหน้าด่าน').click()
   await page.locator('.board li').first().waitFor()
   const top = await page.locator('.board li').first().innerText()
-  check('leaderboard shows the player first with that score', top.includes(String(shown)) && top.includes(PLAYER.slice(0, 6)), top.replace(/\n/g, ' '))
-  check('player cannot close the round', (await button('ปิดรอบ').count()) === 0)
+  check('leaderboard shows the wallet player first', top.includes(String(shown)) && top.includes(PLAYER.slice(0, 6)), top.replace(/\n/g, ' '))
+  check('leaderboard has both players', (await page.locator('.board li').count()) === 2)
+  check('player cannot close the round', (await button(page, 'ปิดรอบ').count()) === 0)
 
   await switchAccount(CREATOR)
   // The round has a minimum age; move the local chain's clock past it.
   await rpc('evm_increaseTime', [3600])
   await rpc('evm_mine')
   await page.reload()
-  await button('ใช้ wallet ทดสอบ').click()
+  await button(page, 'ใช้ wallet ทดสอบ').click()
   await switchAccount(CREATOR)
-  await button('ปิดรอบ').click()
-  await txDone('.level-page', 'ปิดรอบ')
+  await button(page, 'ปิดรอบ').click()
+  await txDone(page, '.level-page', 'ปิดรอบ')
   check('creator closed the round', true)
-  check('creator is not offered the prize', (await button('รับรางวัล').count()) === 0)
+  check('creator is not offered the prize', (await button(page, 'รับรางวัล').count()) === 0)
 
   await switchAccount(PLAYER)
-  await button('รับรางวัล').click()
-  await txDone('.level-page', 'รับรางวัล')
+  await button(page, 'รับรางวัล').click()
+  await txDone(page, '.level-page', 'รับรางวัล')
   await page.locator('[data-testid=last-round]', { hasText: 'รับรางวัลแล้ว' }).waitFor()
   check('winner claimed the prize', true)
 
   await switchAccount(CREATOR)
-  await button('ผู้สร้าง').click()
-  await page.locator('[data-testid=withdrawable]', { hasText: '0.7' }).waitFor()
-  await button('WITHDRAW').click()
-  await txDone('main', 'ถอนรายได้')
+  await button(page, 'ผู้สร้าง').click()
+  await page.locator('[data-testid=withdrawable]', { hasText: '2.1' }).waitFor()
+  await button(page, 'WITHDRAW').click()
+  await txDone(page, 'main', 'ถอนรายได้')
   check('creator withdrew earnings', true)
 
+  // Three fees were paid: two by the guest, one by the wallet player.
   const after = { creator: await usdtBalance(usdt, CREATOR), player: await usdtBalance(usdt, PLAYER), vault: await usdtBalance(usdt, vault) }
   const creatorShare = (fee * 7000n) / 10000n
-  check('creator gained 70% of the fee', after.creator - before.creator === creatorShare, `${after.creator - before.creator}`)
-  check('player paid the fee and won the 30% pool back', before.player - after.player === creatorShare, `${before.player - after.player}`)
+  check('creator gained 70% of three fees', after.creator - before.creator === 3n * creatorShare, `${after.creator - before.creator}`)
+  check('winner paid one fee and took the 30% pool of all three', after.player - before.player === 3n * (fee - creatorShare) - fee, `${after.player - before.player}`)
   check('nothing is left in the vault', after.vault === before.vault, `${after.vault}`)
 
-  const types = new Set()
   const lastBlock = Number(await rpc('eth_blockNumber'))
+  let relayed = 0
   for (let number = firstBlock + 1; number <= lastBlock; number++) {
     const block = await rpc('eth_getBlockByNumber', [`0x${number.toString(16)}`, true])
     for (const tx of block.transactions) {
-      types.add(tx.type)
+      const fromRelayer = tx.from.toLowerCase() === relayer.toLowerCase()
+      if (fromRelayer) relayed++
+      // The relayer always sends legacy transactions; wallets follow TX_TYPE.
+      const expected = fromRelayer ? '0x0' : EXPECT_TX_TYPE
+      if (tx.type !== expected) throw new Error(`FAILED: transaction ${tx.hash} is type ${tx.type}, expected ${expected}`)
       const offered = BigInt(tx.maxFeePerGas ?? tx.gasPrice)
       const baseFee = BigInt(block.baseFeePerGas ?? 0)
       if (offered < (baseFee * 115n) / 100n) throw new Error(`FAILED: transaction ${tx.hash} offered ${offered}, under 115% of base fee ${baseFee}`)
+      if (fromRelayer && ![usdt, vault].includes(tx.to)) throw new Error(`FAILED: relayer sent a transaction to ${tx.to}`)
     }
   }
-  check(`every transaction was type ${EXPECT_TX_TYPE} with head-room over the base fee`, types.size === 1 && types.has(EXPECT_TX_TYPE), [...types].join(','))
-  check('no uncaught errors in the page', pageErrors.length === 0, pageErrors.join(' | '))
+  check(`wallet transactions were type ${EXPECT_TX_TYPE}, relayed ones legacy, all with head-room over the base fee`, true)
+  check('the relayer sent exactly five transactions, all to our contracts', relayed === 5, String(relayed))
+  check('no uncaught errors in the pages', pageErrors.length === 0, pageErrors.join(' | '))
   console.log(`\nE2E PASSED: ${steps.length} checks`)
 } catch (error) {
   console.error(`\n${error.message}`)
-  await page.screenshot({ path: 'e2e/failure.png' }).catch(() => {})
-  console.error('page text:', (await page.locator('body').innerText().catch(() => '')).slice(0, 600).replace(/\n+/g, ' | '))
+  for (const [index, context] of browser.contexts().entries()) {
+    for (const open of context.pages()) {
+      await open.screenshot({ path: `e2e/failure-${index}.png` }).catch(() => {})
+      console.error(`page ${index} text:`, (await open.locator('body').innerText().catch(() => '')).slice(0, 500).replace(/\n+/g, ' | '))
+    }
+  }
   process.exitCode = 1
 } finally {
   await browser.close()

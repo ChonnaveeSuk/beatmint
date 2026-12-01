@@ -16,6 +16,8 @@ interface Props {
   level: Level | null
   difficulty: Difficulty
   busy: string
+  /** Which step of making a level `busy` describes, when it is one the server reported. */
+  stage?: string
   error: string
   settings: Settings
   /** Offset currently in force (calibrated, or the browser's reported output latency). */
@@ -122,7 +124,11 @@ export function Home(props: Props) {
             </div>
           </div>
         )}
-        {busy && <p className="busy">{busy}</p>}
+        {busy && (
+          <p className="busy" data-stage={props.stage}>
+            {busy}
+          </p>
+        )}
         {error && <p className="warn">{error}</p>}
       </section>
 

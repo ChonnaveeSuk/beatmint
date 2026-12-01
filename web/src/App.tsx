@@ -47,6 +47,7 @@ function App() {
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
   const [level, setLevel] = useState<Level | null>(null)
   const [busy, setBusy] = useState('')
+  const [busyStage, setBusyStage] = useState<string | undefined>()
   const [error, setError] = useState('')
   const [auto, setAuto] = useState(false)
   const [result, setResult] = useState<PlayResult | null>(null)
@@ -108,13 +109,18 @@ function App() {
     setBusy('กำลังส่งคำขอ…')
     let song
     try {
-      song = await generateSong(prompt, (status) => setBusy(statusText(status)))
+      song = await generateSong(prompt, (status) => {
+        setBusyStage(status.stage)
+        setBusy(statusText(status))
+      })
     } catch (reason) {
       setBusy('')
+      setBusyStage(undefined)
       setError(`แต่งเพลงไม่สำเร็จ (${reason instanceof Error ? reason.message : String(reason)}) ลองใหม่ หรือใช้ไฟล์เพลง/ด่านสำรอง`)
       return
     }
     const { plan, audioUrl } = song
+    setBusyStage(undefined)
     setDifficulty(plan.difficulty)
     await analyse(
       plan.title,
@@ -251,6 +257,7 @@ function App() {
         level={level}
         difficulty={difficulty}
         busy={busy}
+        stage={busyStage}
         error={error}
         settings={settings}
         offsetMs={offsetMs}

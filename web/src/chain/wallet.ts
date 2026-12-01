@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useState } from 'react'
 import type { Config } from 'wagmi'
-import { getBlock, getGasPrice, getPublicClient, simulateContract, waitForTransactionReceipt, writeContract } from 'wagmi/actions'
+import { getBlock, getGasPrice, getPublicClient, getTransactionReceipt, simulateContract, waitForTransactionReceipt, writeContract } from 'wagmi/actions'
 import type { Abi, TransactionReceipt } from 'viem'
+import type { Burner } from './guest'
 import type { ChainInfo } from './api'
 import { type FeeMode, type TxFees, feesFor } from './fees'
 import { explainError } from './format'
@@ -22,6 +23,8 @@ export interface Wallet {
   /** The address transactions are sent from; undefined until a wallet is connected. */
   account: Address | undefined
   accounts: readonly Address[]
+  /** Set while playing as a guest: `account` is this throwaway wallet and the relayer sends its transactions. */
+  guest: Burner | null
   /** True when the wallet is on a different network than the contracts. */
   wrongChain: boolean
   /** Local anvil only: test accounts are offered instead of a browser wallet. */
@@ -71,6 +74,11 @@ export interface TxRequest {
   abi: Abi
   functionName: string
   args?: readonly unknown[]
+  /**
+   * How a guest does the same thing: sign what is needed and hand it to the relayer, which
+   * answers once the transaction is mined. Without it, guests cannot do this action.
+   */
+  relay?: (guest: Burner) => Promise<{ txHash: Address }>
 }
 
 /**
@@ -78,7 +86,7 @@ export interface TxRequest {
  * Fees are read from the chain just before sending and padded by 20% (see fees.ts).
  */
 export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequest) => Promise<TransactionReceipt | null>; reset: () => void } {
-  const { config, info, account } = useWallet()
+  const { config, info, account, guest } = useWallet()
   const [state, setState] = useState<TxState>({ phase: 'idle' })
 
   const send = useCallback(
@@ -88,6 +96,14 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
       try {
         if (!account) throw new Error('ยังไม่ได้เชื่อม wallet')
         setState({ phase: 'wallet', label })
+        if (guest) {
+          if (!request.relay) throw new Error('guest ทำรายการนี้ไม่ได้ ต้องเชื่อม wallet ที่มี tKUB')
+          const relayed = await request.relay(guest)
+          hash = relayed.txHash
+          const receipt = await getTransactionReceipt(config, { hash, chainId: info.chainId })
+          setState({ phase: 'success', label, hash })
+          return receipt
+        }
         const call = {
           address: request.address,
           abi: request.abi,
@@ -110,7 +126,7 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
         return null
       }
     },
-    [config, info.chainId, info.txType, account],
+    [config, info.chainId, info.txType, account, guest],
   )
 
   const busy = state.phase === 'wallet' || state.phase === 'pending'

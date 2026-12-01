@@ -9,6 +9,8 @@ export interface ChainInfo {
   levels: `0x${string}`
   vault: `0x${string}`
   scoreSigner: `0x${string}` | null
+  /** Address that pays gas for guests; null when guest play is off. */
+  relayer: `0x${string}` | null
   /** `auto`: EIP-1559 where the chain has a base fee. `legacy`: always the old format (set TX_TYPE=legacy on the server). */
   txType: 'auto' | 'legacy'
 }

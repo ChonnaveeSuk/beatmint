@@ -979,3 +979,11 @@ input:focus-visible {
   border-left: 3px solid currentColor;
   font-size: 1.05rem;
 }
+
+.guest-tag {
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+}

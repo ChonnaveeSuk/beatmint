@@ -1,6 +1,6 @@
 //! Everything the server is told from outside comes from environment variables.
 
-use alloy_primitives::Address;
+use alloy_primitives::{Address, U256};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
@@ -28,6 +28,12 @@ pub struct Config {
     pub mock_ai: bool,
     /// How long each mock generation stage pretends to take.
     pub mock_ai_delay_ms: u64,
+    /// Relayed transactions one guest may cause per minute.
+    pub relayer_max_tx_per_minute: usize,
+    /// Relayed transactions all guests together may cause per minute.
+    pub relayer_max_tx_per_minute_total: usize,
+    /// The host screen warns when the relayer's gas coin balance drops below this (wei).
+    pub relayer_low_balance_wei: U256,
     /// None until the contracts are deployed and their addresses are set.
     pub chain: Option<ChainConfig>,
 }
@@ -120,6 +126,15 @@ impl Config {
                 Some(_) => return Err("MOCK_AI must be 0 or 1".into()),
             },
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
+            relayer_max_tx_per_minute: number("RELAYER_MAX_TX_PER_MINUTE", 8)? as usize,
+            relayer_max_tx_per_minute_total: number("RELAYER_MAX_TX_PER_MINUTE_TOTAL", 600)?
+                as usize,
+            relayer_low_balance_wei: alloy_primitives::utils::parse_ether(
+                &var("RELAYER_LOW_BALANCE").unwrap_or_else(|| "0.5".into()),
+            )
+            .map_err(|_| {
+                "RELAYER_LOW_BALANCE must be an amount of the gas coin, such as 0.5".to_string()
+            })?,
             chain,
         })
     }

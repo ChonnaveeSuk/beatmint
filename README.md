@@ -49,6 +49,9 @@ Flow that was walked through in a browser on anvil: use the demo track → MINT 
 ## Songs from prompts (mock)
 With `MOCK_AI=1` (the default under `just dev-local` and `just e2e`) the server answers `POST /api/songs {prompt}` with a stream of events (`status` planning → composing, then `done`) and serves the result at `GET /api/songs/{id}/audio`; `POST /api/commentary {title, summary}` returns one line about a run. Both use stand-ins built into the server: a synthesised test loop and canned lines, no API key, nothing called outside. The real model and ElevenLabs are not connected yet; without `MOCK_AI` these endpoints answer 503 `ai_not_configured` and the prompt box is hidden.
 
+## Guest play and the relayer
+With `RELAYER_PRIVATE_KEY` set, a visitor with no wallet gets a throwaway one made in the browser (kept in localStorage) and can pay, play, submit and claim without any gas coin: they sign EIP-712 messages and the server sends the transactions. The relayer can only make five calls, each to this deployment's own contracts: `faucetTo` and `permit` on MockUSDT, `payToPlayFor`, `submitScoreFor` and `claimPrizeFor` on the vault. Every call is simulated first, so a request that would revert costs nothing, and each guest is limited to `RELAYER_MAX_TX_PER_MINUTE` transactions. `GET /api/relayer` reports the relayer's balance. Minting, closing a round and withdrawing still need a real wallet. The guest key is readable by anything running on the page: it is for test tokens only.
+
 ## Transaction fees
 The web app reads the gas price and base fee just before each transaction and offers 20% more (`web/src/chain/fees.ts`). `TX_TYPE=legacy` sends legacy transactions and is the default on KUB testnet and mainnet; `TX_TYPE=auto` sends EIP-1559 ones where the chain has a base fee and is the default elsewhere (local anvil). `TX_TYPE=legacy just e2e` tests the legacy path.
 

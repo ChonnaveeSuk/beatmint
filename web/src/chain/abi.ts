@@ -22,6 +22,7 @@ export const vaultAbi = parseAbi([
   'function withdrawable(address account) view returns (uint256)',
   'function plays(uint256 playId) view returns (address player, uint64 levelId, uint32 round, bool scored)',
   'function payToPlay(uint256 levelId) returns (uint256 playId)',
+  'function playNonces(address player) view returns (uint256)',
   'function submitScore(uint256 playId, uint256 score, uint256 deadline, bytes signature)',
   'function closeRound(uint256 levelId)',
   'function claimPrize(uint256 levelId, uint256 round)',
@@ -45,6 +46,7 @@ export const vaultAbi = parseAbi([
 ])
 
 export const usdtAbi = parseAbi([
+  'function nonces(address owner) view returns (uint256)',
   'function balanceOf(address account) view returns (uint256)',
   'function allowance(address owner, address spender) view returns (uint256)',
   'function approve(address spender, uint256 amount) returns (bool)',

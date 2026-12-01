@@ -118,16 +118,16 @@ impl Chain {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     alloy_primitives::hex::encode_prefixed(bytes)
 }
 
-fn unhex(value: &Value) -> Result<Vec<u8>, String> {
+pub(crate) fn unhex(value: &Value) -> Result<Vec<u8>, String> {
     let text = value.as_str().ok_or("RPC result is not a hex string")?;
     alloy_primitives::hex::decode(text).map_err(|e| format!("RPC result is not hex: {e}"))
 }
 
-async fn rpc(
+pub(crate) async fn rpc(
     http: &reqwest::Client,
     url: &str,
     method: &str,

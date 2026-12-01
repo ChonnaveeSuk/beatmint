@@ -1,5 +1,6 @@
 use beatmint_server::chain::Chain;
 use beatmint_server::config::Config;
+use beatmint_server::relayer::Relayer;
 use beatmint_server::signer::ScoreSigner;
 use beatmint_server::store::Store;
 use beatmint_server::{AppState, app};
@@ -24,11 +25,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "score signing is off: set the contract addresses and SCORE_SIGNER_PRIVATE_KEY to enable it"
         ),
     }
+    let relayer = match (std::env::var("RELAYER_PRIVATE_KEY"), &config.chain) {
+        (Ok(key), Some(chain)) if !key.trim().is_empty() => Some(Relayer::new(
+            &key,
+            chain.clone(),
+            config.relayer_max_tx_per_minute,
+            config.relayer_max_tx_per_minute_total,
+            config.relayer_low_balance_wei,
+        )?),
+        _ => None,
+    };
+    match &relayer {
+        Some(relayer) => println!("guest play is on · relayer {}", relayer.address()),
+        None => println!("guest play is off: set RELAYER_PRIVATE_KEY to enable it"),
+    }
     let port = config.port;
     let state = Arc::new(AppState {
         store: Store::new(config.data_dir.clone()),
         chain: config.chain.clone().map(Chain::rpc),
         signer,
+        relayer,
         config,
         scoring: tokio::sync::Mutex::new(()),
     });

@@ -59,6 +59,8 @@ dev-local: build-wasm
     export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PORT=8787
     export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
+    # Anvil account 8 pays gas for guests.
+    export RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
     export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5173
     export TX_TYPE="${TX_TYPE:-auto}"
     # No API keys locally: songs and commentary come from the server's stand-ins.

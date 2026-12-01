@@ -1,0 +1,723 @@
+//! Sends transactions for players who have no gas coin.
+//!
+//! The relayer can only ever make the five calls in [`RelayCall`], each to one of this
+//! deployment's own two contracts. There is no way to hand it an address or calldata.
+//! Every call is simulated first, so a request that would revert costs no gas.
+
+use crate::chain::{hex, rpc, unhex};
+use crate::config::ChainConfig;
+use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy};
+use alloy_eips::eip2718::Encodable2718;
+use alloy_primitives::{Address, B256, Bytes, TxKind, U256};
+use alloy_signer::SignerSync;
+use alloy_signer_local::PrivateKeySigner;
+use alloy_sol_types::{SolCall, SolError, SolEvent, sol};
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+sol! {
+    function faucetTo(address to) external;
+    function permit(address owner, address spender, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s) external;
+    function payToPlayFor(address player, uint256 levelId, uint256 deadline, bytes signature) external returns (uint256);
+    function submitScoreFor(uint256 playId, uint256 score, uint256 deadline, bytes signature) external;
+    function claimPrizeFor(uint256 levelId, uint256 round) external;
+
+    function balanceOf(address account) external view returns (uint256);
+    function allowance(address owner, address spender) external view returns (uint256);
+    function nextFaucetAt(address account) external view returns (uint256);
+    function playFee() external view returns (uint256);
+
+    event Played(uint256 indexed playId, uint256 indexed levelId, address indexed player, uint256 round, uint256 creatorShare, uint256 poolShare);
+
+    error BadSignature();
+    error SignatureExpired();
+    error UnknownLevel(uint256 levelId);
+    error UnknownPlay(uint256 playId);
+    error ScoreAlreadySubmitted();
+    error RoundOver();
+    error RoundNotClosed();
+    error NotWinner();
+    error PrizeAlreadyClaimed();
+    error FaucetCooldown(uint256 availableAt);
+    error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed);
+    error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed);
+    error ERC2612ExpiredSignature(uint256 deadline);
+    error ERC2612InvalidSigner(address signer, address owner);
+}
+
+/// Everything the relayer is able to send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelayCall {
+    FaucetTo {
+        to: Address,
+    },
+    /// Unlimited USDT allowance from `owner` to the vault, and to nothing else.
+    Permit {
+        owner: Address,
+        deadline: u64,
+        v: u8,
+        r: B256,
+        s: B256,
+    },
+    PayToPlayFor {
+        player: Address,
+        level_id: u64,
+        deadline: u64,
+        signature: Bytes,
+    },
+    SubmitScoreFor {
+        play_id: u64,
+        score: u64,
+        deadline: u64,
+        signature: Bytes,
+    },
+    ClaimPrizeFor {
+        level_id: u64,
+        round: u64,
+    },
+}
+
+impl RelayCall {
+    /// The contract to call and the calldata. The target is always the deployment's USDT or vault.
+    pub fn encode(&self, config: &ChainConfig) -> (Address, Vec<u8>) {
+        match self {
+            RelayCall::FaucetTo { to } => (config.usdt, faucetToCall { to: *to }.abi_encode()),
+            RelayCall::Permit {
+                owner,
+                deadline,
+                v,
+                r,
+                s,
+            } => (
+                config.usdt,
+                permitCall {
+                    owner: *owner,
+                    spender: config.vault,
+                    value: U256::MAX,
+                    deadline: U256::from(*deadline),
+                    v: *v,
+                    r: *r,
+                    s: *s,
+                }
+                .abi_encode(),
+            ),
+            RelayCall::PayToPlayFor {
+                player,
+                level_id,
+                deadline,
+                signature,
+            } => (
+                config.vault,
+                payToPlayForCall {
+                    player: *player,
+                    levelId: U256::from(*level_id),
+                    deadline: U256::from(*deadline),
+                    signature: signature.clone(),
+                }
+                .abi_encode(),
+            ),
+            RelayCall::SubmitScoreFor {
+                play_id,
+                score,
+                deadline,
+                signature,
+            } => (
+                config.vault,
+                submitScoreForCall {
+                    playId: U256::from(*play_id),
+                    score: U256::from(*score),
+                    deadline: U256::from(*deadline),
+                    signature: signature.clone(),
+                }
+                .abi_encode(),
+            ),
+            RelayCall::ClaimPrizeFor { level_id, round } => (
+                config.vault,
+                claimPrizeForCall {
+                    levelId: U256::from(*level_id),
+                    round: U256::from(*round),
+                }
+                .abi_encode(),
+            ),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayError {
+    /// The call would revert (or did); nothing useful can be sent. Carries the reason.
+    WouldFail(String),
+    /// Too many transactions; try again after this many seconds.
+    Limited(u64),
+    Chain(String),
+}
+
+/// Sliding one-minute windows: one per player and one for everybody together.
+pub struct Limiter {
+    per_player: usize,
+    total: usize,
+    players: HashMap<Address, VecDeque<Instant>>,
+    all: VecDeque<Instant>,
+}
+
+const WINDOW: Duration = Duration::from_secs(60);
+
+impl Limiter {
+    pub fn new(per_player: usize, total: usize) -> Limiter {
+        Limiter {
+            per_player,
+            total,
+            players: HashMap::new(),
+            all: VecDeque::new(),
+        }
+    }
+
+    /// Books `count` transactions for `player`, all or nothing. On refusal returns the
+    /// seconds until enough room frees up.
+    pub fn take(&mut self, player: Address, count: usize, now: Instant) -> Result<(), u64> {
+        let fresh = |times: &mut VecDeque<Instant>| {
+            while times
+                .front()
+                .is_some_and(|t| now.duration_since(*t) >= WINDOW)
+            {
+                times.pop_front();
+            }
+        };
+        fresh(&mut self.all);
+        // Forget players whose window has emptied, so the map cannot grow without bound.
+        self.players.retain(|_, times| {
+            fresh(times);
+            !times.is_empty()
+        });
+        let wait = |times: &VecDeque<Instant>, limit: usize| {
+            if times.len() + count <= limit {
+                return None;
+            }
+            // Room appears when enough of the oldest entries have aged out.
+            let needed = times.len() + count - limit;
+            let seconds = times
+                .get(needed - 1)
+                .map(|t| (WINDOW - now.duration_since(*t)).as_secs() + 1)
+                .unwrap_or(WINDOW.as_secs());
+            Some(seconds)
+        };
+        let mine = self.players.entry(player).or_default();
+        if let Some(seconds) = wait(mine, self.per_player).or_else(|| wait(&self.all, self.total)) {
+            if mine.is_empty() {
+                self.players.remove(&player);
+            }
+            return Err(seconds);
+        }
+        for _ in 0..count {
+            mine.push_back(now);
+            self.all.push_back(now);
+        }
+        Ok(())
+    }
+}
+
+pub struct Receipt {
+    pub tx_hash: String,
+    pub logs: Vec<Value>,
+}
+
+impl Receipt {
+    /// The play id from the vault's `Played` event, if this transaction paid for a play.
+    pub fn play_id(&self, vault: Address) -> Option<u64> {
+        let topic0 = format!("{:#x}", Played::SIGNATURE_HASH);
+        self.logs.iter().find_map(|log| {
+            let from_vault = log["address"]
+                .as_str()?
+                .parse::<Address>()
+                .is_ok_and(|address| address == vault);
+            let topics = log["topics"].as_array()?;
+            if !from_vault || topics.first()?.as_str()? != topic0 {
+                return None;
+            }
+            u64::from_str_radix(
+                topics
+                    .get(1)?
+                    .as_str()?
+                    .trim_start_matches("0x")
+                    .trim_start_matches('0'),
+                16,
+            )
+            .ok()
+        })
+    }
+}
+
+/// What the relayer knows about a guest before deciding what to send for them.
+pub struct GuestState {
+    pub balance: U256,
+    pub allowance: U256,
+    pub fee: U256,
+    pub faucet_ready: bool,
+}
+
+pub struct Relayer {
+    key: PrivateKeySigner,
+    http: reqwest::Client,
+    config: ChainConfig,
+    /// Next nonce to use; None means "ask the chain". Held while a transaction is being sent.
+    nonce: tokio::sync::Mutex<Option<u64>>,
+    limiter: std::sync::Mutex<Limiter>,
+    pub per_player_per_minute: usize,
+    pub low_balance_wei: U256,
+    receipt_timeout: Duration,
+}
+
+fn quantity(value: &Value) -> Result<U256, String> {
+    let text = value.as_str().ok_or("RPC result is not a hex number")?;
+    U256::from_str_radix(text.trim_start_matches("0x"), 16)
+        .map_err(|e| format!("RPC result is not a number: {e}"))
+}
+
+/// Turns a failed simulation into something a person can read.
+pub fn explain_revert(error: &str) -> String {
+    let known: [(&[u8; 4], &str); 14] = [
+        (
+            &BadSignature::SELECTOR,
+            "the signature is not valid for this request",
+        ),
+        (&SignatureExpired::SELECTOR, "the signature has expired"),
+        (&UnknownLevel::SELECTOR, "this level does not exist"),
+        (&UnknownPlay::SELECTOR, "this play does not exist"),
+        (
+            &ScoreAlreadySubmitted::SELECTOR,
+            "a score was already submitted for this play",
+        ),
+        (
+            &RoundOver::SELECTOR,
+            "the round this play belongs to has been closed",
+        ),
+        (&RoundNotClosed::SELECTOR, "the round is still open"),
+        (&NotWinner::SELECTOR, "this round has no prize to claim"),
+        (
+            &PrizeAlreadyClaimed::SELECTOR,
+            "the prize was already claimed",
+        ),
+        (
+            &FaucetCooldown::SELECTOR,
+            "the faucet was used less than an hour ago",
+        ),
+        (&ERC20InsufficientBalance::SELECTOR, "not enough USDT"),
+        (
+            &ERC20InsufficientAllowance::SELECTOR,
+            "the vault is not approved to take USDT",
+        ),
+        (
+            &ERC2612ExpiredSignature::SELECTOR,
+            "the approval signature has expired",
+        ),
+        (
+            &ERC2612InvalidSigner::SELECTOR,
+            "the approval signature is not valid",
+        ),
+    ];
+    let lower = error.to_lowercase();
+    for (selector, text) in known {
+        if lower.contains(&format!("0x{}", alloy_primitives::hex::encode(selector))) {
+            return text.to_string();
+        }
+    }
+    "the transaction would fail".to_string()
+}
+
+impl Relayer {
+    /// `key` is a 32-byte hex private key. The error never echoes it.
+    pub fn new(
+        key: &str,
+        config: ChainConfig,
+        per_player_per_minute: usize,
+        total_per_minute: usize,
+        low_balance_wei: U256,
+    ) -> Result<Relayer, String> {
+        let key = key
+            .trim()
+            .parse::<PrivateKeySigner>()
+            .map_err(|_| "RELAYER_PRIVATE_KEY is not a valid private key".to_string())?;
+        Ok(Relayer {
+            key,
+            http: reqwest::Client::new(),
+            config,
+            nonce: tokio::sync::Mutex::new(None),
+            limiter: std::sync::Mutex::new(Limiter::new(per_player_per_minute, total_per_minute)),
+            per_player_per_minute,
+            low_balance_wei,
+            receipt_timeout: Duration::from_secs(90),
+        })
+    }
+
+    pub fn address(&self) -> Address {
+        self.key.address()
+    }
+
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value, String> {
+        rpc(&self.http, &self.config.rpc_url, method, params).await
+    }
+
+    async fn view(&self, to: Address, data: Vec<u8>) -> Result<Vec<u8>, String> {
+        let raw = self
+            .rpc(
+                "eth_call",
+                json!([{ "to": to, "data": hex(&data) }, "latest"]),
+            )
+            .await?;
+        unhex(&raw)
+    }
+
+    pub async fn balance(&self) -> Result<U256, String> {
+        quantity(
+            &self
+                .rpc("eth_getBalance", json!([self.address(), "latest"]))
+                .await?,
+        )
+    }
+
+    pub async fn guest(&self, player: Address) -> Result<GuestState, String> {
+        let (usdt, vault) = (self.config.usdt, self.config.vault);
+        let (balance, allowance, fee, next, block) = tokio::try_join!(
+            self.view(usdt, balanceOfCall { account: player }.abi_encode()),
+            self.view(
+                usdt,
+                allowanceCall {
+                    owner: player,
+                    spender: vault
+                }
+                .abi_encode()
+            ),
+            self.view(vault, playFeeCall {}.abi_encode()),
+            self.view(usdt, nextFaucetAtCall { account: player }.abi_encode()),
+            self.rpc("eth_getBlockByNumber", json!(["latest", false])),
+        )?;
+        let word = |bytes: Vec<u8>| {
+            U256::try_from_be_slice(&bytes).ok_or("contract returned a bad number")
+        };
+        Ok(GuestState {
+            balance: word(balance)?,
+            allowance: word(allowance)?,
+            fee: word(fee)?,
+            faucet_ready: quantity(&block["timestamp"])? >= word(next)?,
+        })
+    }
+
+    /// Books room for `count` transactions for `player`, or says how long to wait.
+    pub fn reserve(&self, player: Address, count: usize) -> Result<(), RelayError> {
+        self.limiter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take(player, count, Instant::now())
+            .map_err(RelayError::Limited)
+    }
+
+    /// The signed, encoded legacy transaction for a call.
+    pub fn sign(
+        &self,
+        call: &RelayCall,
+        nonce: u64,
+        gas_price: u128,
+        gas_limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        let (to, data) = call.encode(&self.config);
+        let tx = TxLegacy {
+            chain_id: Some(self.config.chain_id),
+            nonce,
+            gas_price,
+            gas_limit,
+            to: TxKind::Call(to),
+            value: U256::ZERO,
+            input: data.into(),
+        };
+        let signature = self
+            .key
+            .sign_hash_sync(&tx.signature_hash())
+            .map_err(|e| format!("signing failed: {e}"))?;
+        Ok(TxEnvelope::from(tx.into_signed(signature)).encoded_2718())
+    }
+
+    /// Simulates, sends and waits for one call. Call [`Relayer::reserve`] first.
+    pub async fn send(&self, call: RelayCall) -> Result<Receipt, RelayError> {
+        let (to, data) = call.encode(&self.config);
+        let request = json!([{ "from": self.address(), "to": to, "data": hex(&data) }]);
+        let estimate = match self.rpc("eth_estimateGas", request).await {
+            Ok(value) => quantity(&value).map_err(RelayError::Chain)?,
+            Err(e) if e.contains("unreachable") || e.contains("bad reply") => {
+                return Err(RelayError::Chain(e));
+            }
+            Err(e) => return Err(RelayError::WouldFail(explain_revert(&e))),
+        };
+        let gas_limit = u64::try_from(estimate)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(13)
+            / 10
+            + 20_000;
+        let price = quantity(
+            &self
+                .rpc("eth_gasPrice", json!([]))
+                .await
+                .map_err(RelayError::Chain)?,
+        )
+        .map_err(RelayError::Chain)?;
+        // Head-room over the base fee, the same 20% the web app adds.
+        let gas_price = u128::try_from(price)
+            .unwrap_or(u128::MAX)
+            .saturating_mul(12)
+            / 10;
+
+        let tx_hash = {
+            let mut next = self.nonce.lock().await;
+            let nonce = match *next {
+                Some(nonce) => nonce,
+                None => {
+                    let count = self
+                        .rpc(
+                            "eth_getTransactionCount",
+                            json!([self.address(), "pending"]),
+                        )
+                        .await
+                        .map_err(RelayError::Chain)?;
+                    u64::try_from(quantity(&count).map_err(RelayError::Chain)?).unwrap_or(0)
+                }
+            };
+            let raw = self
+                .sign(&call, nonce, gas_price, gas_limit)
+                .map_err(RelayError::Chain)?;
+            match self.rpc("eth_sendRawTransaction", json!([hex(&raw)])).await {
+                Ok(hash) => {
+                    *next = Some(nonce + 1);
+                    hash.as_str().unwrap_or_default().to_string()
+                }
+                Err(e) => {
+                    // Whatever went wrong, the local count can no longer be trusted.
+                    *next = None;
+                    return Err(RelayError::Chain(e));
+                }
+            }
+        };
+
+        let started = Instant::now();
+        loop {
+            let receipt = self
+                .rpc_or_null("eth_getTransactionReceipt", json!([tx_hash]))
+                .await
+                .map_err(RelayError::Chain)?;
+            if !receipt.is_null() {
+                if receipt["status"].as_str() != Some("0x1") {
+                    return Err(RelayError::WouldFail(
+                        "the transaction reverted on chain".into(),
+                    ));
+                }
+                let logs = receipt["logs"].as_array().cloned().unwrap_or_default();
+                return Ok(Receipt { tx_hash, logs });
+            }
+            if started.elapsed() > self.receipt_timeout {
+                return Err(RelayError::Chain(format!(
+                    "transaction {tx_hash} was not mined in time"
+                )));
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// Like `rpc`, but a null result (receipt not there yet) is not an error.
+    async fn rpc_or_null(&self, method: &str, params: Value) -> Result<Value, String> {
+        match self.rpc(method, params).await {
+            Err(e) if e.contains("gave no result") => Ok(Value::Null),
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_consensus::Transaction;
+    use alloy_eips::eip2718::Decodable2718;
+    use alloy_primitives::address;
+
+    /// Anvil's first well-known test key. Public; never holds real funds.
+    const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+    const USDT: Address = address!("0x5FbDB2315678afecb367f032d93F642f64180aa3");
+    const VAULT: Address = address!("0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0");
+    const GUEST: Address = address!("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
+
+    fn config() -> ChainConfig {
+        ChainConfig {
+            rpc_url: "http://unused".into(),
+            chain_id: 25925,
+            usdt: USDT,
+            levels: Address::ZERO,
+            vault: VAULT,
+            explorer_url: String::new(),
+            tx_type: "legacy".into(),
+        }
+    }
+
+    fn every_call() -> Vec<RelayCall> {
+        vec![
+            RelayCall::FaucetTo { to: GUEST },
+            RelayCall::Permit {
+                owner: GUEST,
+                deadline: 9,
+                v: 27,
+                r: B256::repeat_byte(1),
+                s: B256::repeat_byte(2),
+            },
+            RelayCall::PayToPlayFor {
+                player: GUEST,
+                level_id: 3,
+                deadline: 9,
+                signature: Bytes::from(vec![7; 65]),
+            },
+            RelayCall::SubmitScoreFor {
+                play_id: 5,
+                score: 1234,
+                deadline: 9,
+                signature: Bytes::from(vec![7; 65]),
+            },
+            RelayCall::ClaimPrizeFor {
+                level_id: 3,
+                round: 0,
+            },
+        ]
+    }
+
+    #[test]
+    fn every_call_goes_to_our_own_contracts_with_the_expected_function() {
+        let selectors: Vec<[u8; 4]> = vec![
+            faucetToCall::SELECTOR,
+            permitCall::SELECTOR,
+            payToPlayForCall::SELECTOR,
+            submitScoreForCall::SELECTOR,
+            claimPrizeForCall::SELECTOR,
+        ];
+        let targets = [USDT, USDT, VAULT, VAULT, VAULT];
+        for ((call, selector), target) in every_call().iter().zip(selectors).zip(targets) {
+            let (to, data) = call.encode(&config());
+            assert_eq!(to, target, "{call:?}");
+            assert_eq!(data[..4], selector, "{call:?}");
+        }
+    }
+
+    #[test]
+    fn a_permit_can_only_approve_the_vault() {
+        let (_, data) = every_call()[1].encode(&config());
+        let decoded = permitCall::abi_decode(&data).unwrap();
+        assert_eq!(decoded.owner, GUEST);
+        assert_eq!(decoded.spender, VAULT);
+    }
+
+    #[test]
+    fn transactions_are_legacy_carry_no_value_and_recover_to_the_relayer() {
+        let relayer = Relayer::new(TEST_KEY, config(), 6, 600, U256::ZERO).unwrap();
+        for call in every_call() {
+            let raw = relayer.sign(&call, 4, 36_000_000_000, 150_000).unwrap();
+            let envelope = TxEnvelope::decode_2718(&mut raw.as_slice()).unwrap();
+            assert!(envelope.is_legacy());
+            assert_eq!(envelope.chain_id(), Some(25925));
+            assert_eq!(envelope.nonce(), 4);
+            assert_eq!(envelope.value(), U256::ZERO);
+            assert_eq!(envelope.to(), Some(call.encode(&config()).0));
+            let signer = envelope
+                .signature()
+                .recover_address_from_prehash(&envelope.signature_hash())
+                .unwrap();
+            assert_eq!(signer, relayer.address());
+        }
+    }
+
+    #[test]
+    fn a_bad_key_is_refused_without_echoing_it() {
+        let error = Relayer::new("0xnot-a-key", config(), 6, 600, U256::ZERO)
+            .err()
+            .unwrap();
+        assert!(!error.contains("not-a-key"));
+    }
+
+    #[test]
+    fn the_limiter_caps_each_player_per_minute() {
+        let mut limiter = Limiter::new(3, 100);
+        let start = Instant::now();
+        assert_eq!(limiter.take(GUEST, 2, start), Ok(()));
+        assert_eq!(
+            limiter.take(GUEST, 2, start),
+            Err(61),
+            "all or nothing: 2 more do not fit"
+        );
+        assert_eq!(
+            limiter.take(GUEST, 1, start + Duration::from_secs(10)),
+            Ok(())
+        );
+        assert_eq!(
+            limiter.take(GUEST, 1, start + Duration::from_secs(30)),
+            Err(31)
+        );
+        // Another player is not affected.
+        assert_eq!(
+            limiter.take(USDT, 3, start + Duration::from_secs(30)),
+            Ok(())
+        );
+        // After the first two age out there is room again.
+        assert_eq!(
+            limiter.take(GUEST, 2, start + Duration::from_secs(60)),
+            Ok(())
+        );
+        assert_eq!(
+            limiter.take(GUEST, 1, start + Duration::from_secs(61)),
+            Err(10)
+        );
+    }
+
+    #[test]
+    fn the_limiter_caps_everyone_together_and_forgets_idle_players() {
+        let mut limiter = Limiter::new(2, 5);
+        let start = Instant::now();
+        for i in 0..5u8 {
+            assert_eq!(limiter.take(Address::repeat_byte(i), 1, start), Ok(()));
+        }
+        assert_eq!(limiter.take(Address::repeat_byte(9), 1, start), Err(61));
+        assert_eq!(limiter.players.len(), 5, "a refused player leaves no trace");
+        assert_eq!(
+            limiter.take(Address::repeat_byte(9), 1, start + Duration::from_secs(60)),
+            Ok(())
+        );
+        assert_eq!(limiter.players.len(), 1);
+    }
+
+    #[test]
+    fn reverts_are_explained() {
+        let bad = format!(
+            "chain RPC error: {{\"data\":\"0x{}\"}}",
+            alloy_primitives::hex::encode(BadSignature::SELECTOR)
+        );
+        assert!(explain_revert(&bad).contains("signature is not valid"));
+        assert_eq!(
+            explain_revert("execution reverted"),
+            "the transaction would fail"
+        );
+    }
+
+    #[test]
+    fn the_play_id_is_read_from_the_vaults_event_only() {
+        let log = |address: Address, topic0: B256| json!({ "address": address, "topics": [topic0, format!("0x{:064x}", 42), "0x00", "0x00"] });
+        let receipt = |logs| Receipt {
+            tx_hash: String::new(),
+            logs,
+        };
+        assert_eq!(
+            receipt(vec![log(VAULT, Played::SIGNATURE_HASH)]).play_id(VAULT),
+            Some(42)
+        );
+        assert_eq!(
+            receipt(vec![log(USDT, Played::SIGNATURE_HASH)]).play_id(VAULT),
+            None
+        );
+        assert_eq!(
+            receipt(vec![log(VAULT, B256::repeat_byte(1))]).play_id(VAULT),
+            None
+        );
+        assert_eq!(receipt(vec![]).play_id(VAULT), None);
+    }
+}

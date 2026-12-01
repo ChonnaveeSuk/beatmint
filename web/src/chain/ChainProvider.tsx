@@ -5,6 +5,7 @@ import { injected, mock } from 'wagmi/connectors'
 import { defineChain } from 'viem'
 import type { ChainInfo } from './api'
 import { explainError } from './format'
+import { type Burner, loadBurner } from './guest'
 import { ANVIL_CHAIN_ID, type Address, DEV_ACCOUNTS, type Wallet, WalletContext } from './wallet'
 
 function buildConfig(info: ChainInfo): Config {
@@ -43,13 +44,17 @@ export function ChainProvider({ info, children }: { info: ChainInfo; children: R
   const [connection, setConnection] = useState(() => getAccount(config))
   const [chosen, setChosen] = useState<Address | undefined>()
   const [error, setError] = useState('')
+  // Made once per browser, and only where the server has a relayer to send for it.
+  const [burner] = useState<Burner | null>(() => (info.relayer ? loadBurner() : null))
 
   useEffect(() => {
     return watchAccount(config, { onChange: setConnection })
   }, [config])
 
-  const accounts = connection.addresses ?? []
-  const account = chosen && accounts.includes(chosen) ? chosen : connection.address
+  // A connected wallet always wins; the guest wallet is what is used until then.
+  const guest = connection.address ? null : burner
+  const accounts = guest ? [guest.address] : (connection.addresses ?? [])
+  const account = guest ? guest.address : chosen && accounts.includes(chosen) ? chosen : connection.address
 
   const attempt = useCallback(async (action: () => Promise<unknown>) => {
     setError('')
@@ -65,6 +70,7 @@ export function ChainProvider({ info, children }: { info: ChainInfo; children: R
     config,
     account,
     accounts,
+    guest,
     wrongChain: connection.status === 'connected' && connection.chainId !== info.chainId,
     devWallet: info.chainId === ANVIL_CHAIN_ID,
     hasInjected: typeof window !== 'undefined' && 'ethereum' in window,

@@ -132,12 +132,16 @@ impl Harness {
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
                 mock_ai,
+                relayer_max_tx_per_minute: 8,
+                relayer_max_tx_per_minute_total: 600,
+                relayer_low_balance_wei: alloy_primitives::U256::ZERO,
                 mock_ai_delay_ms: 0,
                 chain: with_chain.then_some(chain),
             },
             store: Store::new(dir),
             chain: with_chain.then(|| Chain::Fixed(plays)),
             signer: with_chain.then(|| ScoreSigner::from_hex(TEST_KEY).unwrap()),
+            relayer: None,
             scoring: tokio::sync::Mutex::new(()),
         });
         Harness {
@@ -621,5 +625,31 @@ async fn without_mock_ai_generation_is_off_and_says_so() {
     assert_eq!(
         serde_json::from_slice::<Value>(&bytes).unwrap()["ai"],
         "mock"
+    );
+}
+
+#[tokio::test]
+async fn without_a_relayer_key_guest_play_is_off_and_says_so() {
+    let h = Harness::new(true);
+    let guest = json!({ "player": ALICE, "levelId": 1, "round": 0, "deadline": 1, "playId": 1, "score": 1, "signature": "0x00" });
+    for path in ["setup", "play", "score", "claim"] {
+        let (status, reply) = h
+            .json("POST", &format!("/api/guest/{path}"), guest.clone())
+            .await;
+        assert_eq!(
+            (status, reply["error"].as_str()),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("relayer_not_configured")
+            ),
+            "{path}"
+        );
+    }
+    let (status, _) = h.get("/api/relayer").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (_, bytes) = h.get("/api/config").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["chain"]["relayer"],
+        Value::Null
     );
 }

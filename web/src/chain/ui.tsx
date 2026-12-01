@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useReducer, useState } from 'react'
 import { parseEventLogs } from 'viem'
+import { getBlock, readContract } from 'wagmi/actions'
 import type { Beatmap } from '../engine'
 import type { PlayResult } from '../screens/Play'
 import { submitBlocker } from '../submission'
 import { levelsAbi, usdtAbi, vaultAbi } from './abi'
 import { type SignedScore, requestScore, uploadLevel } from './api'
 import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
+import { guestApi, signPermit, signPlay } from './guest'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { TxStatus } from './TxStatus'
-import { type Address, useTx, useWallet } from './wallet'
+import { type Address, type TxRequest, useTx, useWallet } from './wallet'
 
 export { ChainProvider } from './ChainProvider'
 
@@ -62,18 +64,29 @@ export function WalletBar({ onNavigate }: { onNavigate: (hash: string) => void }
         </button>
       </div>
       <div className="walletbar-account">
-        {!account && wallet.devWallet && (
+        {wallet.guest && (
+          <>
+            <span className="guest-tag" title="wallet ชั่วคราวในเบราว์เซอร์นี้ ไม่ต้องมี tKUB: server ส่ง transaction ให้">
+              GUEST
+            </span>
+            <span className="mono">{shortAddress(wallet.guest.address)}</span>
+            <span className="mono" data-testid="usdt-balance">
+              {balances ? `${formatUsdt(balances.usdt)} USDT` : '… USDT'}
+            </span>
+          </>
+        )}
+        {(!account || wallet.guest) && wallet.devWallet && (
           <button type="button" className="btn btn-small" onClick={wallet.connectDev}>
             ใช้ wallet ทดสอบ (anvil)
           </button>
         )}
-        {!account && wallet.hasInjected && (
+        {(!account || wallet.guest) && wallet.hasInjected && (
           <button type="button" className="btn btn-small" onClick={wallet.connectInjected}>
-            เชื่อม wallet
+            {wallet.guest ? 'ใช้ MetaMask แทน' : 'เชื่อม wallet'}
           </button>
         )}
         {!account && !wallet.hasInjected && !wallet.devWallet && <span className="hint">ไม่พบ wallet ในเบราว์เซอร์นี้</span>}
-        {account && (
+        {account && !wallet.guest && (
           <>
             {wallet.accounts.length > 1 ? (
               <select aria-label="account" value={account} onChange={(event) => wallet.selectAccount(event.target.value as Address)}>
@@ -101,7 +114,7 @@ export function WalletBar({ onNavigate }: { onNavigate: (hash: string) => void }
               +100 USDT
             </button>
             <button type="button" className="link" onClick={wallet.disconnect}>
-              ออก
+              {info.relayer ? 'กลับเป็น guest' : 'ออก'}
             </button>
           </>
         )}
@@ -129,7 +142,7 @@ interface MintProps {
 }
 
 export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) {
-  const { info, account } = useWallet()
+  const { info, account, guest } = useWallet()
   const tx = useTx()
   const [step, setStep] = useState('')
   const [error, setError] = useState('')
@@ -152,10 +165,10 @@ export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) 
 
   return (
     <div className="mint">
-      <button type="button" className="btn" onClick={mint} disabled={!account || tx.busy || !!step}>
+      <button type="button" className="btn" onClick={mint} disabled={!account || !!guest || tx.busy || !!step}>
         MINT เป็น NFT
       </button>
-      {!account && <span className="hint">เชื่อม wallet ก่อนจึงจะ mint ได้</span>}
+      {(!account || guest) && <span className="hint">เชื่อม wallet ก่อนจึงจะ mint ได้{guest ? ' (guest เล่นได้อย่างเดียว)' : ''}</span>}
       {step && <p className="busy">{step}</p>}
       {error && <p className="warn">{error}</p>}
       <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
@@ -210,11 +223,13 @@ interface LevelPageProps {
 }
 
 export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
-  const { config, info, account } = useWallet()
+  const { config, info, account, guest } = useWallet()
   const [version, refresh] = useRefresh()
   const [level, setLevel] = useState<LevelState | null | undefined>(undefined)
   const [resumable, setResumable] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [preparing, setPreparing] = useState('')
+  const [guestError, setGuestError] = useState('')
   const balances = useBalances(version)
   const tx = useTx()
 
@@ -253,15 +268,50 @@ export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
   const claimable = level.history.filter(({ info: round }) => sameAddress(round.winner, account) && !round.claimed)
   const lastClosed = level.history[0]
   const needsApproval = !!balances && balances.allowance < level.fee
-  const tooPoor = !!balances && balances.usdt < level.fee
+  // A guest is topped up from the faucet by the relayer, so an empty wallet does not block them.
+  const tooPoor = !guest && !!balances && balances.usdt < level.fee
 
   const pay = async () => {
     if (!account) return
-    if (needsApproval) {
+    const read = { chainId: info.chainId } as const
+    /** Signatures are valid for ten minutes of chain time. */
+    const deadline = async () => (await getBlock(config, read)).timestamp + 600n
+    if (guest) {
+      // Test USDT from the faucet and the vault's approval, each only if still missing.
+      const fresh = await loadBalances(config, info, guest.address).catch(() => null)
+      if (!fresh || fresh.usdt < level.fee || fresh.allowance < level.fee) {
+        setGuestError('')
+        try {
+          setPreparing('กำลังเตรียม wallet guest (ขอ USDT ทดสอบ + อนุมัติ)…')
+          let permit = null
+          if (!fresh || fresh.allowance < level.fee) {
+            const nonce = await readContract(config, { ...read, address: info.usdt, abi: usdtAbi, functionName: 'nonces', args: [guest.address] })
+            permit = await signPermit(guest, info, nonce, await deadline())
+          }
+          await guestApi.setup(guest.address, permit)
+        } catch (reason) {
+          setGuestError(explainError(reason))
+          return
+        } finally {
+          setPreparing('')
+        }
+      }
+    } else if (needsApproval) {
       const approved = await tx.send({ label: 'อนุมัติ USDT', address: info.usdt, abi: usdtAbi, functionName: 'approve', args: [info.vault, level.fee] })
       if (!approved) return
     }
-    const receipt = await tx.send({ label: 'จ่ายค่าเล่น', address: info.vault, abi: vaultAbi, functionName: 'payToPlay', args: [BigInt(levelId)] })
+    const receipt = await tx.send({
+      label: 'จ่ายค่าเล่น',
+      address: info.vault,
+      abi: vaultAbi,
+      functionName: 'payToPlay',
+      args: [BigInt(levelId)],
+      relay: async (burner) => {
+        const nonce = await readContract(config, { ...read, address: info.vault, abi: vaultAbi, functionName: 'playNonces', args: [burner.address] })
+        const until = await deadline()
+        return guestApi.play(burner.address, levelId, until, await signPlay(burner, info, levelId, nonce, until))
+      },
+    })
     if (!receipt) return refresh()
     const [played] = parseEventLogs({ abi: vaultAbi, eventName: 'Played', logs: receipt.logs })
     if (!played) return refresh()
@@ -271,8 +321,8 @@ export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
     if (next) onPlay(next)
   }
 
-  const act = async (label: string, functionName: string, args: readonly unknown[]) => {
-    await tx.send({ label, address: info.vault, abi: vaultAbi, functionName, args })
+  const act = async (label: string, functionName: string, args: readonly unknown[], relay?: TxRequest['relay']) => {
+    await tx.send({ label, address: info.vault, abi: vaultAbi, functionName, args, relay })
     refresh()
   }
 
@@ -302,7 +352,7 @@ export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
             เล่นรอบที่จ่ายไว้แล้ว
           </button>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={pay} disabled={!account || tx.busy || debug || tooPoor || !!loading}>
+          <button type="button" className="btn btn-primary" onClick={pay} disabled={!account || tx.busy || debug || tooPoor || !!loading || !!preparing}>
             PAY TO PLAY · {formatUsdt(level.fee)} USDT
           </button>
         )}
@@ -312,17 +362,20 @@ export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
           </button>
         )}
         {claimable.map(({ round, info: closed }) => (
-          <button key={round} type="button" className="btn" disabled={tx.busy} onClick={() => act('รับรางวัล', 'claimPrize', [BigInt(levelId), BigInt(round)])}>
+          <button key={round} type="button" className="btn" disabled={tx.busy} onClick={() => act('รับรางวัล', 'claimPrize', [BigInt(levelId), BigInt(round)], (burner) => guestApi.claim(burner.address, levelId, round))}>
             รับรางวัลรอบ {round + 1} · {formatUsdt(closed.pool)} USDT
           </button>
         ))}
       </div>
       {loading && <p className="busy">{loading}</p>}
+      {preparing && <p className="busy">{preparing}</p>}
+      {guestError && <p className="warn">เตรียม wallet guest ไม่สำเร็จ: {guestError}</p>}
+      {guest && resumable === null && !preparing && <p className="hint">เล่นแบบ guest: ไม่ต้องมี wallet หรือ tKUB ได้ USDT ทดสอบให้อัตโนมัติ</p>}
       {!account && <p className="hint">เชื่อม wallet เพื่อจ่ายและเล่น</p>}
       {account && debug && resumable === null && <p className="warn">ปิดโหมด debug ก่อน: ผลที่เล่นในโหมด debug ส่งคะแนนไม่ได้</p>}
       {account && tooPoor && resumable === null && <p className="warn">USDT ไม่พอ กด +100 USDT ที่แถบด้านบน</p>}
       {isOwner && tooYoung && <p className="hint">ปิดรอบได้หลัง {new Date(Number(closableAt) * 1000).toLocaleTimeString()}</p>}
-      <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+      <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest={!!guest} />
 
       <h3>LEADERBOARD · รอบ {level.round + 1}</h3>
       {level.board.length === 0 ? (
@@ -392,7 +445,7 @@ interface SubmitProps {
 }
 
 export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
-  const { info, account } = useWallet()
+  const { info, account, guest } = useWallet()
   const tx = useTx()
   const [step, setStep] = useState('')
   const [error, setError] = useState('')
@@ -419,6 +472,7 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
         abi: vaultAbi,
         functionName: 'submitScore',
         args: [BigInt(score.playId), BigInt(score.score), BigInt(score.deadline), score.signature],
+        relay: () => guestApi.score(score.playId, score.score, score.deadline, score.signature),
       })
       if (receipt) pendingPlay.clear(info, run.player, run.levelId)
     } catch (reason) {
@@ -447,7 +501,7 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
             </p>
           )}
           {error && <p className="warn">ส่งคะแนนไม่ได้: {error}</p>}
-          <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+          <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest={!!guest} />
         </>
       )}
       <button type="button" className="btn" onClick={onLevel}>

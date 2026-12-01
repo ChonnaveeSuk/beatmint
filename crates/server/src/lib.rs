@@ -3,10 +3,11 @@
 pub mod ai;
 pub mod chain;
 pub mod config;
+pub mod relayer;
 pub mod signer;
 pub mod store;
 
-use alloy_primitives::{Address, keccak256};
+use alloy_primitives::{Address, B256, Bytes as HexBytes, keccak256};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -17,6 +18,7 @@ use axum::{Json, Router};
 use beatmint_engine::{Beatmap, InputEvent, Summary, replay_log};
 use chain::Chain;
 use config::Config;
+use relayer::{RelayCall, RelayError, Relayer};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use signer::{ScoreSigner, ScoreTicket};
@@ -34,6 +36,8 @@ pub struct AppState {
     pub store: Store,
     pub chain: Option<Chain>,
     pub signer: Option<ScoreSigner>,
+    /// Pays gas for guests. None when no relayer key is set: guest play is then off.
+    pub relayer: Option<Relayer>,
     /// One score request at a time, so two requests for one play cannot both be signed.
     pub scoring: tokio::sync::Mutex<()>,
 }
@@ -73,6 +77,11 @@ pub fn app(state: Arc<AppState>) -> Router {
         )
         .route("/api/levels/{hash}/{file}", get(get_level_file))
         .route("/api/scores", post(post_score))
+        .route("/api/relayer", get(get_relayer))
+        .route("/api/guest/setup", post(guest_setup))
+        .route("/api/guest/play", post(guest_play))
+        .route("/api/guest/score", post(guest_score))
+        .route("/api/guest/claim", post(guest_claim))
         .route("/api/songs", post(post_song))
         .route("/api/songs/{id}/audio", get(get_song_audio))
         .route("/api/commentary", post(post_commentary))
@@ -95,6 +104,7 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "levels": chain.levels,
             "vault": chain.vault,
             "scoreSigner": state.signer.as_ref().map(ScoreSigner::address),
+            "relayer": state.relayer.as_ref().map(Relayer::address),
         })
     });
     let ai = state.config.mock_ai.then_some("mock");
@@ -590,4 +600,235 @@ async fn post_commentary(
     Ok(Json(
         json!({ "text": text, "audioUrl": null, "mock": true }),
     ))
+}
+
+// ---------------------------------------------------------------- guests and the relayer
+
+fn relayer(state: &AppState) -> Result<&Relayer, ApiError> {
+    state.relayer.as_ref().ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "relayer_not_configured",
+            "guest play is not set up on this server".into(),
+        )
+    })
+}
+
+fn relay_error(error: RelayError) -> ApiError {
+    match error {
+        RelayError::WouldFail(reason) => ApiError(StatusCode::CONFLICT, "would_fail", reason),
+        RelayError::Limited(seconds) => ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "slow_down",
+            format!("too many transactions; try again in {seconds} seconds"),
+        ),
+        RelayError::Chain(e) => {
+            eprintln!("relayer: {e}");
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                "chain_unreachable",
+                "the chain could not be reached or did not confirm the transaction".into(),
+            )
+        }
+    }
+}
+
+fn chain_error(e: String) -> ApiError {
+    relay_error(RelayError::Chain(e))
+}
+
+/// The relayer's address and gas coin balance, for the host screen.
+async fn get_relayer(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let relayer = relayer(&state)?;
+    let balance = relayer.balance().await.map_err(chain_error)?;
+    Ok(Json(json!({
+        "address": relayer.address(),
+        "balanceWei": balance.to_string(),
+        "lowBalanceWei": relayer.low_balance_wei.to_string(),
+        "low": balance < relayer.low_balance_wei,
+        "maxTxPerMinute": relayer.per_player_per_minute,
+    })))
+}
+
+#[derive(Deserialize)]
+struct PermitSignature {
+    deadline: u64,
+    v: u8,
+    r: B256,
+    s: B256,
+}
+
+#[derive(Deserialize)]
+struct GuestSetup {
+    player: Address,
+    /// The guest's signed USDT approval for the vault; needed only while they have none.
+    permit: Option<PermitSignature>,
+}
+
+/// Gets a guest ready to pay: test USDT from the faucet if they have less than one fee,
+/// and their signed approval for the vault if it is not in place yet.
+async fn guest_setup(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<GuestSetup>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let relayer = relayer(&state)?;
+    let guest = relayer.guest(request.player).await.map_err(chain_error)?;
+    let needs_funds = guest.balance < guest.fee;
+    let needs_approval = guest.allowance < guest.fee;
+    if needs_funds && !guest.faucet_ready {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "faucet_cooldown",
+            "this wallet is out of test USDT and used the faucet less than an hour ago".into(),
+        ));
+    }
+    let permit = match (needs_approval, request.permit) {
+        (true, None) => {
+            return Err(bad(
+                "permit_needed",
+                "a signed USDT approval is needed first",
+            ));
+        }
+        (true, Some(permit)) => Some(RelayCall::Permit {
+            owner: request.player,
+            deadline: permit.deadline,
+            v: permit.v,
+            r: permit.r,
+            s: permit.s,
+        }),
+        (false, _) => None,
+    };
+    let count = usize::from(needs_funds) + usize::from(permit.is_some());
+    if count > 0 {
+        relayer
+            .reserve(request.player, count)
+            .map_err(relay_error)?;
+    }
+    // The two do not depend on each other, so they can share a block.
+    let fund = async {
+        match needs_funds {
+            true => relayer
+                .send(RelayCall::FaucetTo { to: request.player })
+                .await
+                .map(Some),
+            false => Ok(None),
+        }
+    };
+    let approve = async {
+        match permit {
+            Some(call) => relayer.send(call).await.map(Some),
+            None => Ok(None),
+        }
+    };
+    let (funded, approved) = tokio::try_join!(fund, approve).map_err(relay_error)?;
+    Ok(Json(
+        json!({ "funded": funded.is_some(), "approved": approved.is_some() }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestPlay {
+    player: Address,
+    level_id: u64,
+    deadline: u64,
+    /// The guest's EIP-712 `Play` signature.
+    signature: HexBytes,
+}
+
+async fn guest_play(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<GuestPlay>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let relayer = relayer(&state)?;
+    relayer.reserve(request.player, 1).map_err(relay_error)?;
+    let receipt = relayer
+        .send(RelayCall::PayToPlayFor {
+            player: request.player,
+            level_id: request.level_id,
+            deadline: request.deadline,
+            signature: request.signature,
+        })
+        .await
+        .map_err(relay_error)?;
+    let vault = state
+        .config
+        .chain
+        .as_ref()
+        .map(|chain| chain.vault)
+        .unwrap_or_default();
+    let play_id = receipt
+        .play_id(vault)
+        .ok_or_else(|| internal("the pay transaction has no Played event"))?;
+    Ok(Json(
+        json!({ "playId": play_id, "txHash": receipt.tx_hash }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestScore {
+    play_id: u64,
+    score: u64,
+    deadline: u64,
+    /// The score server's signature, as returned by `POST /api/scores`.
+    signature: HexBytes,
+}
+
+async fn guest_score(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<GuestScore>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let relayer = relayer(&state)?;
+    let chain = state
+        .chain
+        .as_ref()
+        .ok_or_else(|| internal("relayer without a chain"))?;
+    // The transaction is counted against whoever paid for the play.
+    let play = chain.play(request.play_id).await.map_err(chain_error)?;
+    if play.player == Address::ZERO {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_play",
+            "this play id has not been paid for".into(),
+        ));
+    }
+    relayer.reserve(play.player, 1).map_err(relay_error)?;
+    let receipt = relayer
+        .send(RelayCall::SubmitScoreFor {
+            play_id: request.play_id,
+            score: request.score,
+            deadline: request.deadline,
+            signature: request.signature,
+        })
+        .await
+        .map_err(relay_error)?;
+    Ok(Json(json!({ "txHash": receipt.tx_hash })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestClaim {
+    player: Address,
+    level_id: u64,
+    round: u64,
+}
+
+/// Sends a closed round's prize to its winner, whoever asks.
+async fn guest_claim(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<GuestClaim>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let relayer = relayer(&state)?;
+    relayer.reserve(request.player, 1).map_err(relay_error)?;
+    let receipt = relayer
+        .send(RelayCall::ClaimPrizeFor {
+            level_id: request.level_id,
+            round: request.round,
+        })
+        .await
+        .map_err(relay_error)?;
+    Ok(Json(json!({ "txHash": receipt.tx_hash })))
 }
