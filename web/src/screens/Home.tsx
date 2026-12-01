@@ -4,6 +4,7 @@ import { LANE_KEYS } from '../game/lanes'
 import type { FallbackLevel } from '../fallback'
 import type { Settings } from '../settings'
 import { formatMs } from '../game/timing'
+import { MAX_PROMPT_CHARS } from '../songs'
 
 export interface Track {
   title: string
@@ -19,6 +20,10 @@ interface Props {
   settings: Settings
   /** Offset currently in force (calibrated, or the browser's reported output latency). */
   offsetMs: number
+  /** Set when the server can make a song from a prompt. */
+  onPrompt?: (prompt: string) => void
+  /** True when songs from prompts are the server's test loop, not real AI music. */
+  mockAi?: boolean
   onFile: (file: File) => void
   onDemo: () => void
   /** Backup levels bundled with the build. */
@@ -36,6 +41,7 @@ export function Home(props: Props) {
   const { track, level, difficulty, busy, error, settings } = props
   const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  const [prompt, setPrompt] = useState('')
   const beatmap = level?.beatmap
   const seconds = beatmap ? beatmap.durationMs / 1000 : 0
 
@@ -43,8 +49,32 @@ export function Home(props: Props) {
     <div className="home">
       <section className="panel">
         <h2>
-          <span className="step">1</span> ใส่เพลง
+          <span className="step">1</span> {props.onPrompt ? 'พิมพ์เพลงที่อยากเล่น' : 'ใส่เพลง'}
         </h2>
+        {props.onPrompt && (
+          <form
+            className="prompt"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (prompt.trim()) props.onPrompt?.(prompt)
+            }}
+          >
+            <textarea
+              aria-label="prompt"
+              rows={2}
+              maxLength={MAX_PROMPT_CHARS}
+              placeholder="เช่น synthwave ขับรถกลางคืน เร็ว มันส์"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              disabled={!!busy}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!!busy || !prompt.trim()}>
+              แต่งเพลง
+            </button>
+            {props.mockAi && <p className="hint">โหมดทดสอบ (MOCK_AI): เพลงเป็นเสียงสังเคราะห์ในเครื่อง ยังไม่ได้เรียก AI จริง</p>}
+            <p className="hint">หรือใช้ไฟล์เพลงของคุณเอง</p>
+          </form>
+        )}
         <div
           className={`slot ${dragging ? 'slot-over' : ''}`}
           onDragOver={(event) => {

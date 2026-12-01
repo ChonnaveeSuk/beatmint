@@ -15,12 +15,14 @@ interface Props {
   onHome: () => void
   /** Shown instead of the retry buttons after a paid play (score submission). */
   chainSlot?: ReactNode
+  /** A line about this run from the server's commentator, when it has one. */
+  commentary?: string | null
 }
 
 const BIN_MS = 15
 const BINS = 18 // covers −135..+135 ms
 
-export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot }: Props) {
+export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary }: Props) {
   const { summary, hits } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
   const bins = new Array<number>(BINS).fill(0)
@@ -45,6 +47,11 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
         </div>
       </div>
 
+      {commentary && (
+        <p className="commentary" data-testid="commentary">
+          {commentary}
+        </p>
+      )}
       {blocker && !chainSlot && <p className="warn">{blocker}</p>}
       <ul className="tally">
         <li className="grade-0">

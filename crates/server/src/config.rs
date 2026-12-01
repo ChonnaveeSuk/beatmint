@@ -24,6 +24,10 @@ pub struct Config {
     pub public_base_url: String,
     /// Seconds a signed score stays valid.
     pub score_ttl_seconds: u64,
+    /// MOCK_AI=1: songs and commentary come from built-in stand-ins, no outside API is called.
+    pub mock_ai: bool,
+    /// How long each mock generation stage pretends to take.
+    pub mock_ai_delay_ms: u64,
     /// None until the contracts are deployed and their addresses are set.
     pub chain: Option<ChainConfig>,
 }
@@ -97,6 +101,12 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             score_ttl_seconds: number("SCORE_TTL_SECONDS", 600)?,
+            mock_ai: match var("MOCK_AI").as_deref() {
+                None | Some("0") => false,
+                Some("1") => true,
+                Some(_) => return Err("MOCK_AI must be 0 or 1".into()),
+            },
+            mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
             chain,
         })
     }

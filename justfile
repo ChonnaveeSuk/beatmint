@@ -61,6 +61,8 @@ dev-local: build-wasm
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
     export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5173
     export TX_TYPE="${TX_TYPE:-auto}"
+    # No API keys locally: songs and commentary come from the server's stand-ins.
+    export MOCK_AI="${MOCK_AI:-1}"
     cargo run -p beatmint-server &
     pnpm --filter web dev --port 5173 --strictPort &
     wait

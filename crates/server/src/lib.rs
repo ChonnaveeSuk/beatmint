@@ -1,5 +1,6 @@
 //! BeatMint server: stores levels and signs scores it has recomputed itself.
 
+pub mod ai;
 pub mod chain;
 pub mod config;
 pub mod signer;
@@ -9,6 +10,7 @@ use alloy_primitives::{Address, keccak256};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -18,8 +20,11 @@ use config::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use signer::{ScoreSigner, ScoreTicket};
+use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 use store::{ScoreRecord, Store, is_hash};
+use tokio_stream::wrappers::ReceiverStream;
 
 const MAX_AUDIO_BYTES: usize = 30 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
@@ -68,6 +73,9 @@ pub fn app(state: Arc<AppState>) -> Router {
         )
         .route("/api/levels/{hash}/{file}", get(get_level_file))
         .route("/api/scores", post(post_score))
+        .route("/api/songs", post(post_song))
+        .route("/api/songs/{id}/audio", get(get_song_audio))
+        .route("/api/commentary", post(post_commentary))
         .with_state(state)
 }
 
@@ -89,7 +97,8 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "scoreSigner": state.signer.as_ref().map(ScoreSigner::address),
         })
     });
-    Json(json!({ "publicBaseUrl": state.config.public_base_url, "chain": chain }))
+    let ai = state.config.mock_ai.then_some("mock");
+    Json(json!({ "publicBaseUrl": state.config.public_base_url, "chain": chain, "ai": ai }))
 }
 
 fn checked_hash(hash: &str) -> Result<&str, ApiError> {
@@ -441,4 +450,144 @@ async fn post_score(
         signature: alloy_primitives::hex::encode_prefixed(signature),
         summary: replay.summary,
     }))
+}
+
+fn ai_off() -> ApiError {
+    ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "ai_not_configured",
+        "song generation is not set up on this server".into(),
+    )
+}
+
+#[derive(Deserialize)]
+struct SongRequest {
+    prompt: String,
+}
+
+fn song_event(name: &str, data: serde_json::Value) -> Result<Event, Infallible> {
+    Ok(Event::default().event(name).data(data.to_string()))
+}
+
+/// Makes a song from a prompt. The reply is a stream of events, each sent when that stage
+/// really starts: `status` {stage: "planning" | "composing"}, then `done` with the plan and
+/// the audio URL, or `failed`. A prompt that was generated before answers with `done` at once.
+async fn post_song(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<SongRequest>,
+) -> Result<Sse<ReceiverStream<Result<Event, Infallible>>>, ApiError> {
+    if !state.config.mock_ai {
+        return Err(ai_off());
+    }
+    let prompt = ai::clean_prompt(&request.prompt).ok_or_else(|| {
+        bad(
+            "bad_prompt",
+            format!(
+                "the prompt must be 1 to {} characters",
+                ai::MAX_PROMPT_CHARS
+            ),
+        )
+    })?;
+    let (events, stream) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(async move {
+        let id = ai::song_id(&prompt);
+        let done = |plan: &ai::SongPlan| {
+            song_event(
+                "done",
+                json!({ "plan": plan, "audioUrl": format!("/api/songs/{}/audio", plan.id), "cached": false }),
+            )
+        };
+        match state.store.song_plan(&id).await {
+            Ok(Some(plan)) => {
+                let _ = events
+                    .send(song_event(
+                        "done",
+                        json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true }),
+                    ))
+                    .await;
+                return;
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("song cache unreadable, generating again: {e}"),
+        }
+        let pause = Duration::from_millis(state.config.mock_ai_delay_ms);
+        // A closed channel means the browser went away; stop working for it.
+        if events
+            .send(song_event("status", json!({ "stage": "planning" })))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        tokio::time::sleep(pause).await;
+        let plan = ai::mock_plan(&prompt);
+        let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm });
+        if events.send(song_event("status", composing)).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(pause).await;
+        let for_song = plan.clone();
+        let saved = match tokio::task::spawn_blocking(move || ai::mock_song(&for_song)).await {
+            Ok(wav) => state
+                .store
+                .save_song(&plan, &wav)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let last = match saved {
+            Ok(()) => done(&plan),
+            Err(e) => {
+                eprintln!("song generation failed: {e}");
+                song_event("failed", json!({ "message": "the song could not be made" }))
+            }
+        };
+        let _ = events.send(last).await;
+    });
+    Ok(Sse::new(ReceiverStream::new(stream)))
+}
+
+async fn get_song_audio(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    if !ai::is_song_id(&id) {
+        return Err(bad("bad_song_id", "not a song id"));
+    }
+    match state.store.song_audio(&id).await.map_err(internal)? {
+        Some(bytes) => Ok(([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()),
+        None => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_song",
+            "no such song".into(),
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentaryRequest {
+    title: String,
+    summary: Summary,
+}
+
+/// One line about a finished run. `audioUrl` is null until a voice service is connected.
+async fn post_commentary(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<CommentaryRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !state.config.mock_ai {
+        return Err(ai_off());
+    }
+    let title: String = request
+        .title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TITLE_CHARS)
+        .collect();
+    let summary = &request.summary;
+    let text = ai::mock_commentary(&title, summary.accuracy_bp, summary.max_combo, summary.miss);
+    Ok(Json(
+        json!({ "text": text, "audioUrl": null, "mock": true }),
+    ))
 }

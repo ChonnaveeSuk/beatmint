@@ -79,6 +79,10 @@ fn play(player: Address, hash: B256) -> PlayInfo {
 
 impl Harness {
     fn new(with_chain: bool) -> Harness {
+        Harness::build(with_chain, true)
+    }
+
+    fn build(with_chain: bool, mock_ai: bool) -> Harness {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "api-{}-{}",
@@ -127,6 +131,8 @@ impl Harness {
                 data_dir: dir.clone(),
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
+                mock_ai,
+                mock_ai_delay_ms: 0,
                 chain: with_chain.then_some(chain),
             },
             store: Store::new(dir),
@@ -506,4 +512,114 @@ async fn config_exposes_addresses_but_no_key() {
         "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
     );
     assert!(!text.contains(&TEST_KEY[2..]));
+}
+
+/// The events of a finished server-sent stream, as (event name, data).
+fn events(bytes: &[u8]) -> Vec<(String, Value)> {
+    String::from_utf8_lossy(bytes)
+        .split("\n\n")
+        .filter(|block| !block.trim().is_empty())
+        .map(|block| {
+            let field = |name: &str| {
+                block
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            };
+            (
+                field("event:"),
+                serde_json::from_str(&field("data:")).unwrap_or(Value::Null),
+            )
+        })
+        .collect()
+}
+
+async fn make_song(h: &Harness, prompt: &str) -> (StatusCode, Vec<(String, Value)>) {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/songs")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "prompt": prompt }).to_string()))
+        .unwrap();
+    let (status, bytes) = h.send(request).await;
+    (status, events(&bytes))
+}
+
+#[tokio::test]
+async fn a_prompt_becomes_a_song_with_each_stage_reported() {
+    let h = Harness::new(false);
+    let (status, stream) = make_song(&h, "  fast edm   night drive ").await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<&str> = stream.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["status", "status", "done"]);
+    assert_eq!(stream[0].1["stage"], "planning");
+    assert_eq!(stream[1].1["stage"], "composing");
+    let done = &stream[2].1;
+    assert_eq!(done["cached"], false);
+    assert_eq!(done["plan"]["title"], "fast edm night drive");
+    assert_eq!(done["plan"]["mock"], true);
+    assert_eq!(done["plan"]["difficulty"], "normal");
+
+    let (status, wav) = h.get(done["audioUrl"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&wav[..4], b"RIFF");
+
+    // Asking again, even with other spacing and case, is answered from the cache.
+    let (_, again) = make_song(&h, "Fast EDM night drive").await;
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].0, "done");
+    assert_eq!(again[0].1["cached"], true);
+    assert_eq!(again[0].1["plan"], done["plan"]);
+}
+
+#[tokio::test]
+async fn bad_song_requests_are_refused() {
+    let h = Harness::new(false);
+    for prompt in ["", "   ", &"x".repeat(301)] {
+        let (status, _) = make_song(&h, prompt).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "prompt {prompt:?}");
+    }
+    for id in ["nope", "..%2F..%2Fsecret", &"A".repeat(32)] {
+        let (status, _) = h.get(&format!("/api/songs/{id}/audio")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "id {id}");
+    }
+    let (status, _) = h.get(&format!("/api/songs/{}/audio", "0".repeat(32))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn commentary_describes_the_run() {
+    let h = Harness::new(false);
+    let summary = judge_log(&beatmap(), &[]).unwrap();
+    let body = json!({ "title": "Test Level", "summary": summary });
+    let (status, reply) = h.json("POST", "/api/commentary", body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(reply["text"].as_str().unwrap().contains("Test Level"));
+    assert_eq!(reply["audioUrl"], Value::Null);
+    assert_eq!(reply["mock"], true);
+}
+
+#[tokio::test]
+async fn without_mock_ai_generation_is_off_and_says_so() {
+    let h = Harness::build(false, false);
+    let (status, _) = make_song(&h, "night drive").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let body = json!({ "title": "x", "summary": judge_log(&beatmap(), &[]).unwrap() });
+    let (status, reply) = h.json("POST", "/api/commentary", body).await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("ai_not_configured"))
+    );
+    let (_, bytes) = h.get("/api/config").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["ai"],
+        Value::Null
+    );
+    let (_, bytes) = Harness::new(false).get("/api/config").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["ai"],
+        "mock"
+    );
 }

@@ -950,3 +950,32 @@ input:focus-visible {
 .submit {
   margin-top: 16px;
 }
+
+.prompt {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.prompt textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 10px 12px;
+  font: inherit;
+  color: inherit;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+}
+
+.prompt textarea:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.commentary {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-left: 3px solid currentColor;
+  font-size: 1.05rem;
+}

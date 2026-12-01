@@ -10,6 +10,7 @@ import { Home, type Track } from './screens/Home'
 import type { PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
 import { resolveOffsetMs, useSettings } from './settings'
+import { fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
 
 // The game screen pulls in PixiJS; loading it separately lets the first screen appear sooner.
 const loadPlay = () => import('./screens/Play')
@@ -60,6 +61,8 @@ function App() {
   const chain = chainInfo && chainUi ? { info: chainInfo, ui: chainUi } : null
   /** Set while a paid play is in the game or waiting to be submitted. */
   const [chainRun, setChainRun] = useState<ChainRun | null>(null)
+  const [aiMode, setAiMode] = useState<'mock' | null>(null)
+  const [commentary, setCommentary] = useState<string | null>(null)
   /** What is being played; for a paid play this is the on-chain level, not the Home screen's track. */
   const [stage, setStage] = useState<{ title: string; buffer: AudioBuffer; level: Level } | null>(null)
 
@@ -68,6 +71,7 @@ function App() {
       .then(() => setVersion(engineVersion()))
       .catch((reason: unknown) => setError(`โหลด engine ไม่สำเร็จ: ${String(reason)}`))
     void loadFallbackLevels().then(setFallbacks)
+    void loadAiMode().then(setAiMode)
     void loadChainInfo().then(async (info) => {
       if (!info) return
       setChainUi(await import('./chain/ui'))
@@ -96,6 +100,31 @@ function App() {
     } finally {
       setBusy('')
     }
+  }
+
+  const compose = async (prompt: string) => {
+    setError('')
+    setLevel(null)
+    setBusy('กำลังส่งคำขอ…')
+    let song
+    try {
+      song = await generateSong(prompt, (status) => setBusy(statusText(status)))
+    } catch (reason) {
+      setBusy('')
+      setError(`แต่งเพลงไม่สำเร็จ (${reason instanceof Error ? reason.message : String(reason)}) ลองใหม่ หรือใช้ไฟล์เพลง/ด่านสำรอง`)
+      return
+    }
+    const { plan, audioUrl } = song
+    setDifficulty(plan.difficulty)
+    await analyse(
+      plan.title,
+      async () => {
+        const response = await fetch(audioUrl)
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        return decodeBytes(await response.arrayBuffer(), response.headers.get('content-type') ?? 'audio/wav')
+      },
+      plan.difficulty,
+    )
   }
 
   const changeDifficulty = (next: Difficulty) => {
@@ -168,6 +197,9 @@ function App() {
           auto={auto}
           onDone={(outcome) => {
             setResult(outcome)
+            setCommentary(null)
+            // AUTO PLAY and debug runs are not real runs; they get no commentary.
+            if (aiMode && stage && !outcome.auto && !outcome.debug) void fetchCommentary(stage.title, outcome.summary).then(setCommentary)
             setScreen('result')
           }}
           onQuit={() => setScreen('home')}
@@ -190,6 +222,7 @@ function App() {
       <Result
         title={stage.title}
         result={result}
+        commentary={commentary}
         offsetMs={offsetMs}
         onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}
         onRetry={() => start(auto)}
@@ -221,6 +254,8 @@ function App() {
         error={error}
         settings={settings}
         offsetMs={offsetMs}
+        onPrompt={aiMode ? compose : undefined}
+        mockAi={aiMode === 'mock'}
         onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), async () => decodeBytes(await file.arrayBuffer(), file.type || 'audio/mpeg'), difficulty)}
         onDemo={() => analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)}
         fallbacks={fallbacks}

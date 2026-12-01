@@ -46,6 +46,9 @@ Flow that was walked through in a browser on anvil: use the demo track → MINT 
 
 `just e2e` starts both of those itself (ports 8545, 8787 and 5173 must be free) and walks mint → pay → play → submit → close round → claim → withdraw in headless Chromium, then checks the USDT balances and the fee of every transaction. First run: `pnpm --filter web exec playwright install chromium`.
 
+## Songs from prompts (mock)
+With `MOCK_AI=1` (the default under `just dev-local` and `just e2e`) the server answers `POST /api/songs {prompt}` with a stream of events (`status` planning → composing, then `done`) and serves the result at `GET /api/songs/{id}/audio`; `POST /api/commentary {title, summary}` returns one line about a run. Both use stand-ins built into the server: a synthesised test loop and canned lines, no API key, nothing called outside. The real model and ElevenLabs are not connected yet; without `MOCK_AI` these endpoints answer 503 `ai_not_configured` and the prompt box is hidden.
+
 ## Transaction fees
 The web app reads the gas price and base fee just before each transaction and offers 20% more (`web/src/chain/fees.ts`). `TX_TYPE=auto` (default) sends EIP-1559 transactions where the chain has a base fee; `TX_TYPE=legacy` forces legacy ones. `TX_TYPE=legacy just e2e` tests the legacy path.
 

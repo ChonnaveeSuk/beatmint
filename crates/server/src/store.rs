@@ -1,5 +1,6 @@
 //! Levels and issued scores on the filesystem, under `DATA_DIR`.
 
+use crate::ai::SongPlan;
 use beatmint_engine::Beatmap;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -145,6 +146,31 @@ impl Store {
     }
 
     /// `scope` separates deployments (chain id + vault address).
+    fn song(&self, id: &str) -> PathBuf {
+        debug_assert!(crate::ai::is_song_id(id));
+        self.root.join("songs").join(id)
+    }
+
+    /// The plan is written after the audio, so a plan on disk means the song is complete.
+    pub async fn save_song(&self, plan: &SongPlan, wav: &[u8]) -> std::io::Result<()> {
+        let folder = self.song(&plan.id);
+        Self::write(folder.join("audio.wav"), wav).await?;
+        let json = serde_json::to_vec(plan).map_err(std::io::Error::other)?;
+        Self::write(folder.join("plan.json"), &json).await
+    }
+
+    pub async fn song_plan(&self, id: &str) -> std::io::Result<Option<SongPlan>> {
+        Self::read_json(self.song(id).join("plan.json")).await
+    }
+
+    pub async fn song_audio(&self, id: &str) -> std::io::Result<Option<Vec<u8>>> {
+        match tokio::fs::read(self.song(id).join("audio.wav")).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     pub async fn score(&self, scope: &str, play_id: u64) -> std::io::Result<Option<ScoreRecord>> {
         Self::read_json(self.score_path(scope, play_id)).await
     }
