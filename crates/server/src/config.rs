@@ -49,6 +49,18 @@ fn address(name: &str) -> Result<Option<Address>, String> {
     }
 }
 
+/// KUB chains get legacy transactions unless told otherwise: that is what the KUB docs
+/// prescribe and what deploys use. Anywhere else (local anvil) the chain decides.
+pub fn default_tx_type(chain_id: u64) -> &'static str {
+    const KUB_MAINNET: u64 = 96;
+    const KUB_TESTNET: u64 = 25925;
+    if chain_id == KUB_MAINNET || chain_id == KUB_TESTNET {
+        "legacy"
+    } else {
+        "auto"
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Config, String> {
         let number = |name: &str, default: u64| match var(name) {
@@ -85,7 +97,8 @@ impl Config {
                         }
                     }),
                     tx_type: match var("TX_TYPE").as_deref() {
-                        None | Some("auto") => "auto".into(),
+                        None => default_tx_type(chain_id).into(),
+                        Some("auto") => "auto".into(),
                         Some("legacy") => "legacy".into(),
                         Some(_) => return Err("TX_TYPE must be auto or legacy".into()),
                     },
@@ -109,5 +122,17 @@ impl Config {
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
             chain,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_tx_type;
+
+    #[test]
+    fn kub_chains_default_to_legacy_transactions() {
+        assert_eq!(default_tx_type(25925), "legacy");
+        assert_eq!(default_tx_type(96), "legacy");
+        assert_eq!(default_tx_type(31337), "auto");
     }
 }
