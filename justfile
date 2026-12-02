@@ -125,6 +125,100 @@ preview: build-wasm
     pnpm --filter web build
     trap 'kill 0' EXIT; cargo run --release -p beatmint-server & pnpm --filter web exec vite preview --port 4173 --strictPort --host & wait
 
+# Everything needed to run BeatMint anywhere: the server binary and the built web app.
+# Run it with WEB_DIR pointing at the web build and the server serves the site and the API.
+build-release: build-wasm
+    pnpm --filter web build
+    cargo build --release -p beatmint-server
+    @echo "built: target/release/beatmint-server and web/dist"
+    @echo "run:   WEB_DIR=web/dist PUBLIC_BASE_URL=https://your.address target/release/beatmint-server"
+
+# The product on a public HTTPS address through a Cloudflare quick tunnel (no account needed),
+# so any phone can join whatever network it is on. Prints the address and a QR code.
+# `just tunnel` uses the contracts and keys in .env; `just tunnel local` starts a fresh anvil
+# chain with test money instead (guests only: the chain's test wallets are not reachable).
+# The address changes every run and stops working when this command stops.
+tunnel mode="env": build-release
+    #!/usr/bin/env bash
+    set -uo pipefail
+    command -v cloudflared >/dev/null || { echo "cloudflared is not installed: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"; exit 1; }
+    case "{{mode}}" in env|local) ;; *) echo "usage: just tunnel [local]"; exit 1 ;; esac
+    ports="8787"; [ "{{mode}}" = local ] && ports="8545 8787"
+    for port in $ports; do
+        if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
+            echo "port $port is in use; stop whatever is running there first"; exit 1
+        fi
+    done
+    mkdir -p target/tmp
+    pids=()
+    cleanup() { for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null; done; kill $(jobs -p) 2>/dev/null; }
+    trap cleanup EXIT
+    trap 'exit 0' INT TERM
+
+    # The tunnel comes first: the server needs to know its public address when it starts.
+    : > target/tmp/cloudflared.log
+    # HTTP/2 (TCP) by default: on this machine's network QUIC (UDP) moved a 1.4 MB song in 60-100 s,
+    # HTTP/2 in 4-40 s. TUNNEL_PROTOCOL=quic or auto switches back.
+    setsid cloudflared tunnel --no-autoupdate --protocol "${TUNNEL_PROTOCOL:-http2}" --url http://localhost:8787 > target/tmp/cloudflared.log 2>&1 &
+    pids+=($!)
+    url=""
+    for attempt in $(seq 1 60); do
+        url="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' target/tmp/cloudflared.log | head -1)"
+        [ -n "$url" ] && break
+        sleep 0.5
+    done
+    [ -n "$url" ] || { echo "cloudflared gave no address:"; tail -20 target/tmp/cloudflared.log; exit 1; }
+
+    if [ "{{mode}}" = local ]; then
+        setsid just chain > target/tmp/tunnel-chain.log 2>&1 &
+        pids+=($!)
+        for attempt in $(seq 1 120); do
+            grep -q "anvil is running" target/tmp/tunnel-chain.log 2>/dev/null && break
+            sleep 0.5
+        done
+        grep -q "anvil is running" target/tmp/tunnel-chain.log || { cat target/tmp/tunnel-chain.log; exit 1; }
+        export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PUBLIC_RPC_URL=/rpc DATA_DIR=./data/anvil
+        export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
+        export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
+        export RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
+        export TX_TYPE="${TX_TYPE:-auto}" MOCK_AI="${MOCK_AI:-1}"
+    fi
+    export PORT=8787 WEB_DIR=web/dist PUBLIC_BASE_URL="$url"
+    setsid target/release/beatmint-server > target/tmp/tunnel-server.log 2>&1 &
+    pids+=($!)
+
+    # A new quick-tunnel name takes a few seconds to resolve everywhere.
+    ready=""
+    for attempt in $(seq 1 60); do
+        curl -sf --max-time 5 "$url/api/health" >/dev/null 2>&1 && { ready=1; break; }
+        sleep 1
+    done
+    cat target/tmp/tunnel-server.log
+    echo
+    (cd web && node scripts/qr-terminal.mjs "$url/#/host")
+    echo
+    echo "host screen (projector): $url/#/host"
+    echo "phones:                  scan the code on the host screen, or open $url"
+    [ -n "$ready" ] || echo "warning: $url did not answer yet; give it a few more seconds (log: target/tmp/cloudflared.log)"
+    echo "Ctrl+C stops the tunnel and the server."
+    # In the background with `wait`, so a stop signal is acted on at once.
+    tail -n 0 -f target/tmp/tunnel-server.log &
+    wait $!
+
+# With `just tunnel local` running in another terminal: checks the public address in a headless
+# browser (HTTPS, offline cache, guest wallet, song progress, relayed play), then sends
+# 10 guests through it. First run: `pnpm --filter web exec playwright install chromium`.
+tunnel-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    url="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' target/tmp/cloudflared.log 2>/dev/null | head -1 || true)"
+    [ -n "$url" ] || { echo "no tunnel found: start 'just tunnel local' first"; exit 1; }
+    cd web
+    # On a slow link Node gives each address 250 ms to connect by default, and then fails.
+    export NODE_OPTIONS="--network-family-autoselection-attempt-timeout=3000"
+    TUNNEL_URL="$url" node e2e/tunnel.mjs
+    E2E_SERVER_URL="$url" E2E_WEB_URL="$url" E2E_LEVEL=1 LOAD_PLAYERS="${LOAD_PLAYERS:-10}" node e2e/load.mjs
+
 # Run every test suite
 test: test-rust test-contracts test-web
 
