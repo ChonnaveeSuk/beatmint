@@ -1,0 +1,20 @@
+# Secrets never go into an image.
+.env
+.env.*
+!.env.example
+
+.git
+target
+node_modules
+**/node_modules
+data
+fixtures
+docs
+web/dist
+# Built inside the image from crates/engine.
+web/src/engine-wasm
+web/e2e
+contracts/out
+contracts/cache
+contracts/broadcast
+.playwright-mcp

@@ -20,6 +20,9 @@ just test              # cargo test + forge test + web tests and build
 just e2e               # whole flow in a headless browser on a fresh local chain (mint → withdraw)
 just load              # 50 guests join, pay, play and submit at once on a fresh local chain
 just party             # local chain stack reachable from phones on the same Wi-Fi; open /#/host
+just tunnel local       # the same on a public HTTPS address (Cloudflare quick tunnel); `just tunnel` uses .env
+just tunnel-check       # with a tunnel running: checks the public address in a headless browser
+just build-release      # server binary + web/dist, ready to run anywhere (see Dockerfile, docs/HOSTING.md)
 just deploy            # deploy to KUB Testnet (chain 25925) and verify
 just bench             # score onset detection against drum charts in fixtures/dtx/
 ```
