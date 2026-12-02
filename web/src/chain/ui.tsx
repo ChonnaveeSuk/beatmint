@@ -1,3 +1,6 @@
+import { signTypedData } from 'wagmi/actions'
+import { privateKeyToAccount } from 'viem/accounts'
+import { scoreClaimTypedData } from './claim'
 import { useCallback, useEffect, useReducer, useState } from 'react'
 import { parseEventLogs } from 'viem'
 import { getBlock, readContract } from 'wagmi/actions'
@@ -447,7 +450,7 @@ interface SubmitProps {
 }
 
 export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
-  const { info, account, guest } = useWallet()
+  const { info, config, account, guest } = useWallet()
   const tx = useTx()
   const [step, setStep] = useState('')
   const [error, setError] = useState('')
@@ -457,12 +460,22 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
   const submit = async () => {
     setError('')
     try {
+      // The request is signed by the wallet that paid, so nobody else can use this play up.
+      const claim = scoreClaimTypedData(info, run.playId, run.levelId, result.inputLog)
+      let playerSignature: `0x${string}`
+      if (guest) {
+        playerSignature = await privateKeyToAccount(guest.privateKey).signTypedData(claim)
+      } else {
+        setStep('ยืนยันใน wallet ว่าคะแนนนี้เป็นของคุณ (เซ็นข้อความ ไม่เสีย gas)…')
+        playerSignature = await signTypedData(config, { ...claim, account: run.player })
+      }
       setStep('server กำลังตรวจคะแนนจากการกดของคุณ…')
       const score = await requestScore({
         playId: run.playId,
         levelId: run.levelId,
         player: run.player,
         inputLog: result.inputLog,
+        playerSignature,
         auto: result.auto,
         debug: result.debug,
       })

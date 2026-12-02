@@ -1,13 +1,15 @@
 //! The HTTP API end to end, with the chain replaced by fixed answers.
 
 use alloy_primitives::{Address, B256, Signature, address};
+use alloy_signer::SignerSync;
+use alloy_signer_local::PrivateKeySigner;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use beatmint_engine::beatmap::FORMAT;
 use beatmint_engine::{Beatmap, Difficulty, Note, judge_log};
 use beatmint_server::chain::{Chain, PlayInfo};
 use beatmint_server::config::{ChainConfig, Config};
-use beatmint_server::signer::{ScoreSigner, ScoreTicket, digest};
+use beatmint_server::signer::{ScoreSigner, ScoreTicket, claim_digest, digest, log_hash};
 use beatmint_server::store::Store;
 use beatmint_server::{AppState, app};
 use http_body_util::BodyExt;
@@ -19,8 +21,11 @@ use tower::ServiceExt;
 
 /// Anvil's first well-known test key. Public; never holds real funds.
 const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-const ALICE: Address = address!("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
-const BOB: Address = address!("0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC");
+/// Players, with keys made up for these tests.
+const ALICE: Address = address!("0x3942a6666Eb8B02566e067215506eF9de59a0bbF");
+const ALICE_KEY: &str = "0x0000000000000000000000000000000000000000000000000000000000a11ce0";
+const BOB: Address = address!("0x0376AAc07Ad725E01357B1725B5ceC61aE10473c");
+const BOB_KEY: &str = "0x0000000000000000000000000000000000000000000000000000000000000b0b";
 const VAULT: Address = address!("0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0");
 const CHAIN_TIME: u64 = 1_900_000_000;
 
@@ -59,6 +64,19 @@ fn auto_log(beatmap: &Beatmap) -> Vec<Value> {
         .iter()
         .map(|n| json!({ "tMs": n.t_ms, "lane": n.lane }))
         .collect()
+}
+
+/// A player's signature asking for `log` to be scored for one play.
+fn claim_signature(key: &str, play_id: u64, level_id: u64, log: &[Value]) -> String {
+    let events: Vec<beatmint_engine::InputEvent> =
+        serde_json::from_value(Value::Array(log.to_vec())).unwrap_or_default();
+    let digest = claim_digest(play_id, level_id, log_hash(&events), 31337, VAULT);
+    let signature = key
+        .parse::<PrivateKeySigner>()
+        .unwrap()
+        .sign_hash_sync(&digest)
+        .unwrap();
+    alloy_primitives::hex::encode_prefixed(signature.as_bytes())
 }
 
 struct Harness {
@@ -198,6 +216,7 @@ impl Harness {
         assert_eq!(status, StatusCode::OK);
     }
 
+    /// Asks for a score the way the browser does: signed by `player`'s own key.
     async fn score(
         &self,
         play_id: u64,
@@ -205,8 +224,23 @@ impl Harness {
         log: Vec<Value>,
         extra: Value,
     ) -> (StatusCode, Value) {
-        let mut body =
-            json!({ "playId": play_id, "levelId": 1, "player": player, "inputLog": log });
+        let key = if player == ALICE { ALICE_KEY } else { BOB_KEY };
+        self.score_signed_by(key, play_id, 1, player, log, extra)
+            .await
+    }
+
+    /// The same, with the request signed by whichever key the test chooses.
+    async fn score_signed_by(
+        &self,
+        key: &str,
+        play_id: u64,
+        level_id: u64,
+        player: Address,
+        log: Vec<Value>,
+        extra: Value,
+    ) -> (StatusCode, Value) {
+        let signature = claim_signature(key, play_id, level_id, &log);
+        let mut body = json!({ "playId": play_id, "levelId": level_id, "player": player, "inputLog": log, "playerSignature": signature });
         for (key, value) in extra.as_object().into_iter().flatten() {
             body[key] = value.clone();
         }
@@ -432,6 +466,55 @@ async fn one_paid_play_signs_one_run() {
         h.score(6, ALICE, human_log(&beatmap()), json!({})).await.0,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn only_the_player_who_paid_can_have_a_play_scored() {
+    let h = Harness::new(true);
+    h.upload_level().await;
+    let denied = (StatusCode::FORBIDDEN, Some("bad_player_signature"));
+    let log = human_log(&beatmap());
+
+    // Someone else names Alice as the player but can only sign with their own key.
+    let mut bad_run = log.clone();
+    bad_run.truncate(3);
+    let (status, body) = h
+        .score_signed_by(BOB_KEY, 1, 1, ALICE, bad_run, json!({}))
+        .await;
+    assert_eq!((status, body["error"].as_str()), denied);
+
+    // No signature, or one that is not a signature at all.
+    for signature in [json!(null), json!(""), json!("0x1234"), json!("hello")] {
+        let mut body = json!({ "playId": 1, "levelId": 1, "player": ALICE, "inputLog": log });
+        if !signature.is_null() {
+            body["playerSignature"] = signature;
+        }
+        let (status, body) = h.json("POST", "/api/scores", body).await;
+        assert_eq!((status, body["error"].as_str()), denied);
+    }
+
+    // Alice's signature for one run cannot be moved to another run, play or level.
+    let alice_signed = claim_signature(ALICE_KEY, 1, 1, &log);
+    let mut worse = log.clone();
+    worse.truncate(3);
+    for (play_id, level_id, run) in [(1, 1, worse), (6, 1, log.clone()), (1, 2, log.clone())] {
+        let body = json!({ "playId": play_id, "levelId": level_id, "player": ALICE, "inputLog": run, "playerSignature": alice_signed });
+        let (status, body) = h.json("POST", "/api/scores", body).await;
+        assert_eq!((status, body["error"].as_str()), denied);
+    }
+
+    // Signing as yourself for a play someone else paid for gets past the signature, not the chain.
+    let (status, body) = h
+        .score_signed_by(BOB_KEY, 1, 1, BOB, log.clone(), json!({}))
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_your_play"))
+    );
+
+    // None of that used the play up: Alice's real run is still scored.
+    let (status, body) = h.score(1, ALICE, log, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

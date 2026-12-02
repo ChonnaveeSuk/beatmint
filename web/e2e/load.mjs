@@ -1,7 +1,7 @@
 // Load test for a room playing together: N guests join, pay, send their runs for signing
 // and submit, all at once, through the server's relayer. Run by `just load` after flow.mjs,
 // which leaves level 1 behind. Prints how long each step took per guest.
-import { createPublicClient, http, parseAbi } from 'viem'
+import { createPublicClient, http, keccak256, parseAbi } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 
 const SERVER = process.env.E2E_SERVER_URL ?? 'http://localhost:8787'
@@ -109,7 +109,29 @@ try {
       .filter(() => random() >= skip)
       .map((note) => ({ tMs: Math.max(0, note.tMs + Math.round((random() + random() + random() - 1.5) * spread)), lane: note.lane }))
       .sort((a, b) => a.tMs - b.tMs)
-    return post('/api/scores', { playId: plays[index].playId, levelId: LEVEL, player: guest.address, inputLog, auto: false, debug: false })
+    // Packed the same way as web/src/chain/claim.ts.
+    const packed = new Uint8Array(inputLog.length * 5)
+    const view = new DataView(packed.buffer)
+    inputLog.forEach((event, at) => (view.setInt32(at * 5, event.tMs), view.setUint8(at * 5 + 4, event.lane)))
+    const claim = {
+      domain,
+      types: { ScoreClaim: [{ name: 'playId', type: 'uint256' }, { name: 'levelId', type: 'uint256' }, { name: 'logHash', type: 'bytes32' }] },
+      primaryType: 'ScoreClaim',
+      message: { playId: BigInt(plays[index].playId), levelId: BigInt(LEVEL), logHash: keccak256(packed) },
+    }
+    if (index === 0) {
+      // Another guest tries to have this play scored first; it must not count.
+      const stolen = await fetch(`${SERVER}/api/scores`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ playId: plays[0].playId, levelId: LEVEL, player: guest.address, inputLog, playerSignature: await guests[1].signTypedData(claim), auto: false, debug: false }),
+      })
+      const reply = await stolen.json().catch(() => ({}))
+      if (stolen.status !== 403 || reply.error !== 'bad_player_signature') throw new Error(`a score request signed by someone else was not refused: ${stolen.status} ${JSON.stringify(reply)}`)
+      console.log('  ok  a score request signed by another guest is refused')
+    }
+    const playerSignature = await guest.signTypedData(claim)
+    return post('/api/scores', { playId: plays[index].playId, levelId: LEVEL, player: guest.address, inputLog, playerSignature, auto: false, debug: false })
   })
 
   await all('submit score', guests, (_, index) => {

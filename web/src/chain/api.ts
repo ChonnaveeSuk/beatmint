@@ -95,6 +95,8 @@ export interface ScoreRequest {
   levelId: number
   player: string
   inputLog: { tMs: number; lane: number }[]
+  /** The player's signature over this play, level and log (see claim.ts). */
+  playerSignature: `0x${string}`
   auto: boolean
   debug: boolean
 }

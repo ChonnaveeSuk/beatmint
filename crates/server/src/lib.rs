@@ -7,7 +7,7 @@ pub mod relayer;
 pub mod signer;
 pub mod store;
 
-use alloy_primitives::{Address, B256, Bytes as HexBytes, keccak256};
+use alloy_primitives::{Address, B256, Bytes as HexBytes};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -293,6 +293,9 @@ pub struct ScoreRequest {
     pub level_id: u64,
     pub player: Address,
     pub input_log: Vec<InputEvent>,
+    /// The player's EIP-712 signature over (play, level, hash of the log); see `signer::claim_digest`.
+    #[serde(default)]
+    pub player_signature: String,
     /// The browser's own word on how the run was made; both must be false.
     #[serde(default)]
     pub auto: bool,
@@ -333,6 +336,24 @@ async fn post_score(
             "this server has no contracts or score signer configured",
         ));
     };
+
+    // Only the wallet that paid may have this play scored: the first log scored is final,
+    // so anyone else asking could otherwise spend the play on a bad run.
+    let log_hash = signer::log_hash(&request.input_log);
+    let claim = signer::claim_digest(
+        request.play_id,
+        request.level_id,
+        log_hash,
+        chain_config.chain_id,
+        chain_config.vault,
+    );
+    if signer::recover(&request.player_signature, &claim) != Some(request.player) {
+        return Err(refuse(
+            StatusCode::FORBIDDEN,
+            "bad_player_signature",
+            "the score request is not signed by the player's wallet",
+        ));
+    }
 
     let _one_at_a_time = state.scoring.lock().await;
 
@@ -412,10 +433,7 @@ async fn post_score(
 
     // One run per paid play: the first log received is the one that counts.
     let scope = format!("{}-{:#x}", chain_config.chain_id, chain_config.vault);
-    let log_hash = format!(
-        "{:#x}",
-        keccak256(serde_json::to_vec(&request.input_log).map_err(internal)?)
-    );
+    let log_hash = format!("{log_hash:#x}");
     match state
         .store
         .score(&scope, request.play_id)
