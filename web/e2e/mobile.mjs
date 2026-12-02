@@ -69,7 +69,9 @@ try {
   await touch('touchEnd', [])
   let { log } = await input()
   check('two fingers landing together register as two lanes', log.length === 2 && new Set(log.map((e) => e.lane)).size === 2 && log.some((e) => e.lane === 0) && log.some((e) => e.lane === 3), JSON.stringify(log))
-  check('and carry the same moment (precise clock)', Math.abs(log[0].tMs - log[1].tMs) <= 1, JSON.stringify(log))
+  // One touch event, two fingers: the same timestamp. A few ms apart is the audio clock's own
+  // report moving between the two handlers; tens of ms would be a press stamped when handled.
+  check('and carry the same moment (precise clock)', Math.abs(log[0].tMs - log[1].tMs) <= 4, JSON.stringify(log))
   await touch('touchStart', [[1, 1]])
   await touch('touchStart', [[1, 1], [2, 2]])
   await touch('touchEnd', [])

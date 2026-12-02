@@ -16,15 +16,21 @@ export interface ClockSource {
   getOutputTimestamp?: () => { contextTime?: number; performanceTime?: number }
 }
 
-/** Precise readings further than this from `currentTime` are treated as a broken report. */
+/** A precise reading of "now" further than this from `currentTime` is treated as a broken report. */
 const MAX_DISAGREEMENT_S = 0.1
+/** An event is never placed further back than this, however old its timestamp claims to be. */
+const MAX_EVENT_AGE_MS = 500
 
 /**
  * Audio-clock time in seconds for something that happened at `perfMs` (an event's
  * `timeStamp`, or `performance.now()`). Falls back to `currentTime` whenever the precise
  * reading is unavailable or implausible, so turning the flag on can never be worse than off.
+ *
+ * The report is checked at `nowPerfMs` (the present), not at the event's own time: an event
+ * the browser delivered late (a busy frame on a phone) is still placed when the finger
+ * landed, instead of being judged late by however long the delivery took.
  */
-export function audioTimeAt(context: ClockSource, perfMs: number | undefined, precise: boolean): number {
+export function audioTimeAt(context: ClockSource, perfMs: number | undefined, precise: boolean, nowPerfMs: number = performance.now()): number {
   const coarse = context.currentTime
   if (!precise || perfMs === undefined || (context.state !== undefined && context.state !== 'running')) return coarse
   const stamp = context.getOutputTimestamp?.()
@@ -32,8 +38,10 @@ export function audioTimeAt(context: ClockSource, perfMs: number | undefined, pr
   // The stamp is the time now leaving the speakers, which trails `currentTime` by the output
   // latency. Adding it back keeps offsets calibrated in either mode valid in the other.
   const latency = context.outputLatency || context.baseLatency || 0
-  const precise_ = stamp.contextTime + (perfMs - stamp.performanceTime) / 1000 + latency
-  return Number.isFinite(precise_) && Math.abs(precise_ - coarse) <= MAX_DISAGREEMENT_S ? precise_ : coarse
+  const preciseNow = stamp.contextTime + (nowPerfMs - stamp.performanceTime) / 1000 + latency
+  if (!Number.isFinite(preciseNow) || Math.abs(preciseNow - coarse) > MAX_DISAGREEMENT_S) return coarse
+  const ageMs = Math.max(0, Math.min(MAX_EVENT_AGE_MS, nowPerfMs - perfMs))
+  return Number.isFinite(ageMs) ? preciseNow - ageMs / 1000 : coarse
 }
 
 export class SongClock {
