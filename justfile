@@ -103,7 +103,21 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
         sleep 1
     done
     curl -sf http://localhost:5173/api/config >/dev/null || { tail -20 target/tmp/e2e-dev.log; exit 1; }
-    cd web && for script in {{scripts}}; do node "e2e/$script" || exit 1; done
+    # Every run keeps its output, so a failure that does not repeat can still be read afterwards.
+    logs="$PWD/target/tmp/e2e-logs/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$logs"
+    ls -1dt target/tmp/e2e-logs/*/ 2>/dev/null | tail -n +31 | xargs -r rm -rf
+    cd web
+    for script in {{scripts}}; do
+        node "e2e/$script" 2>&1 | tee "$logs/$script.log"
+        if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+            cp ../target/tmp/e2e-chain.log ../target/tmp/e2e-dev.log "$logs/" 2>/dev/null
+            cp e2e/failure*.png "$logs/" 2>/dev/null
+            echo "e2e failed in $script (TX_TYPE=${TX_TYPE:-auto}); output, server logs and screenshots kept in $logs"
+            exit 1
+        fi
+    done
+    echo "e2e output kept in $logs"
 
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
