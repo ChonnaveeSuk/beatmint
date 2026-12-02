@@ -11,9 +11,9 @@ use alloy_primitives::{Address, B256, Bytes as HexBytes};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::sse::{Event, Sse};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use beatmint_engine::{Beatmap, InputEvent, Summary, replay_log};
 use chain::Chain;
@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::{ScoreRecord, Store, is_hash};
 use tokio_stream::wrappers::ReceiverStream;
+use tower_http::services::{ServeDir, ServeFile};
 
 const MAX_AUDIO_BYTES: usize = 30 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
@@ -65,7 +66,8 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 }
 
 pub fn app(state: Arc<AppState>) -> Router {
-    Router::new()
+    let web_dir = state.config.web_dir.clone();
+    let router = Router::new()
         .route("/api/health", get(health))
         .route("/api/config", get(public_config))
         .route("/api/levels/{hash}/beatmap", put(put_beatmap))
@@ -85,7 +87,103 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/songs", post(post_song))
         .route("/api/songs/{id}/audio", get(get_song_audio))
         .route("/api/commentary", post(post_commentary))
-        .with_state(state)
+        .route("/api/{*rest}", any(no_such_api))
+        .route("/rpc", post(rpc_proxy))
+        .with_state(state);
+    match web_dir {
+        // Any path that is not a file is the app itself (it routes in the browser).
+        Some(dir) => router
+            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")))),
+        None => router,
+    }
+}
+
+fn missing() -> ApiError {
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "there is nothing at this address".into(),
+    )
+}
+
+async fn no_such_api() -> ApiError {
+    missing()
+}
+
+/// JSON-RPC methods browsers may send through `/rpc`: reading the chain and sending
+/// transactions they signed themselves. Node-control methods (`anvil_*`, `evm_*`) are never
+/// passed on. Methods that use accounts unlocked on the node (anvil's test wallets) are
+/// passed on only for `direct` requests, not ones that arrived through a tunnel or proxy.
+pub fn rpc_method_allowed(method: &str, direct: bool) -> bool {
+    const NODE_ACCOUNTS: [&str; 3] = ["eth_sendTransaction", "eth_accounts", "personal_sign"];
+    if NODE_ACCOUNTS.contains(&method) || method.starts_with("eth_sign") {
+        return direct;
+    }
+    method.starts_with("eth_") || matches!(method, "net_version" | "web3_clientVersion")
+}
+
+/// True when nothing on the way added a forwarding header, as a tunnel or reverse proxy does.
+fn came_direct(headers: &HeaderMap) -> bool {
+    [
+        "cf-connecting-ip",
+        "x-forwarded-for",
+        "x-real-ip",
+        "forwarded",
+    ]
+    .iter()
+    .all(|name| !headers.contains_key(*name))
+}
+
+/// `POST /rpc`: forwards JSON-RPC to the chain when PUBLIC_RPC_URL=/rpc, for a chain that
+/// phones cannot reach themselves (anvil on this machine).
+async fn rpc_proxy(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Response, ApiError> {
+    let direct = came_direct(&headers);
+    static CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(reqwest::Client::new);
+    let chain = state
+        .config
+        .chain
+        .as_ref()
+        .filter(|chain| chain.public_rpc_url == "/rpc")
+        .ok_or_else(missing)?;
+    let calls = match &body {
+        serde_json::Value::Array(calls) => calls.iter().collect::<Vec<_>>(),
+        call => vec![call],
+    };
+    if calls.is_empty() || calls.len() > 50 {
+        return Err(bad("bad_rpc", "send between 1 and 50 calls"));
+    }
+    for call in calls {
+        let method = call["method"].as_str().unwrap_or("");
+        if !rpc_method_allowed(method, direct) {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "rpc_method_not_allowed",
+                format!("{method:?} cannot be called through this server"),
+            ));
+        }
+    }
+    let unreachable = |e: reqwest::Error| {
+        eprintln!("rpc proxy failed: {e}");
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            "chain_unreachable",
+            "could not reach the chain".into(),
+        )
+    };
+    let reply = CLIENT
+        .post(&chain.rpc_url)
+        .json(&body)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let bytes = reply.bytes().await.map_err(unreachable)?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response())
 }
 
 async fn health() -> String {
@@ -503,7 +601,7 @@ fn song_event(name: &str, data: serde_json::Value) -> Result<Event, Infallible> 
 async fn post_song(
     State(state): State<Arc<AppState>>,
     Json(request): Json<SongRequest>,
-) -> Result<Sse<ReceiverStream<Result<Event, Infallible>>>, ApiError> {
+) -> Result<Response, ApiError> {
     if !state.config.mock_ai {
         return Err(ai_off());
     }
@@ -572,7 +670,10 @@ async fn post_song(
         };
         let _ = events.send(last).await;
     });
-    Ok(Sse::new(ReceiverStream::new(stream)))
+    // A comment line every 15 s keeps proxies from closing the stream while the song is composed.
+    Ok(Sse::new(ReceiverStream::new(stream))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response())
 }
 
 async fn get_song_audio(

@@ -23,6 +23,9 @@ pub struct ChainConfig {
 pub struct Config {
     pub port: u16,
     pub data_dir: PathBuf,
+    /// WEB_DIR: the built web app (web/dist). When set, this server serves the site as well
+    /// as the API, so one process behind one address is the whole product.
+    pub web_dir: Option<PathBuf>,
     /// Where browsers reach this server; token URIs are built from it.
     pub public_base_url: String,
     /// Seconds a signed score stays valid.
@@ -122,6 +125,7 @@ impl Config {
         Ok(Config {
             port: u16::try_from(port).map_err(|_| "PORT is out of range".to_string())?,
             data_dir: var("DATA_DIR").unwrap_or_else(|| "data".into()).into(),
+            web_dir: var("WEB_DIR").map(PathBuf::from),
             public_base_url: var("PUBLIC_BASE_URL")
                 .unwrap_or_else(|| "http://localhost:5173".into())
                 .trim_end_matches('/')

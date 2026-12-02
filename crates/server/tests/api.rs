@@ -148,6 +148,7 @@ impl Harness {
             config: Config {
                 port: 0,
                 data_dir: dir.clone(),
+                web_dir: None,
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
                 mock_ai,
@@ -748,4 +749,153 @@ async fn without_a_relayer_key_guest_play_is_off_and_says_so() {
         serde_json::from_slice::<Value>(&bytes).unwrap()["chain"]["relayer"],
         Value::Null
     );
+}
+
+#[tokio::test]
+async fn unknown_api_paths_are_json_404s() {
+    let h = Harness::new(true);
+    let (status, body) = h.json("GET", "/api/nope/deeper", json!(null)).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+}
+
+#[tokio::test]
+async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
+    let mut h = Harness::new(true);
+    let site = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("site-{}", std::process::id()));
+    std::fs::create_dir_all(site.join("assets")).unwrap();
+    std::fs::write(
+        site.join("index.html"),
+        "<!doctype html><title>BeatMint</title>",
+    )
+    .unwrap();
+    std::fs::write(site.join("assets/app.js"), "console.log(1)").unwrap();
+    std::fs::write(site.join("sw.js"), "// worker").unwrap();
+    let mut config = h.state.config.clone();
+    config.web_dir = Some(site);
+    h.state = Arc::new(AppState {
+        config,
+        store: Store::new(h.state.config.data_dir.clone()),
+        chain: None,
+        signer: None,
+        relayer: None,
+        scoring: tokio::sync::Mutex::new(()),
+    });
+
+    for (path, expected) in [
+        ("/", "<!doctype html>"),
+        ("/assets/app.js", "console.log(1)"),
+        ("/sw.js", "// worker"),
+        // The app routes in the browser, so an address it does not know is still the app.
+        ("/some/page", "<!doctype html>"),
+    ] {
+        let (status, body) = h.get(path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(
+            String::from_utf8_lossy(&body).starts_with(expected),
+            "{path}"
+        );
+    }
+    // Files outside the site are not reachable.
+    let (_, body) = h.get("/../Cargo.toml").await;
+    assert!(!String::from_utf8_lossy(&body).contains("[package]"));
+    let (_, body) = h.get("/assets/%2e%2e/%2e%2e/Cargo.toml").await;
+    assert!(!String::from_utf8_lossy(&body).contains("[package]"));
+
+    // The API is still the API: JSON answers, never the app's page.
+    assert_eq!(h.get("/api/health").await.0, StatusCode::OK);
+    let (status, body) = h.json("GET", "/api/nope", json!(null)).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+}
+
+#[tokio::test]
+async fn the_rpc_proxy_only_passes_on_what_a_browser_needs() {
+    use beatmint_server::rpc_method_allowed;
+    for method in [
+        "eth_call",
+        "eth_chainId",
+        "eth_getTransactionReceipt",
+        "eth_sendRawTransaction",
+        "eth_estimateGas",
+        "net_version",
+    ] {
+        assert!(rpc_method_allowed(method, false), "{method}");
+    }
+    // Controlling the node is never passed on, however the request arrived.
+    for method in [
+        "anvil_setBalance",
+        "evm_mine",
+        "hardhat_impersonateAccount",
+        "debug_traceCall",
+        "admin_peers",
+        "personal_unlockAccount",
+        "",
+    ] {
+        assert!(!rpc_method_allowed(method, false), "{method}");
+        assert!(!rpc_method_allowed(method, true), "{method}");
+    }
+    // The node's own (test) accounts are for someone at this machine, not for the internet.
+    for method in [
+        "eth_sendTransaction",
+        "eth_sign",
+        "eth_signTypedData_v4",
+        "eth_accounts",
+        "personal_sign",
+    ] {
+        assert!(!rpc_method_allowed(method, false), "{method}");
+        assert!(rpc_method_allowed(method, true), "{method}");
+    }
+
+    // Refused before anything is sent to the chain (the harness has no chain to reach).
+    let h = Harness::new(true);
+    let denied = (StatusCode::FORBIDDEN, Some("rpc_method_not_allowed"));
+    let (status, body) = h
+        .json(
+            "POST",
+            "/rpc",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "anvil_setBalance", "params": [] }),
+        )
+        .await;
+    assert_eq!((status, body["error"].as_str()), denied);
+    // One bad call hidden in a batch refuses the batch.
+    let batch = json!([{ "jsonrpc": "2.0", "id": 1, "method": "eth_chainId" }, { "jsonrpc": "2.0", "id": 2, "method": "evm_mine" }]);
+    let (status, body) = h.json("POST", "/rpc", batch).await;
+    assert_eq!((status, body["error"].as_str()), denied);
+    assert_eq!(
+        h.json("POST", "/rpc", json!([])).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // A request that came through a tunnel cannot spend from the node's accounts.
+    for forwarded in ["cf-connecting-ip", "x-forwarded-for"] {
+        let call =
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_sendTransaction", "params": [] });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/rpc")
+            .header("content-type", "application/json")
+            .header(forwarded, "203.0.113.9")
+            .body(Body::from(call.to_string()))
+            .unwrap();
+        let (status, body) = h.send(request).await;
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((status, body["error"].as_str()), denied, "{forwarded}");
+    }
+
+    // Without contracts configured there is nothing to proxy to.
+    let off = Harness::new(false);
+    let (status, _) = off
+        .json(
+            "POST",
+            "/rpc",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_chainId" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
