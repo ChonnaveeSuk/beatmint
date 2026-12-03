@@ -1,6 +1,10 @@
 set dotenv-load := true
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Tools installed in the home folder are found even when the shell's PATH does not list them
+# (Foundry installs to ~/.foundry/bin, rustup to ~/.cargo/bin).
+export PATH := env("HOME") + "/.foundry/bin:" + env("HOME") + "/.cargo/bin:" + env("PATH")
+
 rpc := env("KUB_TESTNET_RPC_URL", "https://rpc-testnet.bitkubchain.io")
 verifier_url := env("KUBSCAN_API_URL", "https://testnet.kubscan.com/api")
 
@@ -15,6 +19,41 @@ anvil_vault := "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"
 
 default:
     @just --list
+
+# Checks that every tool the other commands need is installed, and says how to get what is missing.
+doctor:
+    #!/usr/bin/env bash
+    missing=0
+    check() { # name, required|optional, version command, how to install
+        if out="$(bash -c "$3" 2>/dev/null | head -1)" && [ -n "$out" ]; then
+            printf '  ok       %-12s %s\n' "$1" "$out"
+        elif [ "$2" = required ]; then
+            printf '  MISSING  %-12s %s\n' "$1" "$4"; missing=1
+        else
+            printf '  absent   %-12s (optional) %s\n' "$1" "$4"
+        fi
+    }
+    foundry="curl -L https://foundry.paradigm.xyz | bash, then ~/.foundry/bin/foundryup"
+    check cargo       required "cargo --version"       "curl https://sh.rustup.rs -sSf | sh"
+    check wasm32      required "rustup target list --installed | grep wasm32-unknown-unknown" "rustup target add wasm32-unknown-unknown"
+    check wasm-pack   required "wasm-pack --version"   "cargo install wasm-pack"
+    check node        required "node --version"        "install Node 24 (for example with nvm)"
+    check pnpm        required "pnpm --version"        "npm install -g pnpm"
+    check forge       required "forge --version"       "$foundry"
+    check cast        required "cast --version"        "$foundry"
+    check anvil       required "anvil --version"       "$foundry"
+    check node_modules required "ls web/node_modules/.bin/vite" "just setup"
+    check chromium    optional "ls ~/.cache/ms-playwright | grep -m1 chromium" "for just e2e: pnpm --filter web exec playwright install chromium"
+    check cloudflared optional "cloudflared --version" "for just tunnel: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+    check ffmpeg      optional "ffmpeg -version"       "for smaller song downloads on the server: sudo apt install ffmpeg"
+    check docker      optional "docker version --format 'server {{{{.Server.Version}}'" "for the Dockerfile: start Docker Desktop and turn on Settings > Resources > WSL integration for this distro"
+    if [ -f .env ]; then echo "  ok       .env         present (not read here)"; else echo "  absent   .env         copy .env.example to .env and fill it in"; fi
+    [ "$missing" = 0 ] && echo "all required tools are installed" || { echo "install what is MISSING above, then run just doctor again"; exit 1; }
+
+# tKUB held by the deployer, score signer and relayer wallets on KUB testnet. The addresses
+# are worked out from the private keys in .env inside the script; keys are never printed.
+balances:
+    @cd web && node scripts/balances.mjs
 
 # Install JS dependencies
 setup:
