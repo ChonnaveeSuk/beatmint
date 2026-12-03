@@ -149,6 +149,7 @@ impl Harness {
                 port: 0,
                 data_dir: dir.clone(),
                 web_dir: None,
+                allow_temporary_token_uri: false,
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
                 mock_ai,
@@ -898,4 +899,79 @@ async fn the_rpc_proxy_only_passes_on_what_a_browser_needs() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The harness with a different chain id and public address.
+fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
+    let mut h = Harness::new(true);
+    let mut config = h.state.config.clone();
+    config.chain.as_mut().unwrap().chain_id = chain_id;
+    config.public_base_url = public_base_url.into();
+    config.allow_temporary_token_uri = allow;
+    h.state = Arc::new(AppState {
+        store: Store::new(config.data_dir.clone()),
+        config,
+        chain: None,
+        signer: None,
+        relayer: None,
+        scoring: tokio::sync::Mutex::new(()),
+    });
+    h
+}
+
+#[tokio::test]
+async fn levels_are_not_minted_with_an_address_that_will_disappear() {
+    async fn upload(h: &Harness) -> (StatusCode, Value) {
+        let path = format!("/api/levels/{}/beatmap", h.hash);
+        h.json(
+            "PUT",
+            &path,
+            json!({ "title": "Test Level", "beatmap": beatmap() }),
+        )
+        .await
+    }
+    async fn blocked(h: &Harness) -> Value {
+        h.json("GET", "/api/config", json!(null)).await.1["mintBlocked"].clone()
+    }
+
+    // On KUB testnet, a quick tunnel or localhost would be written into the NFT for good.
+    for url in [
+        "https://some-words-here.trycloudflare.com",
+        "http://localhost:8787",
+        "http://192.168.1.20:4173",
+    ] {
+        let h = harness_on(25925, url, false);
+        let (status, body) = upload(&h).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::CONFLICT, Some("temporary_public_url")),
+            "{url}"
+        );
+        assert!(body["message"].as_str().unwrap().contains(url));
+        assert_eq!(blocked(&h).await, "temporary_public_url");
+        // Nothing was stored for the refused level.
+        assert_eq!(
+            h.get(&format!("/api/levels/{}/beatmap.json", h.hash))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // A permanent address is fine, and so is saying it is only a test.
+    for (url, allow) in [
+        ("https://beatmint.example.com", false),
+        ("https://some-words-here.trycloudflare.com", true),
+    ] {
+        let h = harness_on(25925, url, allow);
+        let (status, body) = upload(&h).await;
+        assert_eq!(status, StatusCode::OK, "{url} {body}");
+        assert!(body["tokenUri"].as_str().unwrap().starts_with(url));
+        assert!(blocked(&h).await.is_null());
+    }
+
+    // The local rehearsal chain is thrown away anyway.
+    let h = harness_on(31337, "http://localhost:5173", false);
+    assert_eq!(upload(&h).await.0, StatusCode::OK);
+    assert!(blocked(&h).await.is_null());
 }

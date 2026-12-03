@@ -170,10 +170,15 @@ export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) 
 
   return (
     <div className="mint">
-      <button type="button" className="btn" onClick={mint} disabled={!account || !!guest || tx.busy || !!step}>
+      <button type="button" className="btn" onClick={mint} disabled={!account || !!guest || !!info.mintBlocked || tx.busy || !!step}>
         MINT เป็น NFT
       </button>
       {(!account || guest) && <span className="hint">เชื่อม wallet ก่อนจึงจะ mint ได้{guest ? ' (guest เล่นได้อย่างเดียว)' : ''}</span>}
+      {info.mintBlocked && (
+        <p className="warn" data-testid="mint-blocked">
+          ยัง mint ไม่ได้: server ใช้ URL ชั่วคราว ({info.publicBaseUrl}) ซึ่งจะถูกเขียนลง NFT ถาวรแล้วใช้ไม่ได้ภายหลัง ตั้ง PUBLIC_BASE_URL เป็น URL ถาวรก่อน
+        </p>
+      )}
       {step && <p className="busy">{step}</p>}
       {error && <p className="warn">{error}</p>}
       <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />

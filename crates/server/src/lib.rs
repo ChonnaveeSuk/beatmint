@@ -206,7 +206,12 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
         })
     });
     let ai = state.config.mock_ai.then_some("mock");
-    Json(json!({ "publicBaseUrl": state.config.public_base_url, "chain": chain, "ai": ai }))
+    Json(json!({
+        "publicBaseUrl": state.config.public_base_url,
+        "mintBlocked": state.config.mint_blocker(),
+        "chain": chain,
+        "ai": ai,
+    }))
 }
 
 fn checked_hash(hash: &str) -> Result<&str, ApiError> {
@@ -232,6 +237,16 @@ async fn put_beatmap(
     Json(upload): Json<LevelUpload>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let hash = checked_hash(&hash)?;
+    if state.config.mint_blocker().is_some() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "temporary_public_url",
+            format!(
+                "PUBLIC_BASE_URL ({}) is a temporary address; a level minted now would point at it for good. Use a permanent address, or set ALLOW_TEMPORARY_TOKEN_URI=1 for a throwaway test mint",
+                state.config.public_base_url
+            ),
+        ));
+    }
     upload
         .beatmap
         .validate()

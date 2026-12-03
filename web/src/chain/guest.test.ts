@@ -13,6 +13,7 @@ const info = {
   scoreSigner: null,
   relayer: null,
   publicBaseUrl: null,
+  mintBlocked: null,
   txType: 'legacy',
 } satisfies ChainInfo
 

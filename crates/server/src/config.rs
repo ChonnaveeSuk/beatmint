@@ -28,6 +28,9 @@ pub struct Config {
     pub web_dir: Option<PathBuf>,
     /// Where browsers reach this server; token URIs are built from it.
     pub public_base_url: String,
+    /// ALLOW_TEMPORARY_TOKEN_URI=1: let levels be minted on a real chain although
+    /// `public_base_url` will stop working (a throwaway test mint).
+    pub allow_temporary_token_uri: bool,
     /// Seconds a signed score stays valid.
     pub score_ttl_seconds: u64,
     /// MOCK_AI=1: songs and commentary come from built-in stand-ins, no outside API is called.
@@ -44,6 +47,51 @@ pub struct Config {
     pub relayer_low_balance_wei: U256,
     /// None until the contracts are deployed and their addresses are set.
     pub chain: Option<ChainConfig>,
+}
+
+/// True for an address that will not outlive this run or cannot be reached by others:
+/// this machine, a private network, or a Cloudflare quick tunnel. A token URI built from
+/// it is written into the NFT for good and would point nowhere afterwards.
+pub fn is_temporary_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return true;
+    };
+    match parsed.host() {
+        None => true,
+        Some(url::Host::Ipv4(ip)) => {
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+        }
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00
+        }
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost"
+                || !name.contains('.')
+                || [
+                    ".localhost",
+                    ".local",
+                    ".trycloudflare.com",
+                    ".test",
+                    ".invalid",
+                ]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        }
+    }
+}
+
+impl Config {
+    /// Why minting is refused right now, if it is: on a real chain a token URI is permanent,
+    /// so it must not be built from an address that is about to disappear.
+    pub fn mint_blocker(&self) -> Option<&'static str> {
+        let real_chain = self
+            .chain
+            .as_ref()
+            .is_some_and(|chain| chain.chain_id != 31337);
+        (real_chain && !self.allow_temporary_token_uri && is_temporary_url(&self.public_base_url))
+            .then_some("temporary_public_url")
+    }
 }
 
 fn var(name: &str) -> Option<String> {
@@ -130,6 +178,7 @@ impl Config {
                 .unwrap_or_else(|| "http://localhost:5173".into())
                 .trim_end_matches('/')
                 .to_string(),
+            allow_temporary_token_uri: var("ALLOW_TEMPORARY_TOKEN_URI").as_deref() == Some("1"),
             score_ttl_seconds: number("SCORE_TTL_SECONDS", 600)?,
             mock_ai: match var("MOCK_AI").as_deref() {
                 None | Some("0") => false,
@@ -157,7 +206,38 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::default_tx_type;
+    use super::{default_tx_type, is_temporary_url};
+
+    #[test]
+    fn addresses_that_will_not_last_are_recognised() {
+        for url in [
+            "http://localhost:8787",
+            "http://127.0.0.1:4173",
+            "http://[::1]:8787",
+            "http://192.168.1.20:4173",
+            "http://10.0.0.5",
+            "http://172.20.1.1:8787",
+            "http://169.254.10.10",
+            "https://mixing-alex-postal-hitting.trycloudflare.com",
+            "https://TRYCLOUDFLARE.com.evil.trycloudflare.com.",
+            "http://my-laptop:8787",
+            "http://beatmint.local",
+            "http://test.local",
+            "not a url",
+            "",
+        ] {
+            assert!(is_temporary_url(url), "{url}");
+        }
+        for url in [
+            "https://beatmint.example.com",
+            "https://play.beatmint.xyz/",
+            "http://43.156.10.20:8787",
+            "https://trycloudflare.com.example.org",
+            "https://43-156-10-20.sslip.io",
+        ] {
+            assert!(!is_temporary_url(url), "{url}");
+        }
+    }
 
     #[test]
     fn kub_chains_default_to_legacy_transactions() {
