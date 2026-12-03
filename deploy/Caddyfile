@@ -1,0 +1,6 @@
+# /etc/caddy/Caddyfile, installed by `just deploy-server` with the domain filled in.
+# Caddy gets and renews the HTTPS certificate by itself; ports 80 and 443 must be open.
+BEATMINT_DOMAIN {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8787
+}

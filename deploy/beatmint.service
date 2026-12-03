@@ -1,0 +1,25 @@
+# /etc/systemd/system/beatmint.service, installed by `just deploy-server`.
+[Unit]
+Description=BeatMint server (site + API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=beatmint
+Group=beatmint
+# Keys and addresses: written on the server by hand, readable by root only (see docs/DEPLOY_TENCENT.md).
+EnvironmentFile=/etc/beatmint/env
+Environment=PORT=8787 WEB_DIR=/opt/beatmint/web DATA_DIR=/var/lib/beatmint
+WorkingDirectory=/var/lib/beatmint
+ExecStart=/opt/beatmint/beatmint-server
+Restart=always
+RestartSec=2
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/beatmint
+
+[Install]
+WantedBy=multi-user.target

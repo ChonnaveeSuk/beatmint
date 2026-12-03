@@ -25,6 +25,10 @@ process เดียว: `beatmint-server` เสิร์ฟทั้ง API �
 - **ไม่มีโดเมน**: ออกใบรับรองไม่ได้ ทางเลี่ยงคือรัน `cloudflared` quick tunnel บน server (ได้ uplink เร็ว แต่กลับไปมีข้อจำกัดของ quick tunnel)
 - **บริการอื่นของ Tencent**: EdgeOne Pages (ฟรี) host ได้เฉพาะหน้าเว็บ static กับ function สั้นๆ รัน server Rust ที่ต้องเก็บไฟล์และถือ key ไม่ได้ จึงไม่ได้ช่วยลดงาน
 
+## เลือกแล้ว: D (3 ธ.ค. 2026)
+
+ขั้นตอนอยู่ใน `docs/DEPLOY_TENCENT.md` ใช้ `just deploy-server` ส่ง binary กับหน้าเว็บขึ้น server โดยตรง ไม่ต้องมี Docker ทั้งสองฝั่ง `Dockerfile` ยังเก็บไว้เป็นทางเลือก
+
 ## คำแนะนำ
 
 ถ้ามีโดเมนหรือยอมซื้อ: **D** ด้วย Lighthouse Razor Speed 2 GB ที่ Singapore ($5.60/เดือน) เพราะคอขวดที่วัดได้จริงคือเน็ตขาออกของโน้ตบุ๊ก และ URL คงที่ทำให้ mint ด่านล่วงหน้าได้

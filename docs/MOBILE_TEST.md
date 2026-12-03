@@ -22,7 +22,7 @@
 - URL เปลี่ยนทุกครั้งที่รัน และใช้ไม่ได้ทันทีที่ปิดคำสั่ง
 - ชื่อใหม่ใช้เวลาไม่กี่วินาทีกว่าจะเข้าได้ ถ้าเปิดแล้วไม่เจอให้รอแล้วลองใหม่
 - เปิด-ปิดถี่ๆ Cloudflare จะปฏิเสธการสร้าง tunnel ใหม่ชั่วคราว (เจอ 429 หนึ่งครั้งระหว่างทดสอบ) อย่ารีสตาร์ตโดยไม่จำเป็น
-- **อย่า mint ด่านจริงบน testnet ผ่าน `just tunnel`**: token URI ของ NFT จะจำ URL ชั่วคราวนี้ไว้ถาวร
+- **mint บน testnet ผ่าน `just tunnel` ไม่ได้**: server ปฏิเสธเพราะ token URI ของ NFT จะจำ URL ชั่วคราวไว้ถาวร ปุ่ม MINT จะขึ้นคำเตือน (โหมด `local` บน anvil mint ได้ตามปกติ) ถ้าต้องการ mint ทดสอบทิ้งจริงๆ ตั้ง `ALLOW_TEMPORARY_TOKEN_URI=1`
 - ค่าเริ่มต้นใช้ HTTP/2 ถ้าอยากลอง QUIC: `TUNNEL_PROTOCOL=quic just tunnel local`
 - ตรวจอัตโนมัติ: เปิด `just tunnel local` ค้างไว้ แล้วรัน `just tunnel-check` ในอีก terminal
 

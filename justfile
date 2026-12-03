@@ -186,6 +186,13 @@ build-release: build-wasm
     @echo "built: target/release/beatmint-server and web/dist"
     @echo "run:   WEB_DIR=web/dist PUBLIC_BASE_URL=https://your.address target/release/beatmint-server"
 
+# Sends the release build to a Linux server and restarts it there (docs/DEPLOY_TENCENT.md).
+# Needs DEPLOY_HOST=user@host and DEPLOY_DOMAIN=your.domain (in .env or on the command line).
+# DEPLOY_DRY_RUN=1 just deploy-server prints every step and changes nothing. This is the web
+# server only: it does not deploy contracts and never sends .env.
+deploy-server: build-release
+    deploy/deploy.sh
+
 # The product on a public HTTPS address through a Cloudflare quick tunnel (no account needed),
 # so any phone can join whatever network it is on. Prints the address and a QR code.
 # `just tunnel` uses the contracts and keys in .env; `just tunnel local` starts a fresh anvil
