@@ -31,6 +31,11 @@ pub struct Config {
     /// ALLOW_TEMPORARY_TOKEN_URI=1: let levels be minted on a real chain although
     /// `public_base_url` will stop working (a throwaway test mint).
     pub allow_temporary_token_uri: bool,
+    /// AUDIO_OPUS_KBPS: bitrate of the smaller Opus copy made of each level's song (needs
+    /// ffmpeg). 0 turns it off; the original is then all there is.
+    pub audio_opus_kbps: u32,
+    /// FFMPEG: the ffmpeg program to run.
+    pub ffmpeg: String,
     /// Seconds a signed score stays valid.
     pub score_ttl_seconds: u64,
     /// MOCK_AI=1: songs and commentary come from built-in stand-ins, no outside API is called.
@@ -179,6 +184,12 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             allow_temporary_token_uri: var("ALLOW_TEMPORARY_TOKEN_URI").as_deref() == Some("1"),
+            audio_opus_kbps: match number("AUDIO_OPUS_KBPS", 64)? {
+                0 => 0,
+                kbps @ 16..=256 => kbps as u32,
+                _ => return Err("AUDIO_OPUS_KBPS must be 0 (off) or between 16 and 256".into()),
+            },
+            ffmpeg: var("FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
             score_ttl_seconds: number("SCORE_TTL_SECONDS", 600)?,
             mock_ai: match var("MOCK_AI").as_deref() {
                 None | Some("0") => false,

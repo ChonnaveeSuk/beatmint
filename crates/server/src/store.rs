@@ -124,6 +124,21 @@ impl Store {
         Ok(true)
     }
 
+    /// Where the original upload and its smaller Opus copy live.
+    pub fn audio_paths(&self, hash: &str) -> (PathBuf, PathBuf) {
+        let dir = self.level(hash);
+        (dir.join("audio.bin"), dir.join("audio.opus.webm"))
+    }
+
+    /// The Opus copy of a level's song, when one was made.
+    pub async fn opus_audio(&self, hash: &str) -> std::io::Result<Option<Vec<u8>>> {
+        match tokio::fs::read(self.audio_paths(hash).1).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     pub async fn audio(&self, hash: &str) -> std::io::Result<Option<(String, Vec<u8>)>> {
         let Some(LevelMeta {
             audio_type: Some(kind),

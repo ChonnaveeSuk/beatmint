@@ -77,8 +77,9 @@ export async function fetchBeatmap(hash: string): Promise<Beatmap> {
   return (await response.json()) as Beatmap
 }
 
-export async function fetchAudio(hash: string): Promise<ArrayBuffer> {
-  const response = await fetch(`/api/levels/${hash}/audio`)
+/** `opus` asks for the smaller copy; the server sends the original when it has none. */
+export async function fetchAudio(hash: string, format?: 'opus'): Promise<ArrayBuffer> {
+  const response = await fetch(`/api/levels/${hash}/audio${format ? `?format=${format}` : ''}`)
   if (!response.ok) throw await failure(response)
   return response.arrayBuffer()
 }

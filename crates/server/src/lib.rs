@@ -6,10 +6,11 @@ pub mod config;
 pub mod relayer;
 pub mod signer;
 pub mod store;
+pub mod transcode;
 
 use alloy_primitives::{Address, B256, Bytes as HexBytes};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -309,7 +310,10 @@ async fn put_audio(
         .await
         .map_err(internal)?
     {
-        true => Ok(StatusCode::NO_CONTENT),
+        true => {
+            make_opus_copy(&state, hash).await;
+            Ok(StatusCode::NO_CONTENT)
+        }
         false => Err(ApiError(
             StatusCode::NOT_FOUND,
             "unknown_level",
@@ -318,11 +322,38 @@ async fn put_audio(
     }
 }
 
+/// Makes the smaller Opus copy of a level's song if there is none yet. Failing is not an
+/// error for the upload: players then download the original.
+async fn make_opus_copy(state: &AppState, hash: &str) {
+    let kbps = state.config.audio_opus_kbps;
+    let (original, copy) = state.store.audio_paths(hash);
+    if kbps == 0 || copy.exists() {
+        return;
+    }
+    match transcode::to_opus(&state.config.ffmpeg, &original, &copy, kbps).await {
+        Ok(_) => {}
+        Err(reason) => eprintln!("no Opus copy for level {hash}: {reason}"),
+    }
+}
+
+#[derive(Deserialize)]
+struct AudioQuery {
+    /// `opus` asks for the smaller copy; the original is sent when there is none.
+    format: Option<String>,
+}
+
 /// The static `/audio` route shadows `/{file}`, so its GET is wired here.
 async fn get_audio(
     state: State<Arc<AppState>>,
     Path(hash): Path<String>,
+    Query(query): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
+    if query.format.as_deref() == Some("opus")
+        && is_hash(&hash)
+        && let Some(bytes) = state.store.opus_audio(&hash).await.map_err(internal)?
+    {
+        return Ok(([(header::CONTENT_TYPE, "audio/webm")], bytes).into_response());
+    }
     get_level_file(state, Path((hash, "audio".to_string()))).await
 }
 

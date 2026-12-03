@@ -149,6 +149,8 @@ impl Harness {
                 port: 0,
                 data_dir: dir.clone(),
                 web_dir: None,
+                audio_opus_kbps: 64,
+                ffmpeg: "ffmpeg".into(),
                 allow_temporary_token_uri: false,
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
@@ -974,4 +976,97 @@ async fn levels_are_not_minted_with_an_address_that_will_disappear() {
     let h = harness_on(31337, "http://localhost:5173", false);
     assert_eq!(upload(&h).await.0, StatusCode::OK);
     assert!(blocked(&h).await.is_null());
+}
+
+fn has_ffmpeg() -> bool {
+    std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok()
+}
+
+#[tokio::test]
+async fn a_level_song_gets_a_smaller_opus_copy_and_keeps_the_original() {
+    if !has_ffmpeg() {
+        eprintln!("skipped: ffmpeg is not installed");
+        return;
+    }
+    let h = Harness::new(true);
+    h.upload_level().await;
+    let wav = beatmint_server::ai::mock_song(&beatmint_server::ai::mock_plan("opus test"));
+    let put = |bytes: Vec<u8>| {
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/api/levels/{}/audio", h.hash))
+            .header("content-type", "audio/wav")
+            .body(Body::from(bytes))
+            .unwrap()
+    };
+    assert_eq!(h.send(put(wav.clone())).await.0, StatusCode::NO_CONTENT);
+
+    let path = format!("/api/levels/{}/audio", h.hash);
+    let (status, original) = h.get(&path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(original, wav, "the original is served untouched by default");
+
+    let (status, opus) = h.get(&format!("{path}?format=opus")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&opus[..4], &[0x1a, 0x45, 0xdf, 0xa3], "a WebM file");
+    assert!(
+        opus.len() * 3 < wav.len(),
+        "{} bytes of Opus for {} bytes of WAV",
+        opus.len(),
+        wav.len()
+    );
+    // An unknown format is just the original.
+    assert_eq!(h.get(&format!("{path}?format=flac")).await.1, wav);
+}
+
+#[tokio::test]
+async fn without_an_opus_copy_the_original_is_served() {
+    // Turned off, and separately: an upload ffmpeg will not touch (a playlist naming a file).
+    let mut h = Harness::new(true);
+    let mut config = h.state.config.clone();
+    config.audio_opus_kbps = 0;
+    h.state = Arc::new(AppState {
+        store: Store::new(config.data_dir.clone()),
+        config,
+        chain: None,
+        signer: None,
+        relayer: None,
+        scoring: tokio::sync::Mutex::new(()),
+    });
+    h.upload_level().await;
+    let path = format!("/api/levels/{}/audio", h.hash);
+    let put = |bytes: &[u8]| {
+        Request::builder()
+            .method("PUT")
+            .uri(&path)
+            .header("content-type", "audio/mpeg")
+            .body(Body::from(bytes.to_vec()))
+            .unwrap()
+    };
+    assert_eq!(
+        h.send(put(b"not really audio")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = h.get(&format!("{path}?format=opus")).await;
+    assert_eq!(
+        (status, body.as_slice()),
+        (StatusCode::OK, &b"not really audio"[..])
+    );
+
+    let on = Harness::new(true);
+    on.upload_level().await;
+    let playlist = b"ffconcat version 1.0\nfile /etc/hostname\n";
+    let path = format!("/api/levels/{}/audio", on.hash);
+    let request = Request::builder()
+        .method("PUT")
+        .uri(&path)
+        .header("content-type", "audio/mpeg")
+        .body(Body::from(playlist.to_vec()))
+        .unwrap();
+    assert_eq!(on.send(request).await.0, StatusCode::NO_CONTENT);
+    let (_, body) = on.get(&format!("{path}?format=opus")).await;
+    assert_eq!(body, playlist, "ffmpeg refused it, so no copy was made");
 }

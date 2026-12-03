@@ -178,6 +178,8 @@ try {
   const card = await readFile(cardPath)
   const png = card.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
   check('the result card downloads as a 1080×1350 PNG named after the level', png && card.readUInt32BE(16) === 1080 && card.readUInt32BE(20) === 1350 && download.suggestedFilename() === 'beatmint-synthwave-night-drive-fast.png', download.suggestedFilename())
+  const [audioFormat, audioBytes] = (await page.evaluate(() => document.documentElement.dataset.levelAudio ?? '')).split(':')
+  check('the paid play downloaded the small Opus copy of the song', audioFormat === 'opus' && Number(audioBytes) > 10_000 && Number(audioBytes) < 600_000, `${audioFormat} ${audioBytes} bytes`)
   const signed = await submitScore(page)
   check('server signed the same score the browser showed', signed === shown, `${signed} vs ${shown}`)
 

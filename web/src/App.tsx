@@ -5,6 +5,7 @@ import type { ChainRun } from './chain/ui'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
 import { joinUrl } from './host'
+import { loadLevelAudio } from './levelAudio'
 import { navigate, useRoute } from './route'
 import { Calibrate } from './screens/Calibrate'
 import type { ForgeState } from './screens/Forge'
@@ -179,8 +180,17 @@ function App() {
       // Resume inside the click that paid, before any awaited download.
       await resumeAudio()
       await loadEngine()
-      const [beatmap, audio] = await Promise.all([fetchBeatmap(run.hash), fetchAudio(run.hash)])
-      const buffer = await audioContext().decodeAudioData(audio)
+      const [beatmap, audio] = await Promise.all([
+        fetchBeatmap(run.hash),
+        loadLevelAudio(run.hash, {
+          fetchAudio,
+          decode: (bytes) => audioContext().decodeAudioData(bytes),
+          canPlayType: (type) => document.createElement('audio').canPlayType(type),
+          store: window.localStorage,
+        }),
+      ])
+      const buffer = audio.decoded
+      document.documentElement.dataset.levelAudio = `${audio.format}:${audio.bytes}`
       setChainRun(run)
       await begin({ title: run.title, buffer, level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash } }, false)
     } catch (reason) {

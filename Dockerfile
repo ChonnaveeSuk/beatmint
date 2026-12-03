@@ -33,7 +33,7 @@ RUN pnpm --filter web build
 # ---- what runs
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /app beatmint \
     && mkdir -p /data && chown beatmint /data
