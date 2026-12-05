@@ -196,6 +196,11 @@ _with-stack +command: build-wasm
 # Starts its own local chain, server (:8797) and web app (:5183), so it runs beside `just preview`.
 shots label="after": (_with-stack "SHOT_LABEL=" + label + " node e2e/shots.mjs")
 
+# Backup video of the main flow for the stage, 1920x1080, into fixtures/demo-video/ (not
+# committed): prompt → song → mint → pay → countdown → a bot plays → result → score on
+# chain → leaderboard. Uses MOCK_AI on a local chain; the song is mixed in afterwards.
+record-demo: (_with-stack "node e2e/record-demo.mjs")
+
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
 load: (e2e "flow.mjs" "load.mjs")
