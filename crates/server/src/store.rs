@@ -172,9 +172,15 @@ impl Store {
     }
 
     /// The plan is written after the audio, so a plan on disk means the song is complete.
-    pub async fn save_song(&self, plan: &SongPlan, wav: &[u8]) -> std::io::Result<()> {
+    /// The mock's songs are WAV; the music service's are MP3.
+    pub async fn save_song(&self, plan: &SongPlan, audio: &[u8]) -> std::io::Result<()> {
         let folder = self.song(&plan.id);
-        Self::write(folder.join("audio.wav"), wav).await?;
+        let name = if audio.starts_with(b"RIFF") {
+            "audio.wav"
+        } else {
+            "audio.mp3"
+        };
+        Self::write(folder.join(name), audio).await?;
         let json = serde_json::to_vec(plan).map_err(std::io::Error::other)?;
         Self::write(folder.join("plan.json"), &json).await
     }
@@ -183,12 +189,16 @@ impl Store {
         Self::read_json(self.song(id).join("plan.json")).await
     }
 
-    pub async fn song_audio(&self, id: &str) -> std::io::Result<Option<Vec<u8>>> {
-        match tokio::fs::read(self.song(id).join("audio.wav")).await {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+    /// The song and its media type.
+    pub async fn song_audio(&self, id: &str) -> std::io::Result<Option<(Vec<u8>, &'static str)>> {
+        for (name, media_type) in [("audio.mp3", "audio/mpeg"), ("audio.wav", "audio/wav")] {
+            match tokio::fs::read(self.song(id).join(name)).await {
+                Ok(bytes) => return Ok(Some((bytes, media_type))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
+        Ok(None)
     }
 
     pub async fn score(&self, scope: &str, play_id: u64) -> std::io::Result<Option<ScoreRecord>> {

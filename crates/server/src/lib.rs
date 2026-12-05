@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod chain;
 pub mod config;
+pub mod providers;
 pub mod relayer;
 pub mod signer;
 pub mod store;
@@ -40,6 +41,8 @@ pub struct AppState {
     pub signer: Option<ScoreSigner>,
     /// Pays gas for guests. None when no relayer key is set: guest play is then off.
     pub relayer: Option<Relayer>,
+    /// The real language model and music service. None unless both keys are set.
+    pub providers: Option<providers::Providers>,
     /// One score request at a time, so two requests for one play cannot both be signed.
     pub scoring: tokio::sync::Mutex<()>,
 }
@@ -206,7 +209,11 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "relayer": state.relayer.as_ref().map(Relayer::address),
         })
     });
-    let ai = state.config.mock_ai.then_some("mock");
+    let ai = if state.config.mock_ai {
+        Some("mock")
+    } else {
+        state.providers.as_ref().map(|_| "live")
+    };
     Json(json!({
         "publicBaseUrl": state.config.public_base_url,
         "mintBlocked": state.config.mint_blocker(),
@@ -666,7 +673,7 @@ async fn post_song(
     State(state): State<Arc<AppState>>,
     Json(request): Json<SongRequest>,
 ) -> Result<Response, ApiError> {
-    if !state.config.mock_ai {
+    if !state.config.mock_ai && state.providers.is_none() {
         return Err(ai_off());
     }
     let prompt = ai::clean_prompt(&request.prompt).ok_or_else(|| {
@@ -700,7 +707,6 @@ async fn post_song(
             Ok(None) => {}
             Err(e) => eprintln!("song cache unreadable, generating again: {e}"),
         }
-        let pause = Duration::from_millis(state.config.mock_ai_delay_ms);
         // A closed channel means the browser went away; stop working for it.
         if events
             .send(song_event("status", json!({ "stage": "planning" })))
@@ -709,28 +715,53 @@ async fn post_song(
         {
             return;
         }
-        tokio::time::sleep(pause).await;
-        let plan = ai::mock_plan(&prompt);
+        let failed = |stage: &str, error: String| {
+            eprintln!("song generation failed while {stage}: {error}");
+            song_event("failed", json!({ "message": "the song could not be made" }))
+        };
+        // MOCK_AI wins when both are configured, so a rehearsal never spends money by accident.
+        let live = (!state.config.mock_ai)
+            .then_some(state.providers.as_ref())
+            .flatten();
+        let plan = match live {
+            Some(providers) => match providers.plan(&prompt).await {
+                Ok(plan) => plan,
+                Err(e) => {
+                    let _ = events.send(failed("planning", e)).await;
+                    return;
+                }
+            },
+            None => {
+                tokio::time::sleep(Duration::from_millis(state.config.mock_ai_delay_ms)).await;
+                ai::mock_plan(&prompt)
+            }
+        };
         let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm, "musicPrompt": plan.music_prompt });
         if events.send(song_event("status", composing)).await.is_err() {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(state.config.mock_ai_compose_delay_ms)).await;
-        let for_song = plan.clone();
-        let saved = match tokio::task::spawn_blocking(move || ai::mock_song(&for_song)).await {
-            Ok(wav) => state
+        let song = match live {
+            Some(providers) => providers.compose(&plan.music_prompt).await,
+            None => {
+                tokio::time::sleep(Duration::from_millis(state.config.mock_ai_compose_delay_ms))
+                    .await;
+                let for_song = plan.clone();
+                tokio::task::spawn_blocking(move || ai::mock_song(&for_song))
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+        };
+        let saved = match song {
+            Ok(audio) => state
                 .store
-                .save_song(&plan, &wav)
+                .save_song(&plan, &audio)
                 .await
                 .map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(e),
         };
         let last = match saved {
             Ok(()) => done(&plan),
-            Err(e) => {
-                eprintln!("song generation failed: {e}");
-                song_event("failed", json!({ "message": "the song could not be made" }))
-            }
+            Err(e) => failed("composing", e),
         };
         let _ = events.send(last).await;
     });
@@ -748,7 +779,9 @@ async fn get_song_audio(
         return Err(bad("bad_song_id", "not a song id"));
     }
     match state.store.song_audio(&id).await.map_err(internal)? {
-        Some(bytes) => Ok(([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()),
+        Some((bytes, media_type)) => {
+            Ok(([(header::CONTENT_TYPE, media_type)], bytes).into_response())
+        }
         None => Err(ApiError(
             StatusCode::NOT_FOUND,
             "unknown_song",
@@ -769,7 +802,8 @@ async fn post_commentary(
     State(state): State<Arc<AppState>>,
     Json(request): Json<CommentaryRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if !state.config.mock_ai {
+    // The line itself is always one of the built-in ones; a voice is not connected yet.
+    if !state.config.mock_ai && state.providers.is_none() {
         return Err(ai_off());
     }
     let title: String = request
@@ -781,7 +815,7 @@ async fn post_commentary(
     let summary = &request.summary;
     let text = ai::mock_commentary(&title, summary.accuracy_bp, summary.max_combo, summary.miss);
     Ok(Json(
-        json!({ "text": text, "audioUrl": null, "mock": true }),
+        json!({ "text": text, "audioUrl": null, "mock": state.config.mock_ai }),
     ))
 }
 

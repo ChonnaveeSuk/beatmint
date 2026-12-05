@@ -166,6 +166,7 @@ impl Harness {
             chain: with_chain.then(|| Chain::Fixed(plays)),
             signer: with_chain.then(|| ScoreSigner::from_hex(TEST_KEY).unwrap()),
             relayer: None,
+            providers: None,
             scoring: tokio::sync::Mutex::new(()),
         });
         Harness {
@@ -712,6 +713,75 @@ async fn commentary_describes_the_run() {
     assert_eq!(reply["mock"], true);
 }
 
+/// Stand-ins for Claude and ElevenLabs on a local port. `music_status` is what the music
+/// service answers with.
+async fn fake_services(music_status: u16) -> String {
+    use axum::routing::post;
+    let plan = json!({ "music_prompt": "Instrumental synthwave, 150 BPM, punchy drums", "title": "Night Drive", "bpm": 150, "difficulty": "normal" });
+    let reply = json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": plan.to_string() }] });
+    let router = axum::Router::new()
+        .route(
+            "/v1/messages",
+            post(move || async move { axum::Json(reply) }),
+        )
+        .route(
+            "/v1/music",
+            post(move || async move {
+                let mut mp3 = b"ID3".to_vec();
+                mp3.resize(5000, 0);
+                (StatusCode::from_u16(music_status).unwrap(), mp3)
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn with_keys_the_song_comes_from_the_real_services() {
+    let mut h = Harness::build(false, false);
+    let providers = beatmint_server::providers::Providers::at(&fake_services(200).await);
+    Arc::get_mut(&mut h.state).unwrap().providers = Some(providers);
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["ai"], "live");
+
+    let (status, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<&str> = stream.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["status", "status", "done"]);
+    assert_eq!(
+        stream[1].1["musicPrompt"],
+        "Instrumental synthwave, 150 BPM, punchy drums"
+    );
+    let done = &stream[2].1;
+    assert_eq!(done["plan"]["title"], "Night Drive");
+    assert_eq!(done["plan"]["mock"], false);
+    let request = Request::builder()
+        .uri(done["audioUrl"].as_str().unwrap())
+        .body(Body::empty())
+        .unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.headers()["content-type"], "audio/mpeg");
+    let mp3 = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&mp3[..3], b"ID3");
+    // The second request costs nothing: it is answered from the cache.
+    let (_, again) = make_song(&h, "Synthwave night drive").await;
+    assert_eq!(again[0].1["cached"], true);
+}
+
+#[tokio::test]
+async fn a_failing_music_service_ends_the_stream_with_failed_and_caches_nothing() {
+    let mut h = Harness::build(false, false);
+    let providers = beatmint_server::providers::Providers::at(&fake_services(500).await);
+    Arc::get_mut(&mut h.state).unwrap().providers = Some(providers);
+    let (status, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stream.last().unwrap().0, "failed");
+    let (_, again) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(again.last().unwrap().0, "failed", "a failure is not cached");
+}
+
 #[tokio::test]
 async fn without_mock_ai_generation_is_off_and_says_so() {
     let h = Harness::build(false, false);
@@ -792,6 +862,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         chain: None,
         signer: None,
         relayer: None,
+        providers: None,
         scoring: tokio::sync::Mutex::new(()),
     });
 
@@ -923,6 +994,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         chain: None,
         signer: None,
         relayer: None,
+        providers: None,
         scoring: tokio::sync::Mutex::new(()),
     });
     h
@@ -1041,6 +1113,7 @@ async fn without_an_opus_copy_the_original_is_served() {
         chain: None,
         signer: None,
         relayer: None,
+        providers: None,
         scoring: tokio::sync::Mutex::new(()),
     });
     h.upload_level().await;

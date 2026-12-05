@@ -39,12 +39,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(relayer) => println!("guest play is on · relayer {}", relayer.address()),
         None => println!("guest play is off: set RELAYER_PRIVATE_KEY to enable it"),
     }
+    let providers = beatmint_server::providers::Providers::from_env();
+    let providers = (providers.can_plan() && providers.can_compose()).then_some(providers);
+    match (config.mock_ai, &providers) {
+        (true, _) => println!("songs come from the built-in mock (MOCK_AI=1)"),
+        (false, Some(p)) => println!(
+            "songs are made by {} and ElevenLabs {}",
+            p.plan_model, p.music_model
+        ),
+        (false, None) => println!(
+            "song generation is off: set ANTHROPIC_API_KEY and ELEVENLABS_API_KEY, or MOCK_AI=1"
+        ),
+    }
     let port = config.port;
     let state = Arc::new(AppState {
         store: Store::new(config.data_dir.clone()),
         chain: config.chain.clone().map(Chain::rpc),
         signer,
         relayer,
+        providers,
         config,
         scoring: tokio::sync::Mutex::new(()),
     });
