@@ -1,5 +1,6 @@
 //! End-to-end tests of beatmap generation on synthesised audio with a known tempo.
 
+use beatmint_engine::generate::{INTRO_MIN_GAP_MS, INTRO_MS};
 use beatmint_engine::onset::{pick_onsets, spectral_flux};
 use beatmint_engine::tempo::estimate;
 use beatmint_engine::{Beatmap, Difficulty, generate};
@@ -215,5 +216,103 @@ fn audio_without_a_steady_beat_still_yields_a_valid_chart() {
         beatmap.notes.len() > 20,
         "onsets should still become notes, got {}",
         beatmap.notes.len()
+    );
+}
+
+#[test]
+fn the_first_four_seconds_have_at_most_one_note_per_beat() {
+    for bpm in [96.0, 128.0, 174.0] {
+        let pcm = drum_loop(bpm, 40.0, SR);
+        let beat_ms = 60_000.0 / bpm;
+        for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            let beatmap = generate(&pcm, SR, difficulty).unwrap();
+            beatmap.validate().unwrap();
+            let first = f64::from(beatmap.notes[0].t_ms);
+            let intro_end = first + INTRO_MS;
+            let intro: Vec<f64> = beatmap
+                .notes
+                .iter()
+                .map(|n| f64::from(n.t_ms))
+                .filter(|&t| t < intro_end)
+                .collect();
+            let context = format!("{bpm} BPM {difficulty:?}");
+
+            // One key at a time, never faster than the beat (or than 400 ms on fast songs).
+            let slowest_allowed = beat_ms.max(INTRO_MIN_GAP_MS) - 2.0;
+            for pair in intro.windows(2) {
+                assert!(
+                    pair[1] - pair[0] >= slowest_allowed,
+                    "{context}: intro notes at {} and {} ms are closer than a beat",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            // The intro is thinner, not empty: the player needs something to follow.
+            assert!(
+                intro.len() >= 4,
+                "{context}: only {} intro notes",
+                intro.len()
+            );
+            // Every beat of the intro has room for at most one note.
+            let beats = (INTRO_MS / beat_ms).floor() as usize + 1;
+            assert!(
+                intro.len() <= beats,
+                "{context}: {} notes in {beats} beats",
+                intro.len()
+            );
+        }
+
+        // After the intro a hard chart is as dense as before: the ramp only touches the start.
+        let hard = generate(&pcm, SR, Difficulty::Hard).unwrap();
+        let first = f64::from(hard.notes[0].t_ms);
+        let count = |from: f64, to: f64| {
+            hard.notes
+                .iter()
+                .filter(|n| (from..to).contains(&f64::from(n.t_ms)))
+                .count()
+        };
+        let intro_notes = count(first, first + INTRO_MS);
+        let next_notes = count(first + INTRO_MS, first + 2.0 * INTRO_MS);
+        assert!(
+            next_notes > intro_notes,
+            "{bpm} BPM: {next_notes} notes after the intro, {intro_notes} in it"
+        );
+    }
+}
+
+#[test]
+fn a_song_without_a_steady_beat_also_starts_gently() {
+    // Snare hits at irregular times: no tempo, so a beat is taken to be half a second.
+    let mut pcm = vec![0f32; (SR * 20) as usize];
+    let mut noise = Noise(7);
+    let mut at = 1.2;
+    let mut step = 0;
+    while at < 19.0 {
+        snare(&mut pcm, SR, at, &mut noise);
+        at += [0.19, 0.31, 0.23, 0.47, 0.27][step % 5];
+        step += 1;
+    }
+    let beatmap = generate(&pcm, SR, Difficulty::Hard).unwrap();
+    let first = f64::from(beatmap.notes[0].t_ms);
+    let intro: Vec<f64> = note_times(&beatmap)
+        .into_iter()
+        .filter(|&t| t < first + INTRO_MS)
+        .collect();
+    for pair in intro.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= INTRO_MIN_GAP_MS - 2.0,
+            "intro notes at {} and {} ms",
+            pair[0],
+            pair[1]
+        );
+    }
+    assert_eq!(
+        intro.len(),
+        beatmap
+            .notes
+            .iter()
+            .filter(|n| f64::from(n.t_ms) < first + INTRO_MS)
+            .count(),
+        "no chords in the intro"
     );
 }

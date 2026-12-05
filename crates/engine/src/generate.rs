@@ -203,6 +203,43 @@ fn thin(mut candidates: Vec<Candidate>, profile: &Profile, duration_ms: f64) -> 
     kept
 }
 
+/// How long after the first note the chart stays easy, whatever the difficulty.
+pub const INTRO_MS: f64 = 4000.0;
+/// In the intro, notes are never closer than this even when the beat itself is faster.
+pub const INTRO_MIN_GAP_MS: f64 = 400.0;
+
+/// Thins the opening of the chart so a first-time player can find the beat: for `INTRO_MS`
+/// after the first note there is at most one note per beat, the on-beat one where there is
+/// a choice, and never two closer than `INTRO_MIN_GAP_MS`. Without a tempo a beat is taken
+/// to be half a second. Returns the notes and the time the intro ends.
+fn intro_ramp(notes: Vec<Candidate>) -> (Vec<Candidate>, f64) {
+    let Some(first) = notes.first() else {
+        return (notes, 0.0);
+    };
+    let intro_end = first.t_ms + INTRO_MS;
+    let mut out: Vec<Candidate> = Vec::with_capacity(notes.len());
+    for note in notes {
+        if note.t_ms >= intro_end {
+            out.push(note);
+            continue;
+        }
+        match out.last_mut() {
+            // Two candidates in one beat: the on-beat one stays, then the stronger one.
+            Some(kept) if kept.beat == note.beat => {
+                let better = (note.on_beat, note.strength) > (kept.on_beat, kept.strength);
+                let previous_ms = out.len().checked_sub(2).map(|i| out[i].t_ms);
+                let fits = previous_ms.is_none_or(|t| note.t_ms - t >= INTRO_MIN_GAP_MS - 0.5);
+                if better && fits {
+                    *out.last_mut().expect("just matched") = note;
+                }
+            }
+            Some(kept) if note.t_ms - kept.t_ms < INTRO_MIN_GAP_MS - 0.5 => {}
+            _ => out.push(note),
+        }
+    }
+    (out, intro_end)
+}
+
 /// Chooses which notes become two-key chords: strong on-beat hits with both bass and
 /// treble energy, and enough room around them to stay playable.
 fn mark_chords(notes: &[Candidate], profile: &Profile) -> Vec<bool> {
@@ -403,8 +440,12 @@ pub fn generate(
     let onsets = pick_onsets(&spectral_flux(pcm, sample_rate));
     let tempo = estimate(&onsets).filter(Tempo::is_steady);
     let candidates = place_on_grid(&onsets, tempo, profile.subdivisions);
-    let selected = thin(candidates, &profile, duration_ms);
-    let chords = mark_chords(&selected, &profile);
+    let (selected, intro_end_ms) = intro_ramp(thin(candidates, &profile, duration_ms));
+    let mut chords = mark_chords(&selected, &profile);
+    // The intro is one key at a time.
+    for (chord, note) in chords.iter_mut().zip(&selected) {
+        *chord &= note.t_ms >= intro_end_ms;
+    }
     let notes = assign_lanes(&selected, &chords, &profile);
     if notes.is_empty() {
         return Err(GenerateError::NoBeats);
