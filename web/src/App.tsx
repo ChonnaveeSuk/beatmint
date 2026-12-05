@@ -183,9 +183,13 @@ function App() {
     setScreen('play')
   }
 
-  /** Starts a run; a player who has never calibrated is offered it once first (they can skip). */
-  const begin = async (next: StageSet, autoPlay: boolean) => {
-    if (shouldOfferCalibration(settings, autoPlay)) {
+  /**
+   * Starts a run. From the home screen (`mayOffer`) a player who has never calibrated is
+   * offered it once first and can skip. A paid play from a level page never stops to ask:
+   * in a room playing together everyone starts at once, on the automatic offset.
+   */
+  const begin = async (next: StageSet, autoPlay: boolean, mayOffer: boolean) => {
+    if (mayOffer && shouldOfferCalibration(settings, autoPlay)) {
       setOffer({ next, calibrating: false })
       return
     }
@@ -217,7 +221,7 @@ function App() {
   const start = async (autoPlay: boolean) => {
     if (!track || !level) return
     setChainRun(null)
-    await begin({ title: track.title, buffer: track.buffer, level, info: { prompt: trackPrompt || undefined } }, autoPlay)
+    await begin({ title: track.title, buffer: track.buffer, level, info: { prompt: trackPrompt || undefined } }, autoPlay, true)
   }
 
   /** "Play now": the loaded level if there is one, otherwise the built-in demo, with no stop in between. */
@@ -227,7 +231,7 @@ function App() {
     if (track && level && level.beatmap.notes.length > 0) return start(false)
     setChainRun(null)
     const made = await analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)
-    if (made) await begin(made, false)
+    if (made) await begin(made, false, true)
   }
 
   /** A paid play: everyone gets the creator's beatmap and audio from the server. */
@@ -259,6 +263,7 @@ function App() {
           level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash },
           info: { prompt: metadata?.prompt ?? undefined, creator: run.creator, levelId: run.levelId },
         },
+        false,
         false,
       )
     } catch (reason) {
@@ -337,7 +342,7 @@ function App() {
     body = (
       <>
         {error && <p className="warn">{error}</p>}
-        <chain.ui.LevelPage key={route.id} levelId={route.id} debug={settings.debug} loading={busy} onPlay={startChainRun} />
+        <chain.ui.LevelPage key={route.id} levelId={route.id} debug={settings.debug} loading={busy} onPlay={startChainRun} calibrated={settings.calibrated} onCalibrate={() => setScreen('calibrate')} />
       </>
     )
   } else if (chain && route.name === 'host') {
@@ -363,6 +368,7 @@ function App() {
         onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), async () => decodeBytes(await file.arrayBuffer(), file.type || 'audio/mpeg'), difficulty)}
         onDemo={() => analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)}
         onPlayNow={playNow}
+        onchain={!!chain}
         fallbacks={fallbacks}
         onFallback={(entry) => analyse(entry.title, async () => decodeBytes(await fetchFallbackAudio(entry), 'audio/mpeg'), difficulty)}
         onDifficulty={changeDifficulty}

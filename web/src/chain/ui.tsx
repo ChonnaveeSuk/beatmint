@@ -241,9 +241,12 @@ interface LevelPageProps {
   /** Shown while the game is being loaded after paying. */
   loading: string
   onPlay: (run: ChainRun) => void
+  /** False while the automatic audio offset is in use. */
+  calibrated: boolean
+  onCalibrate: () => void
 }
 
-export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
+export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalibrate }: LevelPageProps) {
   const { config, info, account, guest } = useWallet()
   const [version, refresh] = useRefresh()
   const [level, setLevel] = useState<LevelState | null | undefined>(undefined)
@@ -396,6 +399,13 @@ export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
       {account && debug && resumable === null && <p className="warn">ปิดโหมด debug ก่อน: ผลที่เล่นในโหมด debug ส่งคะแนนไม่ได้</p>}
       {account && tooPoor && resumable === null && <p className="warn">USDT ไม่พอ กด +100 USDT ที่แถบด้านบน</p>}
       {isOwner && tooYoung && <p className="hint">ปิดรอบได้หลัง {new Date(Number(closableAt) * 1000).toLocaleTimeString()}</p>}
+      {/* A paid play never stops to offer calibration; whoever wants it finds it here. */}
+      <p className="hint">
+        {calibrated ? 'จูนเสียงกับจอแล้ว' : 'เสียงกับโน้ตไม่ตรงกัน?'}{' '}
+        <button type="button" className="link" data-testid="calibrate-link" onClick={onCalibrate}>
+          {calibrated ? 'calibrate ใหม่' : 'calibrate (15 วินาที)'}
+        </button>
+      </p>
       <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest={!!guest} />
 
       <h3>LEADERBOARD · รอบ {level.round + 1}</h3>
