@@ -22,7 +22,7 @@
 - [ ] ปิด Wi-Fi แล้ว reload: หน้าต้องขึ้น และกด "ใช้เพลงตัวอย่าง" → START เล่นได้
 - [ ] วางเพลงสำรองไว้ใน `web/public/fallback/` และใส่ชื่อใน `manifest.json` (ดูหัวข้อด่านสำรอง) แล้ว build ใหม่ **ใช้ได้เฉพาะเพลงที่สร้างจาก ElevenLabs เท่านั้น ห้ามใช้เพลงที่มีลิขสิทธิ์**
 - [ ] ชาร์จ laptop เต็ม เตรียมสายชาร์จ, สาย HDMI/USB-C, **หูฟังหรือสายเสียงแบบมีสาย**
-- [ ] ⏳ สร้าง SCORE_SIGNER และ deploy contracts ขึ้น testnet (ดูหัวข้อ "สร้าง SCORE_SIGNER")
+- [x] สร้าง SCORE_SIGNER และ deploy contracts ขึ้น testnet — ทำแล้ว 5 ธ.ค. 2026 (ดูหัวข้อ "Contract บน KUB Testnet")
 - [ ] ⏳ wallet สำหรับ demo 2 ใบ (ผู้สร้างด่าน, ผู้เล่น) มี tKUB ใบละอย่างน้อย 1 tKUB — faucet ให้ 5 tKUB ต่อ 24 ชม. ต้องขอล่วงหน้า
 - [ ] ⏳ กดปุ่ม `+100 USDT` ที่แถบ wallet ให้ทั้ง 2 wallet (ได้ 100 USDT ต่อชั่วโมง)
 - [ ] ⏳ สร้างด่านจริงไว้ล่วงหน้า 2–3 ด่านและ mint ให้เรียบร้อย เผื่อ API ช้าบนเวที
@@ -48,7 +48,7 @@
 - [ ] เล่นเพลงตัวอย่างระดับ EASY หนึ่งรอบ หน้า Result ควรได้ค่าเฉลี่ยไม่เกิน ±10 ms ถ้าเกิน กดปุ่ม "ปรับ offset" แล้วเล่นซ้ำ
 - [ ] ทุกครั้งที่เปลี่ยนอุปกรณ์เสียง ต้อง calibrate ใหม่ (ค่าเก็บในเบราว์เซอร์นั้นเครื่องนั้น)
 
-### Chain ⏳ (ทดสอบบน anvil ในเครื่องแล้ว ยังไม่ได้ทดสอบบน testnet)
+### Chain ⏳ (contract อยู่บน testnet แล้ว; บน testnet ทดสอบแค่อ่านค่า, faucet และ relayer ตั้งค่า guest หนึ่งครั้ง ส่วน mint / จ่าย / ส่งคะแนน / ปิดรอบ ทดสอบบน anvil เท่านั้น)
 - [ ] RPC ตอบ: `cast chain-id --rpc-url https://rpc-testnet.bitkubchain.io` ได้ `25925`
 - [ ] wallet อยู่บน network KUB Testnet และเห็นยอด tKUB / USDT
 - [ ] แถบ wallet ไม่ขึ้นคำเตือน "ผิด network" และท้ายหน้าแสดง `chain 25925`
@@ -65,13 +65,30 @@
 - [ ] ตั้ง `DEMO_FALLBACK=1` แล้วกดสร้างด่าน ต้องได้ด่านสำรองทันที
 - [ ] รู้ว่าด่านสำรองใน build อยู่ตรงไหนของหน้าจอ (หัวข้อ "ด่านสำรอง" ใต้ช่องใส่เพลง)
 
+## Contract บน KUB Testnet (chain 25925)
+
+Deploy เมื่อ 5 ธ.ค. 2026 ด้วย legacy transaction ที่ gas 30 gwei ใช้ gas รวม 4,416,160 (0.1325 tKUB) ทั้งสามตัว verify บน KubScan แล้ว (solc 0.8.39, evm paris, optimizer 200)
+
+| Contract | Address | Transaction ที่ deploy |
+|---|---|---|
+| MockUSDT | [`0x32db998a6c626B9236ee136fE144093D7e432CCA`](https://testnet.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA) | [`0x91b62462…48d7`](https://testnet.kubscan.com/tx/0x91b6246221f902b8105e1df1803728bbc4d1c1774128877998cae6b8034748d7) |
+| LevelNFT | [`0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3`](https://testnet.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3) | [`0x70408994…4c41`](https://testnet.kubscan.com/tx/0x70408994ed0319d26aca563fadd9126ee85172b5e91e62b7b180b16d92d84c41) |
+| ArcadeVault | [`0x47d79E3A7181146599E0aA9AC9913D68f8eC6355`](https://testnet.kubscan.com/address/0x47d79E3A7181146599E0aA9AC9913D68f8eC6355) | [`0x16daede6…3842`](https://testnet.kubscan.com/tx/0x16daede6df188db3be81ef5758b806030c7cd0333011a3c6e54653bf6a063842) |
+
+ค่าที่อ่านกลับจาก ArcadeVault: owner `0x5a6baDAF2E10a195020D99F46FCD3510bE73fdd5` (deployer), scoreSigner `0xe1948E84640Ddd3C339a88653501b87E9E0fE1D5`, playFee 1 USDT, minRoundDuration 60 วินาที, แบ่งผู้สร้าง 70% ค่า playFee และ minRoundDuration แก้ไม่ได้หลัง deploy ถ้าจะเปลี่ยนต้อง deploy ArcadeVault ใหม่ (ลบบรรทัด `ARCADE_VAULT_ADDRESS` ใน `.env` แล้วรัน `just deploy` จะใช้ MockUSDT และ LevelNFT เดิม)
+
+Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด tKUB ของทุก wallet ด้วย `just balances`
+
+ถ้าจะโหลด `.env` เข้า shell เอง ให้พิมพ์ `source ./.env` (มี `./`) คำสั่ง `source .env` จะค้นใน `PATH` ก่อน และบนเครื่องนี้ไปเจอไฟล์ชื่อ `.env` อีกไฟล์ใน `/mnt/c/WINDOWS/system32` จึงได้ตัวแปรว่าง คำสั่ง `just` ทุกตัวโหลด `.env` ของโปรเจกต์เองอยู่แล้ว
+
 ## Party mode (ทั้งห้องเล่นพร้อมกัน) ⏳ ยังไม่ได้ลองกับมือถือจริง
 
 ### เตรียม relayer (ครั้งเดียว ก่อน deploy หรือหลังก็ได้)
 1. `cast wallet new` สร้าง wallet ใหม่สำหรับ relayer โดยเฉพาะ ห้ามใช้ wallet ที่ deploy หรือ SCORE_SIGNER
 2. ใส่ private key ใน `.env` ที่ `RELAYER_PRIVATE_KEY=` แล้วขอ tKUB จาก faucet ให้ address นั้น
 3. เปิด server แล้วดูบรรทัด `guest play is on · relayer 0x…` และ `/api/relayer` ต้องตอบยอด tKUB
-4. หนึ่งคนเล่นหนึ่งรอบใช้ 4 transaction ครั้งแรก (faucet, permit, จ่าย, ส่งคะแนน) และ 2 ครั้งถัดไป ประมาณ gas จากการทดลองจริงบน testnet หนึ่งรอบก่อน แล้วคูณจำนวนคน
+4. หนึ่งคนเล่นหนึ่งรอบใช้ 4 transaction ครั้งแรก (faucet, permit, จ่าย, ส่งคะแนน) และ 2 ครั้งถัดไป ที่วัดได้จริงบน testnet (5 ธ.ค., gas 30 gwei): faucet + permit รวม 0.0054 tKUB ต่อ guest ใหม่หนึ่งคน ส่วนการจ่ายและส่งคะแนนยังไม่ได้วัดบน testnet ให้เล่นจริงหนึ่งรอบก่อนแล้วคูณจำนวนคน
+   ตรวจซ้ำได้ด้วย `just relayer-smoke` ขณะ server เปิดอยู่ (ใช้ tKUB ของ relayer ประมาณ 0.0054 ต่อครั้ง)
 5. ค่าจำกัดเริ่มต้น: 8 transaction ต่อ guest ต่อนาที, 600 รวมทั้งห้อง (`RELAYER_MAX_TX_PER_MINUTE`, `RELAYER_MAX_TX_PER_MINUTE_TOTAL`)
 
 ### เปิดให้มือถือเข้า
@@ -152,7 +169,7 @@ SCORE_SIGNER คือ key ที่ server ใช้เซ็นรับรอ
 - ยังไม่มีคนจริงทดสอบเล่น ค่า timing ทั้งหมดมาจากการทดสอบอัตโนมัติ
 - WebGPU ยังไม่เคยรันจริง (เครื่องทดสอบไม่มี GPU adapter) มีแต่ WebGL ที่ทดสอบแล้ว
 - เวลาของการกดปุ่มอ่านจากนาฬิกาเสียง ซึ่งขยับเป็นขั้น บน Windows บางเครื่องขั้นละ 10 ms ดูค่า `clock step` ใน debug ตัวเลือก "นาฬิกาละเอียด" มี unit test แต่ยังไม่เคยทดสอบกับอุปกรณ์เสียงจริง
-- ส่วน chain ทดสอบบน anvil ในเครื่องเท่านั้น ยังไม่เคยรันกับ KUB testnet หรือ wallet จริง (MetaMask)
+- บน KUB testnet ทดสอบแล้วเฉพาะ: deploy, อ่านค่า contract, faucet ของ MockUSDT และ relayer ตั้งค่า guest หนึ่งครั้ง ยังไม่เคย mint ด่าน, จ่ายเพื่อเล่น, ส่งคะแนน, ปิดรอบ หรือรับรางวัลบน testnet และยังไม่เคยใช้ wallet จริง (MetaMask)
 - server ตรวจจับ AUTO PLAY ได้ แต่บอตที่ใส่ความคลาดเคลื่อนแบบคนยังผ่านได้
 - service worker ทำงานเฉพาะ build จริง (`just preview`) ไม่ทำงานใน `just dev`
 - ตอน offline เล่นได้เฉพาะเพลงตัวอย่างและด่านสำรอง ส่วน mint / pay / leaderboard ต้องมีเน็ตและ server
