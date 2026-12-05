@@ -11,6 +11,9 @@ pub struct LevelMeta {
     pub title: String,
     /// MIME type of the stored audio; None until the audio is uploaded.
     pub audio_type: Option<String>,
+    /// The prompt the song was made from, when the creator's browser sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 /// The one score the server agreed to sign for a paid play.
@@ -78,6 +81,7 @@ impl Store {
         &self,
         hash: &str,
         title: &str,
+        prompt: Option<&str>,
         beatmap: &Beatmap,
     ) -> std::io::Result<()> {
         if self.meta(hash).await?.is_some() {
@@ -92,6 +96,7 @@ impl Store {
         let meta = LevelMeta {
             title: title.to_string(),
             audio_type: None,
+            prompt: prompt.map(str::to_string),
         };
         Self::write(
             dir.join("meta.json"),

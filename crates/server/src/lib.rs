@@ -229,6 +229,9 @@ fn checked_hash(hash: &str) -> Result<&str, ApiError> {
 #[derive(Deserialize)]
 struct LevelUpload {
     title: String,
+    /// The prompt the song was made from; shown to players, never trusted for anything else.
+    #[serde(default)]
+    prompt: Option<String>,
     beatmap: Beatmap,
 }
 
@@ -268,9 +271,20 @@ async fn put_beatmap(
     if title.is_empty() {
         return Err(bad("bad_title", "the level needs a title"));
     }
+    // Kept as typed, minus control characters; a prompt that is too long is cut, not refused.
+    let prompt = upload
+        .prompt
+        .map(|p| {
+            p.trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(ai::MAX_PROMPT_CHARS)
+                .collect::<String>()
+        })
+        .filter(|p| !p.is_empty());
     state
         .store
-        .save_level(hash, &title, &upload.beatmap)
+        .save_level(hash, &title, prompt.as_deref(), &upload.beatmap)
         .await
         .map_err(internal)?;
     Ok(Json(
@@ -395,7 +409,11 @@ async fn get_level_file(
                 .ok_or_else(missing)?;
             Ok(Json(json!({
                 "name": meta.title,
-                "description": "A BeatMint rhythm level.",
+                "description": match &meta.prompt {
+                    Some(prompt) => format!("A BeatMint rhythm level made from the prompt: {prompt}"),
+                    None => "A BeatMint rhythm level.".to_string(),
+                },
+                "prompt": meta.prompt,
                 "beatmap_hash": hash,
                 "beatmap": format!("{base}/beatmap.json"),
                 "animation_url": meta.audio_type.as_ref().map(|_| format!("{base}/audio")),

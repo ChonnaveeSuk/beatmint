@@ -261,7 +261,7 @@ async fn level_upload_round_trip() {
         .json(
             "PUT",
             &format!("{base}/beatmap"),
-            json!({ "title": "  Neon\u{7} Run  ", "beatmap": beatmap() }),
+            json!({ "title": "  Neon\u{7} Run  ", "prompt": " synthwave\u{7} night drive ", "beatmap": beatmap() }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -314,6 +314,13 @@ async fn level_upload_round_trip() {
     let (_, bytes) = h.get(&format!("{base}/metadata.json")).await;
     let meta: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(meta["name"], "Neon Run");
+    assert_eq!(meta["prompt"], "synthwave night drive");
+    assert!(
+        meta["description"]
+            .as_str()
+            .unwrap()
+            .ends_with("synthwave night drive")
+    );
     assert_eq!(meta["beatmap_hash"], h.hash);
     assert_eq!(
         meta["animation_url"],
