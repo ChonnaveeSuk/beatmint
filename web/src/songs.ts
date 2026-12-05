@@ -27,16 +27,23 @@ export interface GeneratedSong {
 
 export const MAX_PROMPT_CHARS = 300
 
-/** `mock` when the server makes songs with its stand-ins, null when it cannot make songs at all. */
-export async function loadAiMode(): Promise<'mock' | null> {
-  try {
-    const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
-    if (!response.ok) return null
-    const body = (await response.json()) as { ai?: 'mock' | null }
-    return body.ai ?? null
-  } catch {
-    return null
+/** `mock` when the server makes songs with its stand-ins, `live` with the real services, null when it cannot make songs at all. */
+export type AiMode = 'mock' | 'live' | null
+
+export async function loadAiMode(attempts = 3, pauseMs = 1500): Promise<AiMode> {
+  // One slow answer on a crowded network must not leave the page without its prompt box.
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
+      if (response.ok) return ((await response.json()) as { ai?: AiMode }).ai ?? null
+      // A site with no server behind it answers 404: asking again would not help.
+      if (response.status === 404) return null
+    } catch {
+      // Timed out or offline: try again.
+    }
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, pauseMs))
   }
+  return null
 }
 
 export interface ServerEvent {

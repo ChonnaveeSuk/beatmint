@@ -13,7 +13,7 @@ import { Home, type Track } from './screens/Home'
 import type { LevelInfo, PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
 import { resolveOffsetMs, shouldOfferCalibration, useSettings } from './settings'
-import { fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
+import { type AiMode, fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
 
 // The game screen pulls in PixiJS; loading it separately lets the first screen appear sooner.
 const loadPlay = () => import('./screens/Play')
@@ -73,7 +73,8 @@ function App() {
   const chain = chainInfo && chainUi ? { info: chainInfo, ui: chainUi } : null
   /** Set while a paid play is in the game or waiting to be submitted. */
   const [chainRun, setChainRun] = useState<ChainRun | null>(null)
-  const [aiMode, setAiMode] = useState<'mock' | null>(null)
+  const [aiMode, setAiMode] = useState<AiMode>(null)
+  const [promptDraft, setPromptDraft] = useState('')
   const [commentary, setCommentary] = useState<string | null>(null)
   /** What is being played; for a paid play this is the on-chain level, not the Home screen's track. */
   const [stage, setStage] = useState<StageSet | null>(null)
@@ -364,6 +365,8 @@ function App() {
         settings={settings}
         offsetMs={offsetMs}
         onPrompt={aiMode ? compose : undefined}
+        draft={promptDraft}
+        onDraft={setPromptDraft}
         mockAi={aiMode === 'mock'}
         onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), async () => decodeBytes(await file.arrayBuffer(), file.type || 'audio/mpeg'), difficulty)}
         onDemo={() => analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)}

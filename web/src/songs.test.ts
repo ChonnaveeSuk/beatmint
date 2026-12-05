@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateSong, parseEvents, statusText } from './songs'
+import { generateSong, loadAiMode, parseEvents, statusText } from './songs'
 
 describe('parseEvents', () => {
   it('returns complete events and keeps the unfinished tail', () => {
@@ -64,5 +64,31 @@ describe('generateSong', () => {
   it('fails with the error body on a refused request', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'bad_prompt', message: 'the prompt must be 1 to 300 characters' }), { status: 400 })))
     await expect(generateSong('', () => {})).rejects.toThrow('1 to 300')
+  })
+})
+
+describe('loadAiMode', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('asks again after a failed request and reports what the server says', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('timed out'))
+      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ai: 'live' })))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await loadAiMode(3, 0)).toBe('live')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives up after the last attempt, and at once when there is no server', async () => {
+    const failing = vi.fn().mockRejectedValue(new Error('offline'))
+    vi.stubGlobal('fetch', failing)
+    expect(await loadAiMode(2, 0)).toBeNull()
+    expect(failing).toHaveBeenCalledTimes(2)
+    const missing = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', missing)
+    expect(await loadAiMode(3, 0)).toBeNull()
+    expect(missing).toHaveBeenCalledTimes(1)
   })
 })

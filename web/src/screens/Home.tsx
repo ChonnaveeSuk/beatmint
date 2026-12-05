@@ -30,6 +30,12 @@ interface Props {
   offsetMs: number
   /** Set when the server can make a song from a prompt. */
   onPrompt?: (prompt: string) => void
+  /**
+   * What is typed in the prompt box. Kept by the app, not here: this screen is mounted again
+   * when the wallet code arrives a moment after the page, and must not lose the text.
+   */
+  draft: string
+  onDraft: (text: string) => void
   /** True when songs from prompts are the server's test loop, not real AI music. */
   mockAi?: boolean
   onFile: (file: File) => void
@@ -53,7 +59,8 @@ export function Home(props: Props) {
   const { track, level, difficulty, busy, error, settings } = props
   const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
-  const [prompt, setPrompt] = useState('')
+  const prompt = props.draft
+  const setPrompt = props.onDraft
   const beatmap = level?.beatmap
   const seconds = beatmap ? beatmap.durationMs / 1000 : 0
 
@@ -230,7 +237,7 @@ export function Home(props: Props) {
             </div>
           </dl>
         )}
-        {level && props.samples && level.beatmap.notes.length > 0 && <LevelPreview key={level.hash} samples={props.samples} beatmap={level.beatmap} />}
+        {level && props.samples && level.beatmap.notes.length > 0 && <LevelPreview key={`preview-${level.hash}`} samples={props.samples} beatmap={level.beatmap} />}
         {level && <p className="hash">beatmap {level.hash.slice(0, 18)}…</p>}
         {level && level.beatmap.notes.length > 0 && props.chainSlot}
         {beatmap && beatmap.notes.length === 0 && <p className="warn">เพลงนี้ไม่พบจังหวะที่ชัดพอจะสร้างโน้ต ลองเพลงอื่น</p>}
