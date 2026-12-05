@@ -92,6 +92,19 @@ try {
     )
     console.log(size.name, JSON.stringify(report[size.name]))
     await context.close()
+
+    // A newcomer who presses nothing: after five misses the hint comes up.
+    const idle = await browser.newContext(size.context)
+    const idlePage = await idle.newPage()
+    await idle.addInitScript(() => localStorage.setItem('beatmint.settings.v1', JSON.stringify({ calibrateAsked: true })))
+    await idlePage.goto(WEB, { waitUntil: 'networkidle' })
+    if (await idlePage.locator('.btn-now').count()) {
+      await idlePage.locator('.btn-now').click()
+      await idlePage.locator('.play-hint').waitFor({ timeout: 60_000 })
+      await idlePage.waitForTimeout(300)
+      await idlePage.screenshot({ path: `${DIR}${LABEL}-play-hint-${size.name}.png` })
+    }
+    await idle.close()
   }
   await writeFile(`${DIR}${LABEL}-frame-times.json`, JSON.stringify(report, null, 2) + '\n')
   console.log(`screenshots and ${LABEL}-frame-times.json written to docs/screenshots/`)

@@ -102,8 +102,6 @@ try {
   await page.goto(`${PUBLIC}/#/level/${level}`)
   await page.reload()
   await button(page, 'PAY TO PLAY').tap({ timeout: 30_000 })
-  // A first-time player is offered calibration once; skip it.
-  await button(page, 'ข้าม').tap({ timeout: 60_000 })
   await page.locator('.play-stage canvas').waitFor({ timeout: 60_000 })
   check('a guest on a phone paid through the relayer and the game started', true)
   await creator.waitForFunction((before) => parseInt(document.querySelector('[data-testid=host-plays]')?.textContent ?? '0', 10) > before, playsBefore, { timeout: 15_000 })

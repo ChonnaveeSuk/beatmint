@@ -159,7 +159,7 @@ try {
   check('guest starts with no gas coin and no USDT', BigInt(await rpc('eth_getBalance', [guest, 'latest'])) === 0n && (await usdtBalance(usdt, guest)) === 0n)
   const relayerGasBefore = BigInt(await rpc('eth_getBalance', [relayer, 'latest']))
   await button(guestPage, 'PAY TO PLAY').click()
-  check('a first-time player is offered calibration before the first run and can skip it', await skipOffer(guestPage))
+  check('a paid play starts at once: nobody in a room playing together is stopped to calibrate', !(await skipOffer(guestPage)))
   const guestShown = await playRun(guestPage, hash, 3)
   check('guest was funded, paid through the relayer and played', guestShown > 0, `score ${guestShown}`)
   check('guest paid one fee out of the 100 USDT from the faucet', (await usdtBalance(usdt, guest)) === 99_000_000n)
@@ -172,7 +172,7 @@ try {
   check('leaderboard shows the guest with that score', guestRow.includes(String(guestShown)), guestRow.replace(/\n/g, ' '))
   // A second play needs no setup: one relayed transaction.
   await button(guestPage, 'PAY TO PLAY').click()
-  check('the calibration offer is made only once', !(await skipOffer(guestPage)))
+  await guestPage.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
   check('guest can pay again with a fresh signature', (await usdtBalance(usdt, guest)) === 98_000_000n)
   await guestContext.close()
 
@@ -260,6 +260,43 @@ try {
   }
   check(`wallet transactions were type ${EXPECT_TX_TYPE}, relayed ones legacy, all with head-room over the base fee`, true)
   check('the relayer sent exactly five transactions, all to our contracts', relayed === 5, String(relayed))
+
+  // ---- a first-time visitor on the home screen: "play now", the calibration offer, the hint
+  const newcomerContext = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  const newcomer = await newcomerContext.newPage()
+  watch(newcomer, 'newcomer page')
+  await newcomer.goto(WEB)
+  check('the home screen says what owning a level means', (await newcomer.locator('.hero-chain').textContent()).includes('KUB Chain'))
+  await newcomer.locator('.btn-now').click()
+  check('a first play from the home screen offers calibration once, and it can be skipped', await skipOffer(newcomer))
+  await newcomer.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
+  check('no hint while the player has not missed yet', (await newcomer.locator('.play-hint').count()) === 0)
+  // Nothing is pressed: the fifth miss in a row brings the hint up.
+  const hint = newcomer.locator('.play-hint')
+  await hint.waitFor({ timeout: 30_000 })
+  const missed = Number(await newcomer.locator('.side-grades .grade-3 dd').textContent())
+  check('five misses in a row with nothing hit bring up the hint', (await hint.textContent()).includes('กดตอนโน้ตแตะเส้น') && missed >= 5 && missed <= 6, `${missed} misses`)
+  if (process.env.E2E_SHOT_DIR) await newcomer.screenshot({ path: `${process.env.E2E_SHOT_DIR}/hint.png` })
+  // The next notes are pressed on time: the player has understood, the hint goes. (Several
+  // notes, aimed a little early: this browser draws in software and its timers run late.)
+  await newcomer.evaluate(() => {
+    const codes = ['KeyD', 'KeyF', 'KeyJ', 'KeyK']
+    const now = window.__beatmintSongNow()
+    const plan = window.__beatmintNotes().filter((note) => note.tMs > now + 150).slice(0, 8)
+    let next = 0
+    const timer = setInterval(() => {
+      const songNow = window.__beatmintSongNow
+      if (!songNow || next >= plan.length) return clearInterval(timer)
+      while (next < plan.length && plan[next].tMs - 40 <= songNow()) window.dispatchEvent(new KeyboardEvent('keydown', { code: codes[plan[next++].lane] }))
+    }, 2)
+  })
+  await hint.waitFor({ state: 'detached', timeout: 5_000 })
+  check('the hint goes away on the first hit', true)
+  await newcomer.keyboard.press('Escape')
+  await newcomer.locator('.btn-now').click()
+  check('the calibration offer is not made a second time', !(await skipOffer(newcomer)))
+  await newcomerContext.close()
+
   check('no uncaught errors in the pages', pageErrors.length === 0, pageErrors.join(' | '))
   console.log(`\nE2E PASSED: ${steps.length} checks`)
 } catch (error) {
