@@ -6,6 +6,31 @@ import { countdownDigit } from './sfx'
 const GRADE_COLORS = [0xffd23f, 0x35e0ff, 0x7dff5a, 0xff3d81]
 const MISS = 3
 const DISPLAY_FONT = '"Press Start 2P", monospace'
+/** The pixel font has no Thai; Thai labels use the body face. */
+const BODY_FONT = '"Chakra Petch", system-ui, sans-serif'
+const BACKGROUND = 0x0d0a1f
+/** Bars of the spectrum drawn on each side of the playfield. */
+const SPECTRUM_BARS = 36
+/** The lane guide (D F J K, or "tap") stays this long into the song before it has faded. */
+const GUIDE_FADE_MS = 500
+
+/** Where the playfield sits; lets the screen place its own panels around it. */
+export interface StageGeometry {
+  /** True on a wide screen: the stage leaves score and combo to the side panels. */
+  wide: boolean
+  fieldLeft: number
+  fieldWidth: number
+}
+
+export interface StageOptions {
+  /** Print D F J K under the lanes; pointless on a touch screen. */
+  keyLabels: boolean
+  /** False when the player asked for reduced motion: no shake, no zooming text, no spectrum. */
+  motion: boolean
+  /** Touch screen: the lane guide says "tap" instead of naming keys. */
+  touch: boolean
+  onLayout?: (geometry: StageGeometry) => void
+}
 
 // Note states: 0 = waiting to be judged.
 const HIT = 1
@@ -24,7 +49,15 @@ interface Burst {
 export class Stage {
   readonly rendererName: string
 
+  private readonly spectrum = new Graphics()
   private readonly background = new Graphics()
+  private readonly guide = new Graphics()
+  private readonly guideLabels: Text[]
+  private bins: Uint8Array | null = null
+  private wide = false
+  /** Size of everything in the playfield relative to the 120 px lane it was drawn for. */
+  private unit = 1
+  private readonly onLayout?: (geometry: StageGeometry) => void
   private readonly notes = new Graphics()
   private readonly effects = new Graphics()
   private readonly keyLabels: Text[]
@@ -43,7 +76,6 @@ export class Stage {
   private shakeSize = 0
   private milestone = { value: 0, atMs: -1e9 }
   private readonly milestoneText: Text
-  /** False when the player asked for reduced motion: no shake, no zooming text. */
   private readonly motion: boolean
   private lastCombo = 0
 
@@ -57,8 +89,10 @@ export class Stage {
   private readonly beatmap: Beatmap
   private readonly travelMs: number
 
-  private constructor(app: Application, beatmap: Beatmap, travelMs: number, keyLabels: boolean, motion: boolean) {
+  private constructor(app: Application, beatmap: Beatmap, travelMs: number, options: StageOptions) {
+    const { keyLabels, motion, touch } = options
     this.motion = motion
+    this.onLayout = options.onLayout
     this.app = app
     this.beatmap = beatmap
     this.travelMs = travelMs
@@ -85,25 +119,37 @@ export class Stage {
     this.scoreText = text(18, 0xffffff)
     this.milestoneText = text(22, 0xffd23f)
 
-    app.stage.addChild(this.background, this.notes, this.effects, ...this.keyLabels)
+    this.guideLabels = LANE_KEYS.map((key, lane) => {
+      const label = text(40, LANE_COLORS[lane])
+      label.text = touch ? 'แตะ' : key
+      if (touch) {
+        label.style.fontFamily = BODY_FONT
+        label.style.fontWeight = '700'
+        // Thai letters close up under the heavy outline the pixel font wears.
+        label.style.stroke = { color: 0x05030f, width: 3 }
+      }
+      return label
+    })
+
+    app.stage.addChild(this.spectrum, this.background, this.notes, this.effects, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.scoreText, this.milestoneText)
   }
 
   /** Prefers WebGPU and falls back to WebGL when the browser has no usable adapter. */
-  /** `keyLabels`: print D F J K under the lanes; pointless on a touch screen. */
-  static async create(host: HTMLElement, beatmap: Beatmap, travelMs: number, keyLabels = true, motion = true): Promise<Stage> {
+  static async create(host: HTMLElement, beatmap: Beatmap, travelMs: number, options: StageOptions): Promise<Stage> {
     await document.fonts.load(`16px ${DISPLAY_FONT}`).catch(() => undefined)
+    if (options.touch) await document.fonts.load(`700 16px ${BODY_FONT}`, 'แตะ').catch(() => undefined)
     const app = new Application()
     await app.init({
       preference: 'webgpu',
       resizeTo: host,
-      background: 0x0d0a1f,
+      background: BACKGROUND,
       antialias: true,
       autoDensity: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
     })
     host.appendChild(app.canvas)
-    return new Stage(app, beatmap, travelMs, keyLabels, motion)
+    return new Stage(app, beatmap, travelMs, options)
   }
 
   onFrame(callback: () => void): void {
@@ -149,22 +195,42 @@ export class Stage {
     this.shake(nowMs, 5)
   }
 
+  /** The newest frequency data of the song (0-255 per bin), or null for none. Drawn on wide screens only. */
+  setSpectrum(bins: Uint8Array | null): void {
+    this.bins = bins
+  }
+
   private layout(width: number, height: number): void {
     this.width = width
     this.height = height
-    this.laneWidth = Math.min(120, Math.floor((width * 0.92) / 4))
+    // A projector or desktop: the playfield grows with the screen and the sides are left
+    // for the panels. Anything narrower (a phone held upright) keeps the compact layout.
+    this.wide = width >= 1100 && width >= height * 1.3
+    this.laneWidth = this.wide
+      ? Math.min(Math.floor((width * 0.44) / 4), Math.max(120, Math.min(190, Math.round(height * 0.16))))
+      : Math.min(120, Math.floor((width * 0.92) / 4))
+    this.unit = this.wide ? this.laneWidth / 120 : 1
     this.left = (width - this.laneWidth * 4) / 2
     this.hitY = height - Math.max(96, height * 0.17)
-    const { left, laneWidth, hitY } = this
+    const { left, laneWidth, hitY, unit } = this
     const right = left + laneWidth * 4
+    const bar = 14 * unit
 
     const g = this.background.clear()
     for (let lane = 0; lane < 4; lane++) {
       const x = left + lane * laneWidth
       g.rect(x, 0, laneWidth, height).fill({ color: LANE_COLORS[lane], alpha: lane % 2 ? 0.045 : 0.07 })
-      g.roundRect(x + 6, hitY - 14, laneWidth - 12, 28, 8).stroke({ width: 3, color: LANE_COLORS[lane], alpha: 0.9 })
-      this.keyLabels[lane].position.set(x + laneWidth / 2, hitY + 44)
+      g.roundRect(x + 6, hitY - bar, laneWidth - 12, bar * 2, 8 * unit).stroke({ width: 3 * unit, color: LANE_COLORS[lane], alpha: 0.9 })
+      this.keyLabels[lane].position.set(x + laneWidth / 2, hitY + 44 * unit)
+      this.keyLabels[lane].style.fontSize = 16 * unit
+      const guide = this.guideLabels[lane]
+      guide.style.fontSize = guide.text.length > 1 ? laneWidth * 0.24 : laneWidth * 0.3
+      guide.position.set(x + laneWidth / 2, hitY - laneWidth * 0.95)
     }
+    this.judgeText.style.fontSize = 26 * unit
+    this.milestoneText.style.fontSize = 22 * unit
+    for (const own of [this.scoreText, this.comboText, this.comboLabel]) own.visible = !this.wide
+    this.onLayout?.({ wide: this.wide, fieldLeft: left, fieldWidth: laneWidth * 4 })
     for (let edge = 0; edge <= 4; edge++) {
       const bold = edge === 0 || edge === 4
       g.rect(left + edge * laneWidth - (bold ? 2 : 1), 0, bold ? 4 : 2, height).fill({ color: 0xffffff, alpha: bold ? 0.55 : 0.12 })
@@ -185,8 +251,10 @@ export class Stage {
   render(nowMs: number, score: number, combo: number): void {
     const { width, height } = this.app.screen
     if (width !== this.width || height !== this.height) this.layout(width, height)
-    const { left, laneWidth, hitY, travelMs } = this
+    const { left, laneWidth, hitY, travelMs, unit } = this
     const notes = this.beatmap.notes
+    const bar = 14 * unit
+    this.drawSpectrum()
 
     const g = this.notes.clear()
     if (this.beatmap.bpmX100 > 0) {
@@ -205,8 +273,8 @@ export class Stage {
       const alpha = state === MISSED ? 0.22 : 1
       const x = left + note.lane * laneWidth
       const y = this.yAt(note.tMs, nowMs)
-      g.roundRect(x + 8, y - 11, laneWidth - 16, 22, 7).fill({ color: LANE_COLORS[note.lane], alpha })
-      g.roundRect(x + 13, y - 8, laneWidth - 26, 5, 2).fill({ color: 0xffffff, alpha: 0.5 * alpha })
+      g.roundRect(x + 8, y - 11 * unit, laneWidth - 16, 22 * unit, 7 * unit).fill({ color: LANE_COLORS[note.lane], alpha })
+      g.roundRect(x + 13, y - 8 * unit, laneWidth - 26, 5 * unit, 2 * unit).fill({ color: 0xffffff, alpha: 0.5 * alpha })
     }
 
     const fx = this.effects.clear()
@@ -216,15 +284,15 @@ export class Stage {
       const fade = 1 - age / 160
       const x = left + lane * laneWidth
       fx.rect(x, hitY - 240, laneWidth, 240).fill({ color: LANE_COLORS[lane], alpha: 0.2 * fade })
-      fx.roundRect(x + 6, hitY - 14, laneWidth - 12, 28, 8).fill({ color: LANE_COLORS[lane], alpha: 0.85 * fade })
+      fx.roundRect(x + 6, hitY - bar, laneWidth - 12, bar * 2, 8 * unit).fill({ color: LANE_COLORS[lane], alpha: 0.85 * fade })
     }
     this.bursts = this.bursts.filter((b) => nowMs - b.atMs < 300)
     for (const burst of this.bursts) {
       const progress = Math.max(0, (nowMs - burst.atMs) / 300)
-      const grow = 4 + progress * 30
+      const grow = (4 + progress * 30) * unit
       const x = left + burst.lane * laneWidth
-      fx.roundRect(x + 6 - grow, hitY - 14 - grow, laneWidth - 12 + grow * 2, 28 + grow * 2, 8 + grow).stroke({
-        width: 5 * (1 - progress) + 1,
+      fx.roundRect(x + 6 - grow, hitY - bar - grow, laneWidth - 12 + grow * 2, bar * 2 + grow * 2, 8 * unit + grow).stroke({
+        width: (5 * (1 - progress) + 1) * unit,
         color: GRADE_COLORS[burst.grade],
         alpha: 1 - progress,
       })
@@ -255,15 +323,22 @@ export class Stage {
     }
 
     const digit = countdownDigit(nowMs)
+    const sinceTick = digit === null || digit === 0 ? nowMs : (nowMs + 2400) % 800
+    this.drawGuide(nowMs, digit === null || digit === 0 ? 1e9 : sinceTick)
+    // The countdown sits above the lane guide; grades appear where they always have.
+    const gradeY = hitY - Math.min(190 * unit, this.height * 0.3)
     if (nowMs < 0 || (nowMs < 500 && this.judged.atMs < 0)) {
+      this.judgeText.position.y = Math.min(gradeY, hitY - laneWidth * 1.3 - 78 * unit)
       // 3, 2, 1 through the lead-in, then GO until the first note is judged.
       this.judgeText.text = digit === null ? 'READY' : digit === 0 ? 'GO!' : String(digit)
       this.judgeText.style.fill = digit === 0 ? 0x7dff5a : 0xffffff
       this.judgeText.alpha = 1
-      const sinceTick = digit === null || digit === 0 ? nowMs : (nowMs + 2400) % 800
-      this.judgeText.scale.set(this.motion && digit !== null ? 1 + 0.6 * Math.max(0, 1 - Math.max(0, sinceTick) / 200) : 1)
+      // The numbers are read from the back of a room: twice the size of a grade.
+      const size = digit === null ? 1.3 : 2.2
+      this.judgeText.scale.set(size * (this.motion && digit !== null ? 1 + 0.4 * Math.max(0, 1 - Math.max(0, sinceTick) / 200) : 1))
     } else {
       const age = nowMs - this.judged.atMs
+      this.judgeText.position.y = gradeY
       this.judgeText.text = GRADE_LABELS[this.judged.grade]
       this.judgeText.style.fill = GRADE_COLORS[this.judged.grade]
       this.judgeText.alpha = age < 0 || age > 650 ? 0 : age < 450 ? 1 : 1 - (age - 450) / 200
@@ -279,6 +354,64 @@ export class Stage {
     this.comboLabel.text = showCombo ? 'COMBO' : ''
     this.comboText.scale.set(this.motion ? 1 + 0.25 * Math.max(0, 1 - (nowMs - this.comboChangedAt) / 100) : 1)
     this.scoreText.text = String(score).padStart(7, '0')
+  }
+
+  /**
+   * Before the first note: a big key cap over every lane (D F J K, or "tap" on a touch
+   * screen) so a first-time player sees what to press. `sinceTickMs`: time since the last
+   * countdown tick, for the pulse.
+   */
+  private drawGuide(nowMs: number, sinceTickMs: number): void {
+    const g = this.guide.clear()
+    const alpha = nowMs < 0 ? 1 : Math.max(0, 1 - nowMs / GUIDE_FADE_MS)
+    for (const label of this.guideLabels) label.alpha = alpha
+    if (alpha <= 0) return
+    const { left, laneWidth, hitY } = this
+    const pulse = this.motion ? 1 + 0.12 * Math.max(0, 1 - Math.max(0, sinceTickMs) / 200) : 1
+    const size = laneWidth * 0.6 * pulse
+    for (let lane = 0; lane < 4; lane++) {
+      const cx = left + lane * laneWidth + laneWidth / 2
+      const cy = hitY - laneWidth * 0.95
+      g.roundRect(cx - size / 2, cy - size / 2, size, size, size * 0.14)
+        .fill({ color: BACKGROUND, alpha: 0.9 * alpha })
+        .stroke({ width: Math.max(3, laneWidth * 0.035), color: LANE_COLORS[lane], alpha })
+      // An arrow from the key down to the line it belongs to.
+      const tip = hitY - laneWidth * 0.22
+      g.poly([cx - laneWidth * 0.09, tip - laneWidth * 0.14, cx + laneWidth * 0.09, tip - laneWidth * 0.14, cx, tip]).fill({ color: LANE_COLORS[lane], alpha: 0.8 * alpha })
+      this.guideLabels[lane].scale.set(pulse)
+    }
+  }
+
+  /**
+   * The song's spectrum as bars rising from the bottom on both sides of the playfield. It
+   * stops short of the lanes, so notes are always read against a plain field.
+   */
+  private drawSpectrum(): void {
+    const g = this.spectrum.clear()
+    const bins = this.bins
+    if (!this.wide || !this.motion || !bins) return
+    const { left, laneWidth, height, width } = this
+    const side = left - 34
+    const step = side / SPECTRUM_BARS
+    const right = left + laneWidth * 4 + 34
+    for (let i = 0; i < SPECTRUM_BARS; i++) {
+      // Low notes next to the playfield, high notes at the screen edges; the top bins of
+      // most music are empty, so the bars read only the lower two thirds.
+      const bin = Math.min(bins.length - 1, 1 + Math.floor((i / SPECTRUM_BARS) ** 1.5 * bins.length * 0.66))
+      const level = (bins[bin] / 255) ** 1.6
+      if (level < 0.02) continue
+      const h = Math.round((level * height * 0.5) / 14) * 14
+      const color = LANE_COLORS[i % 2 ? 1 : 0]
+      g.rect(left - 34 - (i + 1) * step + 3, height - h, step - 6, h).fill({ color, alpha: 0.2 })
+      g.rect(right + i * step + 3, height - h, step - 6, h).fill({ color, alpha: 0.2 })
+      g.rect(left - 34 - (i + 1) * step + 3, height - h, step - 6, 4).fill({ color, alpha: 0.55 })
+      g.rect(right + i * step + 3, height - h, step - 6, 4).fill({ color, alpha: 0.55 })
+    }
+    // Dark lines across the bars cut them into blocks, like a hardware level meter.
+    for (let y = height - 14; y > height * 0.48; y -= 14) {
+      g.rect(0, y, side, 3).fill({ color: BACKGROUND, alpha: 1 })
+      g.rect(right, y, width - right, 3).fill({ color: BACKGROUND, alpha: 1 })
+    }
   }
 
   destroy(): void {

@@ -55,11 +55,15 @@ export class SongClock {
     this.precise = precise
   }
 
-  /** Schedules playback `leadInMs` from now; song time is negative until the audio starts. */
-  start(buffer: AudioBuffer, leadInMs: number): void {
+  /**
+   * Schedules playback `leadInMs` from now; song time is negative until the audio starts.
+   * `tap` also receives the song (an analyser for the visualiser); it changes nothing audible.
+   */
+  start(buffer: AudioBuffer, leadInMs: number, tap?: AudioNode): void {
     this.source = this.context.createBufferSource()
     this.source.buffer = buffer
     this.source.connect(this.context.destination)
+    if (tap) this.source.connect(tap)
     this.startAt = this.context.currentTime + leadInMs / 1000
     this.source.start(this.startAt)
   }
