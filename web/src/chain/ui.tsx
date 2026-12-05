@@ -26,6 +26,7 @@ export interface ChainRun {
   hash: string
   title: string
   player: Address
+  creator: Address
 }
 
 function useRefresh(): [number, () => void] {
@@ -140,13 +141,17 @@ export function WalletBar({ onNavigate }: { onNavigate: (hash: string) => void }
 
 interface MintProps {
   title: string
+  /** The prompt the song was made from, stored with the level for players to see. */
+  prompt?: string
+  /** Shows the operator's explanation when minting is switched off. */
+  debug?: boolean
   hash: string
   beatmap: Beatmap
   audio: { bytes: ArrayBuffer; type: string }
   onMinted: (levelId: number) => void
 }
 
-export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) {
+export function MintPanel({ title, prompt, debug, hash, beatmap, audio, onMinted }: MintProps) {
   const { info, account, guest } = useWallet()
   const tx = useTx()
   const [step, setStep] = useState('')
@@ -156,7 +161,7 @@ export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) 
     setError('')
     try {
       setStep('กำลังอัปโหลดเพลงและโน้ต…')
-      const tokenUri = await uploadLevel(hash, title, beatmap, audio)
+      const tokenUri = await uploadLevel(hash, title, beatmap, audio, prompt)
       setStep('')
       const receipt = await tx.send({ label: 'Mint ด่าน', address: info.levels, abi: levelsAbi, functionName: 'mint', args: [tokenUri, hash] })
       if (!receipt) return
@@ -174,11 +179,17 @@ export function MintPanel({ title, hash, beatmap, audio, onMinted }: MintProps) 
         MINT เป็น NFT
       </button>
       {(!account || guest) && <span className="hint">เชื่อม wallet ก่อนจึงจะ mint ได้{guest ? ' (guest เล่นได้อย่างเดียว)' : ''}</span>}
-      {info.mintBlocked && (
-        <p className="warn" data-testid="mint-blocked">
-          ยัง mint ไม่ได้: server ใช้ URL ชั่วคราว ({info.publicBaseUrl}) ซึ่งจะถูกเขียนลง NFT ถาวรแล้วใช้ไม่ได้ภายหลัง ตั้ง PUBLIC_BASE_URL เป็น URL ถาวรก่อน
-        </p>
-      )}
+      {info.mintBlocked &&
+        // The reason is a server setting: it helps whoever runs the server, nobody else.
+        (import.meta.env.DEV || debug ? (
+          <p className="warn" data-testid="mint-blocked">
+            ยัง mint ไม่ได้: server ใช้ URL ชั่วคราว ({info.publicBaseUrl}) ซึ่งจะถูกเขียนลง NFT ถาวรแล้วใช้ไม่ได้ภายหลัง ตั้ง PUBLIC_BASE_URL เป็น URL ถาวรก่อน
+          </p>
+        ) : (
+          <span className="hint" data-testid="mint-blocked">
+            ตอนนี้ยังปิดการ mint อยู่ ด่านนี้เล่นได้ตามปกติ
+          </span>
+        ))}
       {step && <p className="busy">{step}</p>}
       {error && <p className="warn">{error}</p>}
       <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
@@ -264,7 +275,7 @@ export function LevelPage({ levelId, debug, loading, onPlay }: LevelPageProps) {
   }, [config, info, levelId, account, version])
 
   const run = useCallback(
-    (playId: number): ChainRun | null => (level && account ? { levelId, playId, hash: level.hash, title: level.title, player: account } : null),
+    (playId: number): ChainRun | null => (level && account ? { levelId, playId, hash: level.hash, title: level.title, player: account, creator: level.creator } : null),
     [level, account, levelId],
   )
 

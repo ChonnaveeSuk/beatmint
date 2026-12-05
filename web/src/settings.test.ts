@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, clampOffset, parseSettings, resolveOffsetMs } from './settings'
+import { DEFAULT_SETTINGS, clampOffset, parseSettings, resolveOffsetMs, shouldOfferCalibration } from './settings'
 
 describe('parseSettings', () => {
   it('falls back to defaults for missing or broken data', () => {
@@ -8,8 +8,8 @@ describe('parseSettings', () => {
   })
 
   it('keeps valid values and clamps out-of-range ones', () => {
-    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false, sfx: true })
-    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false, sfx: true })
+    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false, sfx: true, calibrateAsked: false })
+    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false, sfx: true, calibrateAsked: false })
   })
 
   it('keeps the precise clock off unless it was switched on', () => {
@@ -55,5 +55,20 @@ describe('resolveOffsetMs', () => {
   it('treats a saved explicit calibrated flag as authoritative', () => {
     expect(parseSettings('{"offsetMs":0,"calibrated":true}').calibrated).toBe(true)
     expect(parseSettings('{"offsetMs":0}').calibrated).toBe(false)
+  })
+})
+
+describe('shouldOfferCalibration', () => {
+  it('offers once to a player who has never calibrated', () => {
+    expect(shouldOfferCalibration(DEFAULT_SETTINGS, false)).toBe(true)
+    expect(shouldOfferCalibration({ ...DEFAULT_SETTINGS, calibrateAsked: true }, false)).toBe(false)
+    expect(shouldOfferCalibration({ ...DEFAULT_SETTINGS, calibrated: true }, false)).toBe(false)
+  })
+  it('never interrupts auto play', () => {
+    expect(shouldOfferCalibration(DEFAULT_SETTINGS, true)).toBe(false)
+  })
+  it('remembers the answer across visits', () => {
+    expect(parseSettings(JSON.stringify({ calibrateAsked: true })).calibrateAsked).toBe(true)
+    expect(parseSettings(JSON.stringify({ calibrateAsked: 'yes' })).calibrateAsked).toBe(false)
   })
 })

@@ -13,9 +13,11 @@ export interface Settings {
   preciseClock: boolean
   /** Hit, combo and countdown sounds. The song itself is not affected. */
   sfx: boolean
+  /** True once the player has been offered calibration before a first play (taken or skipped). */
+  calibrateAsked: boolean
 }
 
-export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true }
+export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, calibrateAsked: false }
 const STORAGE_KEY = 'beatmint.settings.v1'
 
 export function clampOffset(ms: number): number {
@@ -33,6 +35,11 @@ export function resolveOffsetMs(settings: Settings, reportedLatencySeconds: numb
   return clampOffset(Math.max(0, latency) * 1000)
 }
 
+/** A first-time player is offered calibration once, before their first real play. */
+export function shouldOfferCalibration(settings: Settings, autoPlay: boolean): boolean {
+  return !autoPlay && !settings.calibrated && !settings.calibrateAsked
+}
+
 export function parseSettings(raw: string | null): Settings {
   if (!raw) return DEFAULT_SETTINGS
   try {
@@ -43,6 +50,7 @@ export function parseSettings(raw: string | null): Settings {
       debug: saved.debug === true,
       preciseClock: saved.preciseClock === true,
       sfx: saved.sfx !== false,
+      calibrateAsked: saved.calibrateAsked === true,
       calibrated: saved.calibrated === true || (saved.calibrated === undefined && typeof saved.offsetMs === 'number' && saved.offsetMs !== 0),
     }
   } catch {

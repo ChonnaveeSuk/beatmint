@@ -7,6 +7,9 @@ import { formatMs } from '../game/timing'
 import { MAX_PROMPT_CHARS } from '../songs'
 import { type ForgeState, ForgeSteps, ForgeWait, LevelPreview } from './Forge'
 
+/** One tap fills the prompt box; shown under it. */
+const PROMPT_IDEAS = ['synthwave ขับรถกลางคืน เร็ว มันส์', 'หมอลำ EDM งานวัด', '8-bit สู้บอสด่านสุดท้าย', 'lo-fi ฝนตก อ่านหนังสือ']
+
 export interface Track {
   title: string
   buffer: AudioBuffer
@@ -31,6 +34,8 @@ interface Props {
   mockAi?: boolean
   onFile: (file: File) => void
   onDemo: () => void
+  /** Straight into the built-in demo level, or the level that is already loaded. */
+  onPlayNow: () => void
   /** Backup levels bundled with the build. */
   fallbacks: FallbackLevel[]
   onFallback: (level: FallbackLevel) => void
@@ -50,15 +55,25 @@ export function Home(props: Props) {
   const beatmap = level?.beatmap
   const seconds = beatmap ? beatmap.durationMs / 1000 : 0
 
+  const ready = !busy && !!track && !!level && level.beatmap.notes.length > 0
+
   return (
     <div className="home">
-      <section className="panel">
-        <h2>
-          <span className="step">1</span> {props.onPrompt ? 'พิมพ์เพลงที่อยากเล่น' : 'ใส่เพลง'}
+      <section className="hero" aria-labelledby="hero-line">
+        <div className="hero-lanes" aria-hidden="true">
+          {LANE_KEYS.map((key, lane) => (
+            <i key={key} className={`lane-${lane}`} />
+          ))}
+        </div>
+        <p className="hero-kicker">
+          <span className="hero-blink">▶</span> INSERT PROMPT
+        </p>
+        <h2 id="hero-line" className="hero-line">
+          พิมพ์เพลงที่อยากฟัง <b>AI แต่งให้</b> แล้วกลายเป็น<b>ด่านเกมกดจังหวะ</b>ที่เล่นได้ทันที
         </h2>
         {props.onPrompt && (
           <form
-            className="prompt"
+            className="hero-prompt"
             onSubmit={(event) => {
               event.preventDefault()
               if (prompt.trim()) props.onPrompt?.(prompt)
@@ -71,15 +86,55 @@ export function Home(props: Props) {
               placeholder="เช่น synthwave ขับรถกลางคืน เร็ว มันส์"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter sends; Shift+Enter is a new line.
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
+                }
+              }}
               disabled={!!busy}
             />
-            <button type="submit" className="btn btn-primary" disabled={!!busy || !prompt.trim()}>
-              แต่งเพลง
+            <button type="submit" className="btn btn-primary btn-hero" disabled={!!busy || !prompt.trim()}>
+              สร้างด่าน
             </button>
-            {props.mockAi && <p className="hint">โหมดทดสอบ (MOCK_AI): เพลงเป็นเสียงสังเคราะห์ในเครื่อง ยังไม่ได้เรียก AI จริง</p>}
-            <p className="hint">หรือใช้ไฟล์เพลงของคุณเอง</p>
+            <div className="hero-ideas" aria-label="ตัวอย่าง prompt">
+              {PROMPT_IDEAS.map((idea) => (
+                <button key={idea} type="button" className="chip" onClick={() => setPrompt(idea)} disabled={!!busy}>
+                  {idea}
+                </button>
+              ))}
+            </div>
           </form>
         )}
+        <div className="hero-quick">
+          <button type="button" className="btn btn-now" onClick={props.onPlayNow} disabled={!!busy}>
+            ▶ เล่นเลย
+          </button>
+          <span>{ready ? `เล่น “${track.title}” ที่โหลดไว้` : 'ด่านตัวอย่าง 30 วินาที ไม่ต้องรอ ไม่ต้องมี wallet'}</span>
+        </div>
+        {props.mockAi && props.onPrompt && <p className="hint">โหมดทดสอบ (MOCK_AI): เพลงเป็นเสียงสังเคราะห์ในเครื่อง ยังไม่ได้เรียก AI จริง</p>}
+        {busy && props.forge && props.forge.stage !== 'ready' ? <ForgeWait forge={props.forge} /> : busy && <p className="busy">{busy}</p>}
+        {!busy && props.forge?.stage === 'ready' && level && <ForgeSteps stage="ready" />}
+        {ready && beatmap && (
+          <div className="hero-ready">
+            <div>
+              <p className="eyebrow">พร้อมเล่น</p>
+              <p className="hero-ready-title">{track.title}</p>
+              <p className="hero-ready-facts">
+                {beatmap.notes.length} โน้ต · {beatmap.bpmX100 ? `${Math.round(beatmap.bpmX100 / 100)} BPM` : 'จังหวะอิสระ'} · {Math.round(seconds)} วินาที
+              </p>
+            </div>
+            <button type="button" className="btn btn-primary btn-start" onClick={() => props.onStart(false)}>
+              START
+            </button>
+          </div>
+        )}
+        {error && <p className="warn">{error}</p>}
+      </section>
+
+      <section className="panel">
+        <h2>ใช้ไฟล์เพลงของคุณเอง</h2>
         <div
           className={`slot ${dragging ? 'slot-over' : ''}`}
           onDragOver={(event) => {
@@ -127,15 +182,10 @@ export function Home(props: Props) {
             </div>
           </div>
         )}
-        {busy && props.forge && props.forge.stage !== 'ready' ? <ForgeWait forge={props.forge} /> : busy && <p className="busy">{busy}</p>}
-        {!busy && props.forge?.stage === 'ready' && level && <ForgeSteps stage="ready" />}
-        {error && <p className="warn">{error}</p>}
       </section>
 
       <section className="panel">
-        <h2>
-          <span className="step">2</span> ความยาก
-        </h2>
+        <h2>ความยากและรายละเอียดด่าน</h2>
         <div className="segmented" role="radiogroup" aria-label="difficulty">
           {DIFFICULTIES.map((value) => (
             <button
@@ -189,7 +239,7 @@ export function Home(props: Props) {
         </div>
         <button
           type="button"
-          className="btn btn-primary btn-start"
+          className="btn btn-primary btn-start btn-start-again"
           onClick={() => props.onStart(false)}
           disabled={!level || level.beatmap.notes.length === 0 || !!busy}
         >

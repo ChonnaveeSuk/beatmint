@@ -1,6 +1,6 @@
 import { type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { audioContext, encodeWav, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
-import { type ChainInfo, fetchAudio, fetchBeatmap, loadChainInfo } from './chain/api'
+import { type ChainInfo, fetchAudio, fetchBeatmap, fetchMetadata, loadChainInfo } from './chain/api'
 import type { ChainRun } from './chain/ui'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
@@ -10,9 +10,9 @@ import { navigate, useRoute } from './route'
 import { Calibrate } from './screens/Calibrate'
 import type { ForgeState } from './screens/Forge'
 import { Home, type Track } from './screens/Home'
-import type { PlayResult } from './screens/Play'
+import type { LevelInfo, PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
-import { resolveOffsetMs, useSettings } from './settings'
+import { resolveOffsetMs, shouldOfferCalibration, useSettings } from './settings'
 import { fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
 
 // The game screen pulls in PixiJS; loading it separately lets the first screen appear sooner.
@@ -30,6 +30,14 @@ interface Analysed extends Track {
   mono: Float32Array
   /** The audio as it would be stored for other players: original file bytes, or a WAV of the samples. */
   source: { bytes: ArrayBuffer; type: string }
+}
+
+/** Everything the game screen needs for one run. */
+interface StageSet {
+  title: string
+  buffer: AudioBuffer
+  level: Level
+  info?: LevelInfo
 }
 
 interface Loaded {
@@ -68,7 +76,11 @@ function App() {
   const [aiMode, setAiMode] = useState<'mock' | null>(null)
   const [commentary, setCommentary] = useState<string | null>(null)
   /** What is being played; for a paid play this is the on-chain level, not the Home screen's track. */
-  const [stage, setStage] = useState<{ title: string; buffer: AudioBuffer; level: Level } | null>(null)
+  const [stage, setStage] = useState<StageSet | null>(null)
+  /** The prompt the loaded track was made from; empty for files and the demo. */
+  const [trackPrompt, setTrackPrompt] = useState('')
+  /** A run waiting behind the one-time calibration offer. */
+  const [offer, setOffer] = useState<{ next: StageSet; calibrating: boolean } | null>(null)
 
   useEffect(() => {
     loadEngine()
@@ -85,9 +97,12 @@ function App() {
     void loadPlay()
   }, [])
 
-  /** Returns whether a level came out of it. `fromPrompt` keeps the prompt flow's progress on screen. */
-  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty, fromPrompt = false): Promise<boolean> => {
-    if (!fromPrompt) setForge(null)
+  /** Returns the level that came out of it, or null. `fromPrompt` keeps the prompt flow's progress on screen. */
+  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty, fromPrompt = false): Promise<StageSet | null> => {
+    if (!fromPrompt) {
+      setForge(null)
+      setTrackPrompt('')
+    }
     setError('')
     setLevel(null)
     setBusy('กำลังถอดรหัสเพลง…')
@@ -99,12 +114,13 @@ function App() {
       await new Promise(requestAnimationFrame)
       const mono = toMono(buffer)
       setTrack({ title, buffer, mono, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
-      setLevel(buildLevel(mono, buffer.sampleRate, forDifficulty))
-      return true
+      const built = buildLevel(mono, buffer.sampleRate, forDifficulty)
+      setLevel(built)
+      return { title, buffer, level: built }
     } catch (reason) {
       setTrack(null)
       setError(`ใช้เพลงนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
-      return false
+      return null
     } finally {
       setBusy('')
     }
@@ -129,6 +145,7 @@ function App() {
       return
     }
     const { plan, audioUrl } = song
+    setTrackPrompt(prompt.trim())
     setForge({ stage: 'analysing', title: plan.title, bpm: plan.bpm, musicPrompt: plan.musicPrompt, since: performance.now() })
     setDifficulty(plan.difficulty)
     const made = await analyse(
@@ -156,7 +173,7 @@ function App() {
     }
   }
 
-  const begin = async (next: { title: string; buffer: AudioBuffer; level: Level }, autoPlay: boolean) => {
+  const launch = async (next: StageSet, autoPlay: boolean) => {
     await resumeAudio()
     // The latency is only known once the context is running.
     setLatency(reportedLatency())
@@ -166,10 +183,51 @@ function App() {
     setScreen('play')
   }
 
+  /** Starts a run; a player who has never calibrated is offered it once first (they can skip). */
+  const begin = async (next: StageSet, autoPlay: boolean) => {
+    if (shouldOfferCalibration(settings, autoPlay)) {
+      setOffer({ next, calibrating: false })
+      return
+    }
+    await launch(next, autoPlay)
+  }
+
+  /** Answers the calibration offer. Either way it is not made again. */
+  const answerOffer = async (calibrate: boolean) => {
+    if (!offer) return
+    updateSettings({ calibrateAsked: true })
+    if (calibrate) {
+      await resumeAudio()
+      setOffer({ ...offer, calibrating: true })
+      setScreen('calibrate')
+    } else {
+      setOffer(null)
+      await launch(offer.next, false)
+    }
+  }
+
+  /** Leaves the calibration screen: on to the run that was waiting, if there is one. */
+  const afterCalibrate = async () => {
+    const waiting = offer?.calibrating ? offer.next : null
+    setOffer(null)
+    if (waiting) await launch(waiting, false)
+    else setScreen('home')
+  }
+
   const start = async (autoPlay: boolean) => {
     if (!track || !level) return
     setChainRun(null)
-    await begin({ title: track.title, buffer: track.buffer, level }, autoPlay)
+    await begin({ title: track.title, buffer: track.buffer, level, info: { prompt: trackPrompt || undefined } }, autoPlay)
+  }
+
+  /** "Play now": the loaded level if there is one, otherwise the built-in demo, with no stop in between. */
+  const playNow = async () => {
+    // Inside the click, before anything is awaited, so the browser lets the sound start.
+    void resumeAudio()
+    if (track && level && level.beatmap.notes.length > 0) return start(false)
+    setChainRun(null)
+    const made = await analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)
+    if (made) await begin(made, false)
   }
 
   /** A paid play: everyone gets the creator's beatmap and audio from the server. */
@@ -180,7 +238,7 @@ function App() {
       // Resume inside the click that paid, before any awaited download.
       await resumeAudio()
       await loadEngine()
-      const [beatmap, audio] = await Promise.all([
+      const [beatmap, audio, metadata] = await Promise.all([
         fetchBeatmap(run.hash),
         loadLevelAudio(run.hash, {
           fetchAudio,
@@ -188,11 +246,21 @@ function App() {
           canPlayType: (type) => document.createElement('audio').canPlayType(type),
           store: window.localStorage,
         }),
+        // Only for the side panel; a level plays without it.
+        fetchMetadata(run.hash).catch(() => null),
       ])
       const buffer = audio.decoded
       document.documentElement.dataset.levelAudio = `${audio.format}:${audio.bytes}`
       setChainRun(run)
-      await begin({ title: run.title, buffer, level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash } }, false)
+      await begin(
+        {
+          title: run.title,
+          buffer,
+          level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash },
+          info: { prompt: metadata?.prompt ?? undefined, creator: run.creator, levelId: run.levelId },
+        },
+        false,
+      )
     } catch (reason) {
       setError(`โหลดด่านไม่ได้ (${reason instanceof Error ? reason.message : String(reason)}) ค่าเล่นที่จ่ายแล้วยังใช้ได้ กลับมาที่หน้าด่านเพื่อเล่น`)
     } finally {
@@ -216,6 +284,7 @@ function App() {
         <Play
           key={playId}
           title={stage.title}
+          info={stage.info}
           buffer={stage.buffer}
           level={stage.level}
           settings={settings}
@@ -238,9 +307,9 @@ function App() {
         settings={settings}
         onSave={(next) => {
           updateSettings({ offsetMs: next, calibrated: true })
-          setScreen('home')
+          void afterCalibrate()
         }}
-        onBack={() => setScreen('home')}
+        onBack={() => void afterCalibrate()}
       />
     )
   } else if (screen === 'result' && stage && result) {
@@ -252,7 +321,11 @@ function App() {
         levelUrl={chain && chainRun ? joinUrl(window.location.origin, chain.info.publicBaseUrl, chainRun.levelId).url : undefined}
         offsetMs={offsetMs}
         onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}
-        onRetry={() => start(auto)}
+        onRetry={() => {
+          // A retry is a free run of the same level; the paid play has had its one result.
+          setChainRun(null)
+          if (stage) void launch(stage, auto)
+        }}
         onHome={() => {
           setScreen('home')
           navigate('')
@@ -289,6 +362,7 @@ function App() {
         mockAi={aiMode === 'mock'}
         onFile={(file) => analyse(file.name.replace(/\.[^.]+$/, ''), async () => decodeBytes(await file.arrayBuffer(), file.type || 'audio/mpeg'), difficulty)}
         onDemo={() => analyse('Demo Loop 124', async () => ({ buffer: await renderDemoTrack() }), difficulty)}
+        onPlayNow={playNow}
         fallbacks={fallbacks}
         onFallback={(entry) => analyse(entry.title, async () => decodeBytes(await fetchFallbackAudio(entry), 'audio/mpeg'), difficulty)}
         onDifficulty={changeDifficulty}
@@ -297,7 +371,7 @@ function App() {
         onSettings={updateSettings}
         chainSlot={
           chain && track && level ? (
-            <chain.ui.MintPanel key={level.hash} title={track.title} hash={level.hash} beatmap={level.beatmap} audio={track.source} onMinted={openLevel} />
+            <chain.ui.MintPanel key={level.hash} title={track.title} prompt={trackPrompt || undefined} debug={settings.debug} hash={level.hash} beatmap={level.beatmap} audio={track.source} onMinted={openLevel} />
           ) : undefined
         }
       />
@@ -312,6 +386,26 @@ function App() {
         </h1>
         <p>พิมพ์ · แต่งเพลง · เล่น · mint</p>
       </header>
+      {offer && !offer.calibrating && (
+        <div className="offer" role="dialog" aria-modal="true" aria-labelledby="offer-title">
+          <div className="offer-card">
+            <p className="hero-kicker">FIRST PLAY</p>
+            <h2 id="offer-title">จูนเสียงกับจอก่อนไหม</h2>
+            <p>
+              ลำโพงและจอแต่ละเครื่องหน่วงไม่เท่ากัน เคาะตามจังหวะ 16 ครั้ง (ประมาณ 15 วินาที) แล้วเกมจะตัดสินตรงกับที่หูได้ยิน ข้ามได้
+              และกลับมาทำทีหลังได้ที่ ตั้งค่า → CALIBRATE
+            </p>
+            <div className="row">
+              <button type="button" className="btn btn-primary" onClick={() => void answerOffer(true)}>
+                CALIBRATE ก่อน
+              </button>
+              <button type="button" className="btn" onClick={() => void answerOffer(false)}>
+                ข้าม เล่นเลย
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {chain && (
         <chain.ui.WalletBar
           onNavigate={(hash) => {

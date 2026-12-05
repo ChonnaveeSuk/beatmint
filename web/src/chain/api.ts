@@ -48,11 +48,11 @@ async function failure(response: Response): Promise<Error & { code?: string }> {
 }
 
 /** Stores the level on the server and returns the token URI to mint with. */
-export async function uploadLevel(hash: string, title: string, beatmap: Beatmap, audio: { bytes: ArrayBuffer; type: string }): Promise<string> {
+export async function uploadLevel(hash: string, title: string, beatmap: Beatmap, audio: { bytes: ArrayBuffer; type: string }, prompt?: string): Promise<string> {
   const saved = await fetch(`/api/levels/${hash}/beatmap`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ title, beatmap }),
+    body: JSON.stringify({ title, prompt, beatmap }),
   })
   if (!saved.ok) throw await failure(saved)
   const { tokenUri } = (await saved.json()) as { tokenUri: string }
@@ -63,6 +63,8 @@ export async function uploadLevel(hash: string, title: string, beatmap: Beatmap,
 
 export interface LevelMetadata {
   name: string
+  /** The prompt the song was made from, when the creator's browser recorded one. */
+  prompt?: string | null
   attributes?: { trait_type: string; value: string | number }[]
 }
 
