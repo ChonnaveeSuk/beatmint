@@ -23,6 +23,10 @@ data/
 # benchmark songs (copyrighted audio, never commit)
 fixtures/dtx/
 
+# results of `just ai-smoke` and `just record-demo`
+fixtures/ai-smoke/
+fixtures/demo-video/
+
 # browser test artifacts
 .playwright-mcp/
 web/e2e/failure*.png

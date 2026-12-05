@@ -163,10 +163,9 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     done
     echo "e2e output kept in $logs"
 
-# Screenshots of the home and play screens at 1920x1080 and 390x844 into docs/screenshots/,
-# with frame timing of the play screen: just shots before, just shots after.
-# Starts its own local chain, server (:8797) and web app (:5183), so it runs beside `just preview`.
-shots label="after": build-wasm
+# A local chain, the server (MOCK_AI) on :8797 and the web app on :5183, then `command` in web/.
+# Runs beside `just preview`, but not beside `just e2e` or `just dev-local`: one anvil on :8545.
+_with-stack +command: build-wasm
     #!/usr/bin/env bash
     set -uo pipefail
     for port in 8545 8797 5183; do
@@ -183,14 +182,19 @@ shots label="after": build-wasm
     export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PORT=8797 PUBLIC_RPC_URL=/rpc MOCK_AI=1 TX_TYPE=auto WEB_DIR=
     export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)" RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
-    export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5183
+    export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5183 E2E_WEB_URL=http://localhost:5183
     setsid cargo run -q -p beatmint-server > target/tmp/shots-server.log 2>&1 &
     pids+=($!)
     setsid pnpm --filter web exec vite --port 5183 --strictPort > target/tmp/shots-web.log 2>&1 &
     pids+=($!)
     for attempt in $(seq 1 300); do curl -sf http://localhost:5183/api/config >/dev/null 2>&1 && break; sleep 1; done
     curl -sf http://localhost:5183/api/config >/dev/null || { tail -20 target/tmp/shots-server.log target/tmp/shots-web.log; exit 1; }
-    cd web && SHOT_LABEL="{{label}}" E2E_WEB_URL=http://localhost:5183 node e2e/shots.mjs
+    cd web && {{command}}
+
+# Screenshots of the home and play screens at 1920x1080 and 390x844 into docs/screenshots/,
+# with frame timing of the play screen: just shots before, just shots after.
+# Starts its own local chain, server (:8797) and web app (:5183), so it runs beside `just preview`.
+shots label="after": (_with-stack "SHOT_LABEL=" + label + " node e2e/shots.mjs")
 
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
@@ -304,6 +308,22 @@ tunnel mode="env": build-release
 # relayer about 0.0054 tKUB. E2E_SERVER_URL points it at another server.
 relayer-smoke:
     cd web && node e2e/relayer-smoke.mjs
+
+# Which AI keys are set in .env (names only). Calls nothing.
+ai-check:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- check
+
+# The real AI services, one at a time and timed: Claude rewrites a prompt, ElevenLabs Music
+# composes 45 s, ElevenLabs reads a Thai line; then the engine charts the song. Results go to
+# fixtures/ai-smoke/ (not committed). Costs about $0.13 a run. A missing key skips its step.
+#   just ai-smoke                      just ai-smoke "หมอลำ EDM งานวัด"
+ai-smoke *prompt:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke {{ if prompt == "" { "" } else { quote(prompt) } }}
+
+# The four backup levels for the stage (web/public/fallback/ + manifest.json), made by the
+# real services: about $0.50 for all four. Songs already there are kept; `--force` remakes them.
+make-fallbacks *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- fallbacks {{args}}
 
 # One whole round on KUB testnet with the contracts and keys in .env: mint a level (mock AI),
 # a guest pays, plays and submits through the relayer, the round closes after its minimum
