@@ -48,7 +48,8 @@
 - [ ] เล่นเพลงตัวอย่างระดับ EASY หนึ่งรอบ หน้า Result ควรได้ค่าเฉลี่ยไม่เกิน ±10 ms ถ้าเกิน กดปุ่ม "ปรับ offset" แล้วเล่นซ้ำ
 - [ ] ทุกครั้งที่เปลี่ยนอุปกรณ์เสียง ต้อง calibrate ใหม่ (ค่าเก็บในเบราว์เซอร์นั้นเครื่องนั้น)
 
-### Chain ⏳ (contract อยู่บน testnet แล้ว; บน testnet ทดสอบแค่อ่านค่า, faucet และ relayer ตั้งค่า guest หนึ่งครั้ง ส่วน mint / จ่าย / ส่งคะแนน / ปิดรอบ ทดสอบบน anvil เท่านั้น)
+### Chain (รอบเต็มผ่าน guest ทดสอบบน testnet แล้ว 5 ธ.ค. ด้วย `just testnet-e2e`; ⏳ ผ่าน MetaMask ยังไม่ได้ทดสอบ ดู `docs/TESTNET_METAMASK.md`)
+- [ ] `just testnet-e2e` ผ่าน (ใช้ tKUB ประมาณ 0.014 จาก deployer และ 0.02 จาก relayer และเพิ่มด่านทดสอบหนึ่งด่าน อย่ารันกับชุด contract ของวันงานหลัง deploy ใหม่ ถ้าไม่อยากให้มีด่านทดสอบ)
 - [ ] RPC ตอบ: `cast chain-id --rpc-url https://rpc-testnet.bitkubchain.io` ได้ `25925`
 - [ ] wallet อยู่บน network KUB Testnet และเห็นยอด tKUB / USDT
 - [ ] แถบ wallet ไม่ขึ้นคำเตือน "ผิด network" และท้ายหน้าแสดง `chain 25925`
@@ -69,13 +70,11 @@
 
 Deploy เมื่อ 5 ธ.ค. 2026 ด้วย legacy transaction ที่ gas 30 gwei ใช้ gas รวม 4,416,160 (0.1325 tKUB) ทั้งสามตัว verify บน KubScan แล้ว (solc 0.8.39, evm paris, optimizer 200)
 
-| Contract | Address | Transaction ที่ deploy |
-|---|---|---|
-| MockUSDT | [`0x32db998a6c626B9236ee136fE144093D7e432CCA`](https://testnet.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA) | [`0x91b62462…48d7`](https://testnet.kubscan.com/tx/0x91b6246221f902b8105e1df1803728bbc4d1c1774128877998cae6b8034748d7) |
-| LevelNFT | [`0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3`](https://testnet.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3) | [`0x70408994…4c41`](https://testnet.kubscan.com/tx/0x70408994ed0319d26aca563fadd9126ee85172b5e91e62b7b180b16d92d84c41) |
-| ArcadeVault | [`0x47d79E3A7181146599E0aA9AC9913D68f8eC6355`](https://testnet.kubscan.com/address/0x47d79E3A7181146599E0aA9AC9913D68f8eC6355) | [`0x16daede6…3842`](https://testnet.kubscan.com/tx/0x16daede6df188db3be81ef5758b806030c7cd0333011a3c6e54653bf6a063842) |
+Address และ transaction ของชุดที่ใช้อยู่และชุดก่อนหน้าอยู่ใน [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md) (`just redeploy-fresh confirm` อัปเดตไฟล์นั้นและ `.env` ให้เอง) ชุดปัจจุบัน: MockUSDT `0x32db…2CCA`, LevelNFT `0x647A…4Ac3`, ArcadeVault `0x47d7…6355`
 
-ค่าที่อ่านกลับจาก ArcadeVault: owner `0x5a6baDAF2E10a195020D99F46FCD3510bE73fdd5` (deployer), scoreSigner `0xe1948E84640Ddd3C339a88653501b87E9E0fE1D5`, playFee 1 USDT, minRoundDuration 60 วินาที, แบ่งผู้สร้าง 70% ค่า playFee และ minRoundDuration แก้ไม่ได้หลัง deploy ถ้าจะเปลี่ยนต้อง deploy ArcadeVault ใหม่ (ลบบรรทัด `ARCADE_VAULT_ADDRESS` ใน `.env` แล้วรัน `just deploy` จะใช้ MockUSDT และ LevelNFT เดิม)
+ค่าที่อ่านกลับจาก ArcadeVault: owner `0x5a6baDAF2E10a195020D99F46FCD3510bE73fdd5` (deployer), scoreSigner `0xe1948E84640Ddd3C339a88653501b87E9E0fE1D5`, playFee 1 USDT, minRoundDuration 60 วินาที, แบ่งผู้สร้าง 70% ค่า playFee และ minRoundDuration แก้ไม่ได้หลัง deploy ถ้าจะเปลี่ยนต้อง deploy ใหม่: `just redeploy-fresh confirm` (ทั้งสามตัว เริ่มจากด่าน #1) หรือเว้นค่า `ARCADE_VAULT_ADDRESS=` ใน `.env` ให้ว่างแล้วรัน `just deploy` (ใช้ MockUSDT และ LevelNFT เดิม)
+
+**ก่อนวันงาน**: ชุดปัจจุบันมีด่าน #1 เป็นด่านทดสอบที่ token URI ชี้ `localhost` เมื่อมีโดเมนถาวรแล้วให้รัน `just redeploy-fresh` (จำลอง) แล้ว `just redeploy-fresh confirm` ใช้ประมาณ 0.16 tKUB จาก deployer แล้วใส่ address ใหม่ใน `/etc/beatmint/env` บน server ด้วย
 
 Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด tKUB ของทุก wallet ด้วย `just balances`
 
@@ -87,8 +86,21 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 1. `cast wallet new` สร้าง wallet ใหม่สำหรับ relayer โดยเฉพาะ ห้ามใช้ wallet ที่ deploy หรือ SCORE_SIGNER
 2. ใส่ private key ใน `.env` ที่ `RELAYER_PRIVATE_KEY=` แล้วขอ tKUB จาก faucet ให้ address นั้น
 3. เปิด server แล้วดูบรรทัด `guest play is on · relayer 0x…` และ `/api/relayer` ต้องตอบยอด tKUB
-4. หนึ่งคนเล่นหนึ่งรอบใช้ 4 transaction ครั้งแรก (faucet, permit, จ่าย, ส่งคะแนน) และ 2 ครั้งถัดไป ที่วัดได้จริงบน testnet (5 ธ.ค., gas 30 gwei): faucet + permit รวม 0.0054 tKUB ต่อ guest ใหม่หนึ่งคน ส่วนการจ่ายและส่งคะแนนยังไม่ได้วัดบน testnet ให้เล่นจริงหนึ่งรอบก่อนแล้วคูณจำนวนคน
-   ตรวจซ้ำได้ด้วย `just relayer-smoke` ขณะ server เปิดอยู่ (ใช้ tKUB ของ relayer ประมาณ 0.0054 ต่อครั้ง)
+4. ค่า gas ที่ relayer จ่าย วัดบน testnet 5 ธ.ค. (relayer ส่งที่ 36 gwei คือราคาที่ RPC รายงาน 30 gwei บวก 20%):
+
+   | Transaction | Gas | tKUB |
+   |---|---|---|
+   | faucet + permit (ครั้งแรกของ guest) | 148,733 | 0.0054 |
+   | จ่ายค่าเล่น (คนแรกของรอบ 215,458; คนถัดไป 126,900) | 126,900–215,458 | 0.0046–0.0078 |
+   | ส่งคะแนน (ขึ้นกับว่าแทรกอันดับไหน; สูงสุดเมื่อขึ้นอันดับ 1 ของ leaderboard ที่เต็ม 10 คน ค่าช่วงบนวัดบน anvil) | 114,659–220,561 | 0.0041–0.0079 |
+   | รับรางวัล (รอบละครั้ง) | 48,017 | 0.0017 |
+
+   คิดแบบแพงสุด: guest ใหม่เล่นรอบแรก 0.0179 tKUB, เล่นซ้ำรอบละ 0.0125 tKUB
+   - 50 คน คนละ 1 รอบ: ไม่เกิน 0.90 tKUB
+   - 50 คน คนละ 2 รอบ: ไม่เกิน 1.52 tKUB
+   - 50 คน คนละ 3 รอบ: ไม่เกิน 2.15 tKUB
+   หลังการทดสอบ relayer เหลือ 1.975 tKUB: พอสำหรับ 50 คนคนละ 2 รอบ แต่จะต่ำกว่าเส้นเตือน 0.5 tKUB ไม่พอสำหรับคนละ 3 รอบ ให้เติมเป็น 3 tKUB ขึ้นไปก่อนวันงานถ้าจะให้เล่นซ้ำ และดูยอดด้วย `just balances`
+   ตรวจ relayer อย่างเดียวโดยไม่ต้องมีด่าน: `just relayer-smoke` ขณะ server เปิดอยู่ (0.0054 tKUB ต่อครั้ง)
 5. ค่าจำกัดเริ่มต้น: 8 transaction ต่อ guest ต่อนาที, 600 รวมทั้งห้อง (`RELAYER_MAX_TX_PER_MINUTE`, `RELAYER_MAX_TX_PER_MINUTE_TOTAL`)
 
 ### เปิดให้มือถือเข้า
@@ -169,7 +181,7 @@ SCORE_SIGNER คือ key ที่ server ใช้เซ็นรับรอ
 - ยังไม่มีคนจริงทดสอบเล่น ค่า timing ทั้งหมดมาจากการทดสอบอัตโนมัติ
 - WebGPU ยังไม่เคยรันจริง (เครื่องทดสอบไม่มี GPU adapter) มีแต่ WebGL ที่ทดสอบแล้ว
 - เวลาของการกดปุ่มอ่านจากนาฬิกาเสียง ซึ่งขยับเป็นขั้น บน Windows บางเครื่องขั้นละ 10 ms ดูค่า `clock step` ใน debug ตัวเลือก "นาฬิกาละเอียด" มี unit test แต่ยังไม่เคยทดสอบกับอุปกรณ์เสียงจริง
-- บน KUB testnet ทดสอบแล้วเฉพาะ: deploy, อ่านค่า contract, faucet ของ MockUSDT และ relayer ตั้งค่า guest หนึ่งครั้ง ยังไม่เคย mint ด่าน, จ่ายเพื่อเล่น, ส่งคะแนน, ปิดรอบ หรือรับรางวัลบน testnet และยังไม่เคยใช้ wallet จริง (MetaMask)
+- บน KUB testnet ทดสอบแล้ว: deploy, verify, และรอบเต็มผ่าน guest หนึ่งคน (mint, จ่าย, ส่งคะแนน, ปิดรอบ, รับรางวัล, ถอนรายได้) ด้วยบอตที่ส่งผลการกดเข้า API ตรงๆ ไม่ผ่านหน้าเว็บ ยังไม่เคยทดสอบบน testnet: หน้าเว็บในเบราว์เซอร์, wallet จริง (MetaMask), ผู้เล่นหลายคนพร้อมกัน และ leaderboard ที่เต็ม 10 คน (สองอย่างหลังทดสอบบน anvil)
 - server ตรวจจับ AUTO PLAY ได้ แต่บอตที่ใส่ความคลาดเคลื่อนแบบคนยังผ่านได้
 - service worker ทำงานเฉพาะ build จริง (`just preview`) ไม่ทำงานใน `just dev`
 - ตอน offline เล่นได้เฉพาะเพลงตัวอย่างและด่านสำรอง ส่วน mint / pay / leaderboard ต้องมีเน็ตและ server
