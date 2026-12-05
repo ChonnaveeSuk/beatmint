@@ -4,6 +4,7 @@
 // Run with `just e2e`, which starts anvil, the server and the web app first.
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
+import { createPublicClient, http, parseAbi } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 
 const WEB = process.env.E2E_WEB_URL ?? 'http://localhost:5173'
@@ -12,6 +13,10 @@ const CREATOR = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
 const PLAYER = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
 const EXPECT_TX_TYPE = process.env.TX_TYPE === 'legacy' ? '0x0' : '0x2'
 const PROMPT = 'synthwave night drive fast'
+// The wallet bot skips every n-th note. 11 by default; 2 makes the guest win, to walk that path.
+const WALLET_SKIP = Number(process.env.E2E_WALLET_SKIP ?? 11)
+const BOARD_ABI = parseAbi(['struct Entry { address player; uint256 score; }', 'function leaderboard(uint256 levelId, uint256 round) view returns (Entry[])'])
+const chainClient = createPublicClient({ transport: http(RPC) })
 
 const steps = []
 function check(name, condition, detail = '') {
@@ -174,7 +179,6 @@ try {
   await button(guestPage, 'PAY TO PLAY').click()
   await guestPage.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
   check('guest can pay again with a fresh signature', (await usdtBalance(usdt, guest)) === 98_000_000n)
-  await guestContext.close()
 
   // ---- wallet player
   await switchAccount(PLAYER)
@@ -188,8 +192,10 @@ try {
     wide: document.querySelector('.play')?.classList.contains('play-wide'),
   }))
   check('the play screen names the prompt, the creator and the NFT', side.prompt.includes(PROMPT) && side.creator.includes(`NFT #${levelId}`) && side.creator.toLowerCase().includes(CREATOR.slice(0, 6).toLowerCase()), JSON.stringify(side))
-  const shown = await playRun(page, hash, 11)
-  check('wallet player paid and scored higher than the guest', shown > guestShown, `${shown} vs ${guestShown}`)
+  const shown = await playRun(page, hash, WALLET_SKIP)
+  // Which bot scores more depends on how busy this machine is, so nothing below assumes it:
+  // the chain's own leaderboard says who leads.
+  check('wallet player paid and played', shown > 0, `score ${shown}`)
   const line = await page.locator('[data-testid=commentary]').textContent({ timeout: 10_000 })
   check('the result has a line of commentary naming the level', line.includes(PROMPT), line)
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15_000 }), button(page, 'บันทึกการ์ดผล').click()])
@@ -205,9 +211,22 @@ try {
 
   await button(page, 'กลับไปหน้าด่าน').click()
   await page.locator('.board li').first().waitFor()
-  const top = await page.locator('.board li').first().innerText()
-  check('leaderboard shows the wallet player first', top.includes(String(shown)) && top.includes(PLAYER.slice(0, 6)), top.replace(/\n/g, ' '))
-  check('leaderboard has both players', (await page.locator('.board li').count()) === 2)
+  const board = await chainClient.readContract({ address: vault, abi: BOARD_ABI, functionName: 'leaderboard', args: [BigInt(levelId), 0n] })
+  const onChain = board.map((entry) => `${entry.player.toLowerCase()}=${entry.score}`)
+  const signedScores = { [guest.toLowerCase()]: guestSigned, [PLAYER.toLowerCase()]: signed }
+  check(
+    'the chain holds exactly the two scores the server signed, best first',
+    board.length === 2 && board.every((entry) => Number(entry.score) === signedScores[entry.player.toLowerCase()]) && board[0].score >= board[1].score && board[0].player !== board[1].player,
+    onChain.join(' '),
+  )
+  const rows = await page.locator('.board li').allInnerTexts()
+  check(
+    'the leaderboard on screen lists the same players and scores in the chain\'s order',
+    rows.length === 2 && rows.every((row, index) => row.includes(String(board[index].score)) && row.toLowerCase().includes(board[index].player.slice(0, 6).toLowerCase())),
+    `${rows.map((row) => row.replace(/\n/g, ' ')).join(' / ')} vs ${onChain.join(' ')}`,
+  )
+  const guestWon = board[0].player.toLowerCase() === guest.toLowerCase()
+  console.log(`      winner: ${guestWon ? 'guest' : 'wallet player'} (${onChain.join(' ')})`)
   check('player cannot close the round', (await button(page, 'ปิดรอบ').count()) === 0)
 
   await switchAccount(CREATOR)
@@ -223,10 +242,21 @@ try {
   check('creator is not offered the prize', (await button(page, 'รับรางวัล').count()) === 0)
 
   await switchAccount(PLAYER)
-  await button(page, 'รับรางวัล').click()
-  await txDone(page, '.level-page', 'รับรางวัล')
+  const guestBeforeClaim = await usdtBalance(usdt, guest)
+  await guestPage.goto(`${WEB}/#/level/${levelId}`)
+  await guestPage.reload()
+  await guestPage.locator('.level-page').waitFor({ timeout: 30_000 })
+  const [winnerPage, loserPage] = guestWon ? [guestPage, page] : [page, guestPage]
+  await button(winnerPage, 'รับรางวัล').waitFor({ timeout: 30_000 })
+  check('only the winner is offered the prize', (await button(loserPage, 'รับรางวัล').count()) === 0)
+  await button(winnerPage, 'รับรางวัล').click()
+  await txDone(winnerPage, '.level-page', 'รับรางวัล')
+  await page.reload()
+  await button(page, 'ใช้ wallet ทดสอบ').click()
   await page.locator('[data-testid=last-round]', { hasText: 'รับรางวัลแล้ว' }).waitFor()
   check('winner claimed the prize', true)
+  const guestGain = (await usdtBalance(usdt, guest)) - guestBeforeClaim
+  await guestContext.close()
 
   await switchAccount(CREATOR)
   await button(page, 'ผู้สร้าง').click()
@@ -239,7 +269,8 @@ try {
   const after = { creator: await usdtBalance(usdt, CREATOR), player: await usdtBalance(usdt, PLAYER), vault: await usdtBalance(usdt, vault) }
   const creatorShare = (fee * 7000n) / 10000n
   check('creator gained 70% of three fees', after.creator - before.creator === 3n * creatorShare, `${after.creator - before.creator}`)
-  check('winner paid one fee and took the 30% pool of all three', after.player - before.player === 3n * (fee - creatorShare) - fee, `${after.player - before.player}`)
+  const pool = 3n * (fee - creatorShare)
+  check('the winner took the 30% pool of all three fees, the other player nothing', guestGain === (guestWon ? pool : 0n) && after.player - before.player === (guestWon ? 0n : pool) - fee, `guest ${guestGain}, wallet player ${after.player - before.player}`)
   check('nothing is left in the vault', after.vault === before.vault, `${after.vault}`)
 
   const lastBlock = Number(await rpc('eth_blockNumber'))
@@ -259,7 +290,9 @@ try {
     }
   }
   check(`wallet transactions were type ${EXPECT_TX_TYPE}, relayed ones legacy, all with head-room over the base fee`, true)
-  check('the relayer sent exactly five transactions, all to our contracts', relayed === 5, String(relayed))
+  // Five for the guest who set up, paid, scored and paid again; one more if the guest claims.
+  const expectedRelayed = guestWon ? 6 : 5
+  check(`the relayer sent exactly ${expectedRelayed} transactions, all to our contracts`, relayed === expectedRelayed, String(relayed))
 
   // ---- a first-time visitor on the home screen: "play now", the calibration offer, the hint
   const newcomerContext = await browser.newContext({ viewport: { width: 1280, height: 720 } })
