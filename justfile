@@ -271,6 +271,32 @@ tunnel mode="env": build-release
 relayer-smoke:
     cd web && node e2e/relayer-smoke.mjs
 
+# One whole round on KUB testnet with the contracts and keys in .env: mint a level (mock AI),
+# a guest pays, plays and submits through the relayer, the round closes after its minimum
+# time, the prize is claimed and the creator withdraws. Prints gas, cost and time per step.
+# Spends real tKUB (about 0.02 from the deployer, 0.02 from the relayer) and leaves one test
+# level on the chain. TESTNET_PLAYERS=3 just testnet-e2e sends more guests. Needs port 8787.
+testnet-e2e: build-wasm
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for name in MOCK_USDT_ADDRESS LEVEL_NFT_ADDRESS ARCADE_VAULT_ADDRESS DEPLOYER_PRIVATE_KEY SCORE_SIGNER_PRIVATE_KEY RELAYER_PRIVATE_KEY; do
+        [ -n "${!name:-}" ] || { echo "$name is not set in .env"; exit 1; }
+    done
+    if (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null; then echo "port 8787 is in use; stop whatever is running there first"; exit 1; fi
+    cargo build --release -q -p beatmint-server || exit 1
+    logs="target/tmp/testnet-e2e/$(date +%Y%m%d-%H%M%S)"; mkdir -p "$logs"
+    # The token URI of this test level points at this computer; that is accepted on purpose.
+    PORT=8787 PUBLIC_BASE_URL=http://localhost:8787 WEB_DIR= PUBLIC_RPC_URL= ALLOW_TEMPORARY_TOKEN_URI=1 \
+        MOCK_AI=1 MOCK_AI_DELAY_MS=0 MOCK_AI_COMPOSE_DELAY_MS=0 DATA_DIR="${DATA_DIR:-./data}" \
+        target/release/beatmint-server > "$logs/server.log" 2>&1 &
+    server=$!
+    trap 'kill $server 2>/dev/null' EXIT
+    for _ in $(seq 1 30); do curl -sf -m 2 http://localhost:8787/api/health >/dev/null && break; sleep 1; done
+    (cd web && E2E_SERVER_URL=http://localhost:8787 node e2e/testnet.mjs) 2>&1 | tee "$logs/run.log"
+    status=${PIPESTATUS[0]}
+    echo "log: $logs/run.log (server: $logs/server.log)"
+    exit $status
+
 # With `just tunnel local` running in another terminal: checks the public address in a headless
 # browser (HTTPS, offline cache, guest wallet, song progress, relayed play), then sends
 # 10 guests through it. First run: `pnpm --filter web exec playwright install chromium`.
