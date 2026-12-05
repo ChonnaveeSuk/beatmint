@@ -45,6 +45,8 @@ interface Props {
   onSettings: (change: Partial<Settings>) => void
   /** Chain actions for the current level (mint), when a chain is configured. */
   chainSlot?: ReactNode
+  /** True when levels can be minted and played for money: the hero says what that means. */
+  onchain?: boolean
 }
 
 export function Home(props: Props) {
@@ -71,6 +73,11 @@ export function Home(props: Props) {
         <h2 id="hero-line" className="hero-line">
           พิมพ์เพลงที่อยากฟัง <b>AI แต่งให้</b> แล้วกลายเป็น<b>ด่านเกมกดจังหวะ</b>ที่เล่นได้ทันที
         </h2>
+        {props.onchain && (
+          <p className="hero-chain">
+            <span className="nft-tag">NFT</span> ด่านที่ mint เป็นของคุณบน KUB Chain มีคนจ่ายเล่นเมื่อไร คุณได้ 70%
+          </p>
+        )}
         {props.onPrompt && (
           <form
             className="hero-prompt"

@@ -1720,6 +1720,22 @@ html.playing body {
   font-weight: 700;
 }
 
+.hero-chain {
+  margin: -6px 0 18px;
+  font-size: clamp(15px, 2.6vw, 18px);
+  line-height: 1.6;
+  color: var(--dim);
+}
+
+.hero-chain .nft-tag {
+  display: inline-block;
+  margin-right: 8px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 6px 8px 5px;
+  vertical-align: 2px;
+}
+
 .hero-prompt {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
