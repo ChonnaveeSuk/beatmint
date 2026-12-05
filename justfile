@@ -96,12 +96,14 @@ dev-local: build-wasm
     #!/usr/bin/env bash
     set -euo pipefail
     trap 'kill 0' EXIT
-    export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PORT=8787
+    # DEV_SERVER_PORT / DEV_WEB_PORT move it off the usual ports (for running beside `just preview`).
+    web_port="${DEV_WEB_PORT:-5173}"
+    export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PORT="${DEV_SERVER_PORT:-8787}"
     export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
     # Anvil account 8 pays gas for guests.
     export RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
-    export DATA_DIR=./data/anvil PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-http://localhost:5173}"
+    export DATA_DIR=./data/anvil PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-http://localhost:$web_port}"
     export TX_TYPE="${TX_TYPE:-auto}"
     # Browsers reach anvil through the web server, so phones on the Wi-Fi can use it too.
     export PUBLIC_RPC_URL=/rpc
@@ -109,17 +111,20 @@ dev-local: build-wasm
     export MOCK_AI="${MOCK_AI:-1}"
     cargo run -p beatmint-server &
     # BEATMINT_LAN=1 (set by `just party`) also listens on the network, not only on this machine.
-    pnpm --filter web exec vite --port 5173 --strictPort ${BEATMINT_LAN:+--host} &
+    pnpm --filter web exec vite --port "$web_port" --strictPort ${BEATMINT_LAN:+--host} &
     wait
 
 # Whole product in a headless browser on a fresh local chain: mint, pay, play, submit,
-# close round, claim, withdraw. Needs ports 8545, 8787 and 5173 free. First run:
+# close round, claim, withdraw. Needs ports 8545, 8787 and 5173 free (while `just preview` is
+# running: DEV_SERVER_PORT=8797 DEV_WEB_PORT=5183 just e2e). First run:
 # `pnpm --filter web exec playwright install chromium`. TX_TYPE=legacy just e2e tests legacy fees.
 e2e *scripts="flow.mjs mobile.mjs": build-wasm
     #!/usr/bin/env bash
     set -uo pipefail
     mkdir -p target/tmp
-    for port in 8545 8787 5173; do
+    export DEV_SERVER_PORT="${DEV_SERVER_PORT:-8787}" DEV_WEB_PORT="${DEV_WEB_PORT:-5173}"
+    export E2E_WEB_URL="http://localhost:$DEV_WEB_PORT" E2E_SERVER_URL="http://localhost:$DEV_SERVER_PORT"
+    for port in 8545 "$DEV_SERVER_PORT" "$DEV_WEB_PORT"; do
         if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
             echo "port $port is in use; stop whatever is running there first"; exit 1
         fi
@@ -138,10 +143,10 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     setsid just dev-local > target/tmp/e2e-dev.log 2>&1 &
     pids+=($!)
     for attempt in $(seq 1 300); do
-        curl -sf http://localhost:5173/api/config >/dev/null 2>&1 && break
+        curl -sf "$E2E_WEB_URL/api/config" >/dev/null 2>&1 && break
         sleep 1
     done
-    curl -sf http://localhost:5173/api/config >/dev/null || { tail -20 target/tmp/e2e-dev.log; exit 1; }
+    curl -sf "$E2E_WEB_URL/api/config" >/dev/null || { tail -20 target/tmp/e2e-dev.log; exit 1; }
     # Every run keeps its output, so a failure that does not repeat can still be read afterwards.
     logs="$PWD/target/tmp/e2e-logs/$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$logs"
@@ -157,6 +162,35 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
         fi
     done
     echo "e2e output kept in $logs"
+
+# Screenshots of the home and play screens at 1920x1080 and 390x844 into docs/screenshots/,
+# with frame timing of the play screen: just shots before, just shots after.
+# Starts its own local chain, server (:8797) and web app (:5183), so it runs beside `just preview`.
+shots label="after": build-wasm
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for port in 8545 8797 5183; do
+        if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then echo "port $port is in use; stop whatever is running there first"; exit 1; fi
+    done
+    mkdir -p target/tmp
+    pids=()
+    cleanup() { for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null; done; }
+    trap cleanup EXIT
+    setsid just chain > target/tmp/shots-chain.log 2>&1 &
+    pids+=($!)
+    for attempt in $(seq 1 120); do grep -q "anvil is running" target/tmp/shots-chain.log 2>/dev/null && break; sleep 0.5; done
+    grep -q "anvil is running" target/tmp/shots-chain.log || { cat target/tmp/shots-chain.log; exit 1; }
+    export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PORT=8797 PUBLIC_RPC_URL=/rpc MOCK_AI=1 TX_TYPE=auto WEB_DIR=
+    export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
+    export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)" RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
+    export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5183
+    setsid cargo run -q -p beatmint-server > target/tmp/shots-server.log 2>&1 &
+    pids+=($!)
+    setsid pnpm --filter web exec vite --port 5183 --strictPort > target/tmp/shots-web.log 2>&1 &
+    pids+=($!)
+    for attempt in $(seq 1 300); do curl -sf http://localhost:5183/api/config >/dev/null 2>&1 && break; sleep 1; done
+    curl -sf http://localhost:5183/api/config >/dev/null || { tail -20 target/tmp/shots-server.log target/tmp/shots-web.log; exit 1; }
+    cd web && SHOT_LABEL="{{label}}" E2E_WEB_URL=http://localhost:5183 node e2e/shots.mjs
 
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.

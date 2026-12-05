@@ -1,0 +1,44 @@
+{
+  "1920x1080": {
+    "renderer": "canvas",
+    "frameInterval": {
+      "frames": 117,
+      "meanMs": 85.84,
+      "p50Ms": 83.3,
+      "p95Ms": 116.7,
+      "p99Ms": 166.6,
+      "maxMs": 183.4,
+      "fps": 11.6,
+      "over20Ms": 116
+    },
+    "gameCodePerFrame": {
+      "frames": 117,
+      "meanMs": 0.68,
+      "p50Ms": 0.6,
+      "p95Ms": 1.1,
+      "p99Ms": 4.3,
+      "maxMs": 7.8
+    }
+  },
+  "390x844": {
+    "renderer": "canvas",
+    "frameInterval": {
+      "frames": 97,
+      "meanMs": 103.51,
+      "p50Ms": 100,
+      "p95Ms": 133.4,
+      "p99Ms": 166.7,
+      "maxMs": 166.7,
+      "fps": 9.7,
+      "over20Ms": 96
+    },
+    "gameCodePerFrame": {
+      "frames": 97,
+      "meanMs": 0.45,
+      "p50Ms": 0.4,
+      "p95Ms": 0.9,
+      "p99Ms": 2.7,
+      "maxMs": 2.7
+    }
+  }
+}

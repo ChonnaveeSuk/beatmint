@@ -53,6 +53,17 @@ const switchAccount = async (address) => {
  * A stand-in player: presses each note with a human-like spread and skips every
  * `skipEvery`-th one. Returns the score shown on the result screen.
  */
+/**
+ * A browser that has never played is offered calibration before its first run. Skips the
+ * offer when it comes; returns whether it came.
+ */
+async function skipOffer(on) {
+  await on.waitForFunction(() => typeof window.__beatmintSongNow === 'function' || document.querySelector('.offer'), null, { timeout: 30_000 })
+  if (!(await on.locator('.offer').count())) return false
+  await button(on, 'ข้าม').click()
+  return true
+}
+
 async function playRun(on, beatmapHash, skipEvery) {
   await on.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
   if (process.env.E2E_SHOT_DIR) {
@@ -110,7 +121,7 @@ try {
   await page.locator('.guest-tag').waitFor()
   check('a visitor starts as a guest without doing anything', true)
   await page.locator('textarea[aria-label=prompt]').fill(PROMPT)
-  await button(page, 'แต่งเพลง').click()
+  await page.locator('.hero-prompt button[type=submit]').click()
   await page.locator('[data-stage=planning] .forge-active', { hasText: 'ตีความ prompt' }).waitFor({ timeout: 10_000 })
   const composing = page.locator('[data-stage=composing]')
   await composing.locator('.forge-active', { hasText: 'แต่งเพลง' }).waitFor({ timeout: 10_000 })
@@ -148,6 +159,7 @@ try {
   check('guest starts with no gas coin and no USDT', BigInt(await rpc('eth_getBalance', [guest, 'latest'])) === 0n && (await usdtBalance(usdt, guest)) === 0n)
   const relayerGasBefore = BigInt(await rpc('eth_getBalance', [relayer, 'latest']))
   await button(guestPage, 'PAY TO PLAY').click()
+  check('a first-time player is offered calibration before the first run and can skip it', await skipOffer(guestPage))
   const guestShown = await playRun(guestPage, hash, 3)
   check('guest was funded, paid through the relayer and played', guestShown > 0, `score ${guestShown}`)
   check('guest paid one fee out of the 100 USDT from the faucet', (await usdtBalance(usdt, guest)) === 99_000_000n)
@@ -160,7 +172,7 @@ try {
   check('leaderboard shows the guest with that score', guestRow.includes(String(guestShown)), guestRow.replace(/\n/g, ' '))
   // A second play needs no setup: one relayed transaction.
   await button(guestPage, 'PAY TO PLAY').click()
-  await guestPage.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
+  check('the calibration offer is made only once', !(await skipOffer(guestPage)))
   check('guest can pay again with a fresh signature', (await usdtBalance(usdt, guest)) === 98_000_000n)
   await guestContext.close()
 
@@ -168,6 +180,14 @@ try {
   await switchAccount(PLAYER)
   const fee = 1_000_000n
   await button(page, 'PAY TO PLAY').click()
+  await skipOffer(page)
+  await page.locator('.play .side-creator').waitFor({ state: 'attached', timeout: 30_000 })
+  const side = await page.evaluate(() => ({
+    prompt: document.querySelector('.side-prompt')?.textContent ?? '',
+    creator: document.querySelector('.side-creator')?.textContent ?? '',
+    wide: document.querySelector('.play')?.classList.contains('play-wide'),
+  }))
+  check('the play screen names the prompt, the creator and the NFT', side.prompt.includes(PROMPT) && side.creator.includes(`NFT #${levelId}`) && side.creator.toLowerCase().includes(CREATOR.slice(0, 6).toLowerCase()), JSON.stringify(side))
   const shown = await playRun(page, hash, 11)
   check('wallet player paid and scored higher than the guest', shown > guestShown, `${shown} vs ${guestShown}`)
   const line = await page.locator('[data-testid=commentary]').textContent({ timeout: 10_000 })

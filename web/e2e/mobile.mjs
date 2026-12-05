@@ -51,6 +51,9 @@ try {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   check('the level page fits a phone screen without sideways scrolling', overflow <= 0, `${overflow}px too wide`)
   await page.locator('button', { hasText: 'PAY TO PLAY' }).tap()
+  const offer = await page.locator('.offer-card').boundingBox({ timeout: 30_000 })
+  check('a first-time player on a phone is offered calibration, and it fits the screen', offer.x >= 0 && offer.x + offer.width <= 390 && offer.y >= 0 && offer.y + offer.height <= 844, JSON.stringify(offer))
+  await page.locator('button', { hasText: 'ข้าม' }).tap()
   await page.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
   check('a guest on a phone paid by tapping', true)
 
