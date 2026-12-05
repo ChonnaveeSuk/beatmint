@@ -333,6 +333,18 @@ deploy:
     cd contracts && forge script script/Deploy.s.sol --rpc-url {{rpc}} --broadcast --legacy --slow \
         --verify --verifier blockscout --verifier-url {{verifier_url}}
 
+# A new, empty set of all three contracts, so the demo starts from level #1.
+# `just redeploy-fresh` only simulates and prints the gas; `just redeploy-fresh confirm` deploys,
+# verifies, writes the three new addresses into .env and lists the set in docs/DEPLOYMENTS.md
+# (earlier sets stay listed there; contracts/broadcast keeps every run). Costs about 0.16 tKUB.
+redeploy-fresh mode="dry":
+    deploy/redeploy-fresh.sh {{mode}}
+
+# Sends tKUB from the deployer wallet to another address on KUB testnet, for example your
+# MetaMask wallet: just fund 0xYourAddress 0.2
+fund to amount="0.2":
+    cd web && node scripts/fund.mjs {{to}} {{amount}}
+
 # Simulate the deployment without sending transactions
 deploy-dry:
     cd contracts && forge script script/Deploy.s.sol --rpc-url {{rpc}} --legacy
