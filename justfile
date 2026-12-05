@@ -265,6 +265,12 @@ tunnel mode="env": build-release
     tail -n 0 -f target/tmp/tunnel-server.log &
     wait $!
 
+# With a server running (for example `just preview`): one new guest gets test USDT and an approval,
+# gas paid by the relayer. Works on any chain and needs no level; on testnet it costs the
+# relayer about 0.0054 tKUB. E2E_SERVER_URL points it at another server.
+relayer-smoke:
+    cd web && node e2e/relayer-smoke.mjs
+
 # With `just tunnel local` running in another terminal: checks the public address in a headless
 # browser (HTTPS, offline cache, guest wallet, song progress, relayed play), then sends
 # 10 guests through it. First run: `pnpm --filter web exec playwright install chromium`.
