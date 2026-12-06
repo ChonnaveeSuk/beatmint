@@ -192,6 +192,34 @@ async fn failed(what: &str, response: reqwest::Response) -> String {
     format!("{what}: HTTP {status}: {}", excerpt(&body))
 }
 
+/// Why no music came back. `refused` when the music service turned the request itself down.
+#[derive(Debug)]
+pub struct ComposeError {
+    pub refused: bool,
+    pub message: String,
+}
+
+impl std::fmt::Display for ComposeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for ComposeError {
+    fn from(message: String) -> ComposeError {
+        ComposeError {
+            refused: false,
+            message,
+        }
+    }
+}
+
+impl From<ComposeError> for String {
+    fn from(error: ComposeError) -> String {
+        error.message
+    }
+}
+
 #[derive(Deserialize)]
 struct PlanReply {
     music_prompt: String,
@@ -414,11 +442,11 @@ impl Providers {
     }
 
     /// ElevenLabs Music composes `SONG_MS` of instrumental music. Returns an MP3.
-    pub async fn compose(&self, music_prompt: &str) -> Result<Vec<u8>, String> {
+    pub async fn compose(&self, music_prompt: &str) -> Result<Vec<u8>, ComposeError> {
         let key = self
             .elevenlabs_key
             .as_ref()
-            .ok_or("ELEVENLABS_API_KEY is not set")?;
+            .ok_or("ELEVENLABS_API_KEY is not set".to_string())?;
         let response = self
             .http
             .post(format!(
@@ -436,10 +464,34 @@ impl Providers {
             .send()
             .await
             .map_err(|e| format!("ElevenLabs Music: {e}"))?;
+        let status = response.status().as_u16();
         if !response.status().is_success() {
-            return Err(failed("ElevenLabs Music", response).await);
+            return Err(ComposeError {
+                // The request itself was turned down, as opposed to the account or the service
+                // being in trouble: these are the two statuses an API uses for that.
+                refused: status == 400 || status == 422,
+                message: failed("ElevenLabs Music", response).await,
+            });
         }
-        audio("ElevenLabs Music", response).await
+        Ok(audio("ElevenLabs Music", response).await?)
+    }
+
+    /// The song for `plan`. A brief from the built-in rewrite quotes the player's own words;
+    /// if the music service refuses it, it is asked once more without them, and `plan` then
+    /// holds the brief that was really used.
+    pub async fn compose_for(&self, plan: &mut SongPlan, prompt: &str) -> Result<Vec<u8>, String> {
+        match self.compose(&plan.music_prompt).await {
+            Err(e) if e.refused && plan.fallback => {
+                let plain = ai::fallback_brief_without_the_request(prompt);
+                if plain == plan.music_prompt {
+                    return Err(e.message);
+                }
+                eprintln!("FALLBACK: asking for the music again without the player's words: {e}");
+                plan.music_prompt = plain;
+                Ok(self.compose(&plan.music_prompt).await?)
+            }
+            made => Ok(made?),
+        }
     }
 
     /// ElevenLabs reads `text` (Thai) aloud in the configured voice. Returns an MP3.
@@ -680,11 +732,14 @@ mod tests {
                 .compose("short")
                 .await
                 .unwrap_err()
+                .message
                 .contains("only 10 bytes")
         );
         let mut other = Providers::at(&url);
         other.music_model = "music_v1".into();
         let error = other.compose("anything").await.unwrap_err();
+        assert!(error.refused);
+        let error = error.message;
         assert!(
             error.contains("HTTP 422") && !error.contains('\n'),
             "{error}"

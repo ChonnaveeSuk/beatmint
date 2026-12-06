@@ -295,6 +295,25 @@ const MOODS: [(&[&str], &str); 14] = [
 /// and a mood it knows, in Thai or English, and a brief for the music service is put together
 /// from those. Plain, but the music service still gets a detailed English brief.
 pub fn fallback_plan(prompt: &str) -> SongPlan {
+    let (music_prompt, bpm, difficulty) = fallback_brief(prompt, true);
+    SongPlan {
+        id: song_id(prompt),
+        title: prompt.chars().take(40).collect(),
+        difficulty,
+        music_prompt,
+        bpm,
+        mock: false,
+        fallback: true,
+    }
+}
+
+/// The same brief without the player's own words, for a second try when the music service
+/// refuses the first: nobody has checked those words, and they may name an artist or a song.
+pub fn fallback_brief_without_the_request(prompt: &str) -> String {
+    fallback_brief(prompt, false).0
+}
+
+fn fallback_brief(prompt: &str, quote_the_request: bool) -> (String, u32, Difficulty) {
     let style = STYLES.iter().find(|style| mentions(prompt, style.words));
     let fast = mentions(prompt, &["fast", "เร็ว", "ซิ่ง", "มันส์", "เดือด", "รัว"]);
     let slow = mentions(
@@ -333,16 +352,10 @@ pub fn fallback_plan(prompt: &str) -> SongPlan {
          lead melody, so the rhythm is easy to follow. Starts right away with no long intro. \
          No vocals.",
     );
-    music_prompt.push_str(&format!(" The listener asked for: \"{prompt}\"."));
-    SongPlan {
-        id: song_id(prompt),
-        title: prompt.chars().take(40).collect(),
-        difficulty,
-        music_prompt,
-        bpm,
-        mock: false,
-        fallback: true,
+    if quote_the_request {
+        music_prompt.push_str(&format!(" The listener asked for: \"{prompt}\"."));
     }
+    (music_prompt, bpm, difficulty)
 }
 
 /// The announcer's lines when the language model cannot write them. No numbers and no names,
@@ -553,6 +566,16 @@ mod fallback_tests {
         );
         assert!(plan.music_prompt.contains("เพลงของแมวส้ม"));
         assert!((60..=200).contains(&plan.bpm));
+    }
+
+    #[test]
+    fn the_second_brief_leaves_only_the_players_words_out() {
+        let prompt = "synthwave แบบวงดังวงหนึ่ง เร็ว";
+        let full = fallback_plan(prompt).music_prompt;
+        let plain = fallback_brief_without_the_request(prompt);
+        assert!(full.starts_with(&plain), "{plain}");
+        assert!(!plain.contains("วงดัง") && !plain.contains("listener asked"));
+        assert!(plain.contains("synthwave") && plain.ends_with("No vocals."));
     }
 
     #[test]

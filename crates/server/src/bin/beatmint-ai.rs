@@ -202,7 +202,7 @@ async fn smoke(
         println!("    skipped ({why_not})");
         format!("skipped · {why_not}")
     };
-    let plan = plan.unwrap_or_else(|| {
+    let mut plan = plan.unwrap_or_else(|| {
         let plan = ai::fallback_plan(prompt);
         println!("    using the built-in rewrite instead, as the server would:");
         println!("        {}", plan.music_prompt);
@@ -224,8 +224,20 @@ async fn smoke(
     let mut engine = "skipped · there is no song to chart".to_string();
     let music = if providers.can_compose() {
         let started = Instant::now();
-        match providers.compose(&plan.music_prompt).await {
+        let asked_for = plan.music_prompt.clone();
+        match providers.compose_for(&mut plan, prompt).await {
             Ok(song) => {
+                if plan.music_prompt != asked_for {
+                    println!(
+                        "    the first brief was refused; made from the one without the prompt's own words"
+                    );
+                    report["plan"] = json!(plan);
+                    report["musicRetried"] = json!(true);
+                    write(
+                        &out.join("plan.json"),
+                        &serde_json::to_vec_pretty(&plan).unwrap(),
+                    )?;
+                }
                 let took = seconds(started);
                 let path = out.join("song.mp3");
                 write(&path, &song)?;
@@ -390,9 +402,9 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
             println!("    already there ({file}); --force makes it again");
             continue;
         }
-        let plan = plan_for(providers, prompt).await;
+        let mut plan = plan_for(providers, prompt).await;
         let started = Instant::now();
-        let song = providers.compose(&plan.music_prompt).await?;
+        let song = providers.compose_for(&mut plan, prompt).await?;
         write(&path, &song)?;
         let chart = chart(&path, plan.difficulty)?;
         println!(

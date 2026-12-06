@@ -723,6 +723,8 @@ async fn fake_services(music_status: u16) -> String {
 /// Stand-ins for Claude and ElevenLabs. `claude_status` other than 200 is a Claude that
 /// refuses every request, the way an account without credit does. The music that comes back
 /// carries the brief it was asked for, so a test can see what reached the music service.
+/// `music_status` 422 is a music service that refuses any brief quoting the player's words
+/// and accepts the rest; any other status is its answer to everything.
 async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
     use axum::routing::post;
     let plan = json!({ "music_prompt": "Instrumental synthwave, 150 BPM, punchy drums", "title": "Night Drive", "bpm": 150, "difficulty": "normal" });
@@ -766,7 +768,15 @@ async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
                 let mut mp3 = b"ID3".to_vec();
                 mp3.extend_from_slice(body["prompt"].as_str().unwrap_or("").as_bytes());
                 mp3.resize(5000, 0);
-                (StatusCode::from_u16(music_status).unwrap(), mp3)
+                let quotes = body["prompt"]
+                    .as_str()
+                    .is_some_and(|p| p.contains("listener asked for"));
+                let status = if music_status == 422 && !quotes {
+                    200
+                } else {
+                    music_status
+                };
+                (StatusCode::from_u16(status).unwrap(), mp3)
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -828,6 +838,46 @@ async fn without_claude_the_level_is_still_made_from_the_built_in_rewrite() {
     let (status, mp3) = h.get(stream[2].1["audioUrl"].as_str().unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(&mp3[3..3 + brief.len()], brief.as_bytes());
+}
+
+#[tokio::test]
+async fn a_refused_fallback_brief_is_tried_once_more_without_the_players_words() {
+    let mut h = Harness::build(false, false);
+    let services = fake_services_with(400, 422).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let prompt = "synthwave แบบวงดังวงหนึ่ง เร็ว";
+    let (_, stream) = make_song(&h, prompt).await;
+    let done = stream.last().unwrap();
+    assert_eq!(done.0, "done", "{:?}", done.1);
+    // The plan that is kept holds the brief that really made the song.
+    let brief = done.1["plan"]["musicPrompt"].as_str().unwrap();
+    assert!(
+        brief.starts_with("Instrumental synthwave") && !brief.contains("วงดัง"),
+        "{brief}"
+    );
+    let (_, mp3) = h.get(done.1["audioUrl"].as_str().unwrap()).await;
+    assert_eq!(&mp3[3..3 + brief.len()], brief.as_bytes());
+    let (_, again) = make_song(&h, prompt).await;
+    assert_eq!(again[0].1["plan"]["musicPrompt"], brief);
+}
+
+#[tokio::test]
+async fn a_refused_brief_from_claude_is_not_rewritten_and_other_failures_are_not_retried() {
+    // Claude's own brief refused: nothing to cut, so the level fails as before.
+    let mut h = Harness::build(false, false);
+    let services = fake_services_with(200, 400).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(stream.last().unwrap().0, "failed");
+    // A music service that is down is not a refusal: one try, then failed.
+    let mut h = Harness::build(false, false);
+    let services = fake_services_with(400, 500).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(stream.last().unwrap().0, "failed");
 }
 
 #[tokio::test]

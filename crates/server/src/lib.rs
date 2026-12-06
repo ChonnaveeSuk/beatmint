@@ -731,7 +731,7 @@ async fn post_song(
         let live = (!state.config.mock_ai)
             .then_some(state.providers.as_ref())
             .flatten();
-        let plan = match live {
+        let mut plan = match live {
             // Without Claude (no credit, an outage, too slow) the level is still made: the
             // built-in rewrite of the prompt goes to the music service instead.
             Some(providers) => {
@@ -754,7 +754,7 @@ async fn post_song(
             return;
         }
         let song = match live {
-            Some(providers) => providers.compose(&plan.music_prompt).await,
+            Some(providers) => providers.compose_for(&mut plan, &prompt).await,
             None => {
                 tokio::time::sleep(Duration::from_millis(state.config.mock_ai_compose_delay_ms))
                     .await;
