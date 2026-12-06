@@ -364,6 +364,7 @@ impl Providers {
             music_prompt,
             bpm: plan.bpm.clamp(60, 200) as u32,
             mock: false,
+            fallback: false,
         })
     }
 

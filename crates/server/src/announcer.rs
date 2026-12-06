@@ -4,6 +4,9 @@
 //! variants each, and kept on disk. After that every request is answered from the store, so
 //! the whole feature costs at most `Moment::ALL.len() * VARIANTS` lines and voices however
 //! many people play. `beatmint-ai commentary` makes them all ahead of time.
+//!
+//! When Claude cannot be used, the built-in line for the slot is stored and voiced instead.
+//! It stays until `beatmint-ai commentary --force` writes the lines again.
 
 use crate::providers::{Moment, Providers};
 use crate::store::Store;
@@ -62,6 +65,11 @@ pub struct Announcer {
 }
 
 impl Announcer {
+    /// The line used for `slot` when Claude cannot write one.
+    pub fn built_in(slot: Slot) -> &'static str {
+        crate::ai::canned_line(slot.moment, slot.variant)
+    }
+
     /// The stored line for `slot`, written now if there is none yet.
     pub async fn line(
         &self,
@@ -85,7 +93,15 @@ impl Announcer {
                 earlier.push(text);
             }
         }
-        let text = providers.commentary_line(slot.moment, &earlier).await?;
+        // Without Claude the built-in line takes the slot, so it still gets a voice and the
+        // next request does not wait for a model that is not answering.
+        let text = match providers.commentary_line(slot.moment, &earlier).await {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("FALLBACK: built-in announcer line for {}: {e}", slot.name());
+                Self::built_in(slot).to_string()
+            }
+        };
         store
             .save_commentary_text(&name, &text)
             .await

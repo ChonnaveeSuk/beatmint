@@ -717,6 +717,13 @@ async fn commentary_describes_the_run() {
 /// Stand-ins for Claude and ElevenLabs on a local port. `music_status` is what the music
 /// service answers with.
 async fn fake_services(music_status: u16) -> String {
+    fake_services_with(200, music_status).await
+}
+
+/// Stand-ins for Claude and ElevenLabs. `claude_status` other than 200 is a Claude that
+/// refuses every request, the way an account without credit does. The music that comes back
+/// carries the brief it was asked for, so a test can see what reached the music service.
+async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
     use axum::routing::post;
     let plan = json!({ "music_prompt": "Instrumental synthwave, 150 BPM, punchy drums", "title": "Night Drive", "bpm": 150, "difficulty": "normal" });
     let messages = move |axum::Json(body): axum::Json<Value>| async move {
@@ -727,8 +734,18 @@ async fn fake_services(music_status: u16) -> String {
         } else {
             plan.to_string()
         };
-        axum::Json(
-            json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": text }] }),
+        if claude_status != 200 {
+            let error = json!({ "type": "error", "error": { "type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API." } });
+            return (
+                StatusCode::from_u16(claude_status).unwrap(),
+                axum::Json(error),
+            );
+        }
+        (
+            StatusCode::OK,
+            axum::Json(
+                json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": text }] }),
+            ),
         )
     };
     let router = axum::Router::new()
@@ -745,8 +762,9 @@ async fn fake_services(music_status: u16) -> String {
         )
         .route(
             "/v1/music",
-            post(move || async move {
+            post(move |axum::Json(body): axum::Json<Value>| async move {
                 let mut mp3 = b"ID3".to_vec();
+                mp3.extend_from_slice(body["prompt"].as_str().unwrap_or("").as_bytes());
                 mp3.resize(5000, 0);
                 (StatusCode::from_u16(music_status).unwrap(), mp3)
             }),
@@ -787,6 +805,67 @@ async fn with_keys_the_song_comes_from_the_real_services() {
     // The second request costs nothing: it is answered from the cache.
     let (_, again) = make_song(&h, "Synthwave night drive").await;
     assert_eq!(again[0].1["cached"], true);
+}
+
+#[tokio::test]
+async fn without_claude_the_level_is_still_made_from_the_built_in_rewrite() {
+    let mut h = Harness::build(false, false);
+    let services = fake_services_with(400, 200).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (status, stream) = make_song(&h, "synthwave ขับรถกลางคืน เร็ว มันส์").await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<&str> = stream.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["status", "status", "done"]);
+    assert_eq!(stream[1].1["fallback"], true);
+    let plan = &stream[2].1["plan"];
+    assert_eq!(plan["fallback"], true);
+    assert_eq!(plan["mock"], false);
+    assert_eq!(plan["bpm"], 140);
+    let brief = plan["musicPrompt"].as_str().unwrap();
+    assert!(brief.starts_with("Instrumental synthwave"), "{brief}");
+    // The music service was asked for exactly that brief, and its song is kept.
+    let (status, mp3) = h.get(stream[2].1["audioUrl"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&mp3[3..3 + brief.len()], brief.as_bytes());
+}
+
+#[tokio::test]
+async fn with_claude_the_plan_is_not_marked_as_a_fallback() {
+    let mut h = Harness::build(false, false);
+    let services = fake_services(200).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(stream[1].1["fallback"], false);
+    assert_eq!(stream[2].1["plan"]["fallback"], false);
+}
+
+#[tokio::test]
+async fn without_claude_the_announcer_reads_a_built_in_line_aloud() {
+    let mut h = Harness::build(false, false);
+    let services = fake_services_with(400, 200).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let summary = judge_log(&beatmap(), &[]).unwrap();
+    let body = json!({ "title": "Test Level", "summary": summary });
+    let (status, reply) = h.json("POST", "/api/commentary", body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["fallback"], true);
+    assert_eq!(reply["mock"], false);
+    let url = reply["audioUrl"].as_str().unwrap().to_string();
+    let variant: u32 = url["/api/commentary/rough-".len()..][..1].parse().unwrap();
+    let line = beatmint_server::ai::canned_line(beatmint_server::providers::Moment::Rough, variant);
+    assert_eq!(reply["text"], line);
+    let (status, audio) = h.get(&url).await;
+    assert_eq!(status, StatusCode::OK, "{url}");
+    assert_eq!(&audio[..8], b"ID3voice");
+    // The line is kept: asking again never waits for Claude.
+    for _ in 0..6 {
+        let (_, again) = h.json("POST", "/api/commentary", body.clone()).await;
+        assert_eq!(again["fallback"], true);
+        assert!(again["audioUrl"].is_string());
+    }
 }
 
 #[tokio::test]

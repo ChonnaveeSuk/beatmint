@@ -1,9 +1,12 @@
 //! Turning a prompt into a song, and a result into a line of commentary.
 //!
-//! Only the mock provider exists so far (`MOCK_AI=1`): it calls nothing outside the server,
-//! so the whole create flow can be built and tested without API keys. Its music is a
-//! synthesised test loop, not something to put on stage.
+//! Everything here works without calling anything outside the server. The mock provider
+//! (`MOCK_AI=1`) lets the whole create flow be built and tested without API keys; its music
+//! is a synthesised test loop, not something to put on stage. The fallbacks (`fallback_plan`,
+//! `canned_line`) stand in for the language model alone when it cannot be used, so the real
+//! music and voice services still get something good to work from.
 
+use crate::providers::Moment;
 use alloy_primitives::keccak256;
 use beatmint_engine::Difficulty;
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,10 @@ pub struct SongPlan {
     pub bpm: u32,
     /// True when no real model or music service was involved.
     pub mock: bool,
+    /// True when the language model could not be used and the built-in rewrite of the
+    /// prompt went to the real music service instead.
+    #[serde(default)]
+    pub fallback: bool,
 }
 
 /// Trimmed, control characters removed, runs of whitespace collapsed. None if nothing is left
@@ -85,7 +92,295 @@ pub fn mock_plan(prompt: &str) -> SongPlan {
         music_prompt: format!("instrumental, {bpm} BPM, clear drums, {prompt}"),
         bpm,
         mock: true,
+        fallback: false,
     }
+}
+
+/// A kind of music the built-in rewrite knows: words that name it in Thai or English, how to
+/// describe it to the music service, and its usual tempo.
+struct Style {
+    words: &'static [&'static str],
+    brief: &'static str,
+    bpm: u32,
+}
+
+const STYLES: [Style; 20] = [
+    Style {
+        words: &["หมอลำ", "mor lam", "molam", "อีสาน"],
+        brief: "Thai mor lam (Isan folk dance music) with khaen mouth organ riffs and bright phin lute",
+        bpm: 130,
+    },
+    Style {
+        words: &["ลูกทุ่ง", "luk thung", "lukthung", "งานวัด"],
+        brief: "Thai luk thung (Thai country music) with brass stabs, electric organ and a lively cha-cha groove",
+        bpm: 122,
+    },
+    Style {
+        words: &["synthwave", "retrowave", "ซินธ์", "outrun", "80s"],
+        brief: "synthwave with analog synth arpeggios, gated reverb drums and a driving bassline",
+        bpm: 118,
+    },
+    Style {
+        words: &["cyberpunk", "ไซเบอร์"],
+        brief: "dark cyberpunk electronic music with gritty bass and glitchy synths",
+        bpm: 128,
+    },
+    Style {
+        words: &["drum and bass", "dnb", "jungle"],
+        brief: "drum and bass with fast breakbeats and deep sub bass",
+        bpm: 172,
+    },
+    Style {
+        words: &["dubstep", "ดั๊บสเต็ป"],
+        brief: "dubstep with heavy wobble bass and half-time drums",
+        bpm: 140,
+    },
+    Style {
+        words: &["techno", "house", "เทคโน", "เฮาส์"],
+        brief: "house and techno with a four-on-the-floor kick and hypnotic synth stabs",
+        bpm: 126,
+    },
+    Style {
+        words: &["edm", "rave", "แดนซ์", "dance", "ตื๊ด", "สายย่อ"],
+        brief: "festival EDM with big saw synth leads, risers and a four-on-the-floor kick",
+        bpm: 132,
+    },
+    Style {
+        words: &["lofi", "lo-fi", "โลไฟ"],
+        brief: "lo-fi hip hop with dusty boom-bap drums, warm electric piano and vinyl crackle",
+        bpm: 82,
+    },
+    Style {
+        words: &[
+            "trap",
+            "แทร็ป",
+            "hip hop",
+            "hiphop",
+            "ฮิปฮอป",
+            "rap",
+            "แร็พ",
+            "แร็ป",
+        ],
+        brief: "trap hip hop with booming 808 bass, crisp snares and rolling hi-hats",
+        bpm: 140,
+    },
+    Style {
+        words: &["metal", "เมทัล"],
+        brief: "heavy metal with distorted guitar riffs and double-kick drums",
+        bpm: 160,
+    },
+    Style {
+        words: &["rock", "ร็อก", "ร็อค", "punk", "พังก์"],
+        brief: "energetic rock with overdriven guitars, bass and a hard-hitting drum kit",
+        bpm: 140,
+    },
+    Style {
+        words: &[
+            "8-bit",
+            "8bit",
+            "chiptune",
+            "arcade",
+            "อาร์เคด",
+            "เกม",
+            "game",
+        ],
+        brief: "8-bit chiptune arcade game music with square-wave leads and fast arpeggios",
+        bpm: 140,
+    },
+    Style {
+        words: &["jazz", "แจ๊ส", "swing"],
+        brief: "upbeat jazz with walking bass, piano, brass and brushed swing drums",
+        bpm: 126,
+    },
+    Style {
+        words: &["funk", "ฟังก์", "disco", "ดิสโก้"],
+        brief: "funky disco with slap bass, rhythm guitar and a four-on-the-floor beat",
+        bpm: 116,
+    },
+    Style {
+        words: &["reggae", "เร็กเก้", "ska", "สกา"],
+        brief: "reggae with off-beat guitar skank, deep bass and laid-back drums",
+        bpm: 90,
+    },
+    Style {
+        words: &["k-pop", "kpop", "เคป๊อป", "j-pop", "jpop", "anime", "อนิเมะ"],
+        brief: "bright, polished pop in the style of an anime opening, with synths and a punchy dance beat",
+        bpm: 128,
+    },
+    Style {
+        words: &[
+            "orchestra",
+            "ออเคสตรา",
+            "classical",
+            "คลาสสิก",
+            "epic",
+            "cinematic",
+        ],
+        brief: "cinematic orchestral music with strings, brass and big percussion hits",
+        bpm: 110,
+    },
+    Style {
+        words: &["piano", "เปียโน", "acoustic", "อะคูสติก", "guitar", "กีตาร์"],
+        brief: "acoustic music led by piano and guitar with light percussion",
+        bpm: 100,
+    },
+    Style {
+        words: &["pop", "ป๊อป", "ป็อป"],
+        brief: "catchy modern pop with bright synths and a punchy drum beat",
+        bpm: 116,
+    },
+];
+
+/// Moods and scenes the built-in rewrite can pass on, in the order they are checked.
+const MOODS: [(&[&str], &str); 14] = [
+    (
+        &["กลางคืน", "ดึก", "night", "midnight", "neon", "นีออน"],
+        "night-time, neon-lit atmosphere",
+    ),
+    (&["ฝน", "rain"], "rainy-day mood"),
+    (
+        &["เศร้า", "เหงา", "อกหัก", "sad", "lonely", "melanchol"],
+        "melancholic and bittersweet",
+    ),
+    (
+        &[
+            "สนุก",
+            "สดใส",
+            "ร่าเริง",
+            "happy",
+            "fun",
+            "cheerful",
+            "ปาร์ตี้",
+            "party",
+        ],
+        "cheerful, party mood",
+    ),
+    (
+        &["มันส์", "ซิ่ง", "เดือด", "energetic", "intense", "hype"],
+        "high-energy and exciting",
+    ),
+    (
+        &["ชิล", "สบาย", "ผ่อนคลาย", "chill", "relax", "calm"],
+        "relaxed and mellow",
+    ),
+    (&["มืด", "dark", "โหด"], "dark and aggressive"),
+    (
+        &["หลอน", "สยอง", "horror", "spooky", "scary"],
+        "eerie and spooky",
+    ),
+    (
+        &["อวกาศ", "ดาว", "space", "galaxy", "cosmic"],
+        "spacey and cosmic",
+    ),
+    (
+        &["ทะเล", "ชายหาด", "ซัมเมอร์", "beach", "summer", "tropical"],
+        "sunny, tropical feel",
+    ),
+    (&["น่ารัก", "cute", "kawaii"], "cute and playful"),
+    (
+        &["ยิ่งใหญ่", "ฮีโร่", "ต่อสู้", "บอส", "heroic", "battle", "boss"],
+        "heroic, like a boss battle",
+    ),
+    (
+        &["ขับรถ", "drive", "driving", "ถนน", "แข่ง", "racing"],
+        "the feeling of driving fast on an open road",
+    ),
+    (
+        &["อนาคต", "future", "futuristic", "robot", "หุ่นยนต์"],
+        "futuristic",
+    ),
+];
+
+/// The plan when the language model cannot be used: the prompt is read for a style, a speed
+/// and a mood it knows, in Thai or English, and a brief for the music service is put together
+/// from those. Plain, but the music service still gets a detailed English brief.
+pub fn fallback_plan(prompt: &str) -> SongPlan {
+    let style = STYLES.iter().find(|style| mentions(prompt, style.words));
+    let fast = mentions(prompt, &["fast", "เร็ว", "ซิ่ง", "มันส์", "เดือด", "รัว"]);
+    let slow = mentions(
+        prompt,
+        &["slow", "ช้า", "ชิล", "chill", "เศร้า", "ผ่อนคลาย", "relax"],
+    );
+    let usual = style.map_or(120, |style| style.bpm);
+    let bpm = match (fast, slow) {
+        (true, false) => (usual + 22).min(180),
+        (false, true) => usual.saturating_sub(18).max(72),
+        _ => usual,
+    };
+    let difficulty = if mentions(prompt, &["hard", "ยาก", "โหด"]) {
+        Difficulty::Hard
+    } else if mentions(prompt, &["easy", "ง่าย", "เด็ก"]) {
+        Difficulty::Easy
+    } else {
+        Difficulty::Normal
+    };
+    let moods: Vec<&str> = MOODS
+        .iter()
+        .filter(|(words, _)| mentions(prompt, words))
+        .map(|(_, mood)| *mood)
+        .take(3)
+        .collect();
+    let mut music_prompt = format!(
+        "Instrumental {}, {bpm} BPM, steady tempo from start to finish.",
+        style.map_or("upbeat electronic pop with bright synths", |style| style
+            .brief)
+    );
+    if !moods.is_empty() {
+        music_prompt.push_str(&format!(" Mood: {}.", moods.join(", ")));
+    }
+    music_prompt.push_str(
+        " Strong, clear drum beat with a punchy kick and snare on every bar and a memorable \
+         lead melody, so the rhythm is easy to follow. Starts right away with no long intro. \
+         No vocals.",
+    );
+    music_prompt.push_str(&format!(" The listener asked for: \"{prompt}\"."));
+    SongPlan {
+        id: song_id(prompt),
+        title: prompt.chars().take(40).collect(),
+        difficulty,
+        music_prompt,
+        bpm,
+        mock: false,
+        fallback: true,
+    }
+}
+
+/// The announcer's lines when the language model cannot write them. No numbers and no names,
+/// like the model's own, because each is kept and said again for every run of its kind.
+pub fn canned_line(moment: Moment, variant: u32) -> &'static str {
+    let lines: [&str; 3] = match moment {
+        Moment::Flawless => [
+            "ไร้ที่ติ! ไม่พลาดสักโน้ต นิ้วทำด้วยอะไรเนี่ย",
+            "เพอร์เฟกต์ทั้งเพลง ตู้เกมขอคารวะเลย",
+            "สุดยอด! เล่นเนียนจนเพลงยังต้องปรบมือให้",
+        ],
+        Moment::Great => [
+            "ฝีมือระดับเซียน เกือบไร้ที่ติแล้ว",
+            "เฉียบมาก! พลาดนิดเดียวเอง รอบหน้าเก็บหมดแน่",
+            "จังหวะแม่นสุดๆ อีกนิดเดียวก็เพอร์เฟกต์",
+        ],
+        Moment::Good => [
+            "เล่นได้ดีเลย อีกนิดเดียวก็ขึ้นแท่นแล้ว",
+            "จังหวะมาแล้ว! เก็บอีกหน่อยก็ติดอันดับบน",
+            "ไม่เลวเลยนะ ลองอีกรอบ รับรองคะแนนพุ่ง",
+        ],
+        Moment::Fair => [
+            "จังหวะเริ่มมาแล้ว อีกรอบเดียวติดแน่",
+            "ใช้ได้ๆ วอร์มนิ้วเสร็จแล้ว รอบหน้าเอาจริง",
+            "เริ่มจับทางได้แล้ว ลองอีกทีสิ",
+        ],
+        Moment::Rough => [
+            "เพลงนี้โหดใช่ไหมล่ะ สูดหายใจลึกๆ แล้วลองใหม่",
+            "ไม่เป็นไร เซียนทุกคนก็เริ่มจากตรงนี้ เอาใหม่!",
+            "โน้ตวิ่งเร็วไปหน่อยเนอะ ลองอีกรอบ เดี๋ยวก็ชิน",
+        ],
+        Moment::NewLeader => [
+            "มีแชมป์คนใหม่แล้ว ใครจะโค่นได้บ้าง",
+            "อันดับหนึ่งเปลี่ยนมือแล้ว!",
+            "บัลลังก์มีเจ้าของใหม่ มาชิงกันเลย",
+        ],
+    };
+    lines[variant as usize % lines.len()]
 }
 
 struct Noise(u32);
@@ -209,12 +504,73 @@ pub fn mock_commentary(title: &str, accuracy_bp: u32, max_combo: u32, miss: u32)
 
 /// Built-in announcements of a new leader, for the host screen.
 pub fn mock_leader_line(variant: u32) -> &'static str {
-    const LINES: [&str; 3] = [
-        "มีแชมป์คนใหม่แล้ว ใครจะโค่นได้บ้าง",
-        "อันดับหนึ่งเปลี่ยนมือแล้ว!",
-        "บัลลังก์มีเจ้าของใหม่ มาชิงกันเลย",
-    ];
-    LINES[variant as usize % LINES.len()]
+    canned_line(Moment::NewLeader, variant)
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn the_built_in_rewrite_reads_style_speed_and_mood_in_thai_and_english() {
+        let plan = fallback_plan("synthwave ขับรถกลางคืน เร็ว มันส์");
+        assert!(plan.fallback && !plan.mock);
+        assert_eq!(plan.bpm, 140);
+        assert!(
+            plan.music_prompt.contains("synthwave with analog synth"),
+            "{}",
+            plan.music_prompt
+        );
+        assert!(plan.music_prompt.contains("140 BPM"));
+        assert!(plan.music_prompt.contains("night-time"));
+        assert!(plan.music_prompt.contains("driving fast"));
+        assert!(plan.music_prompt.contains("No vocals"));
+        assert_eq!(plan.id, song_id("synthwave ขับรถกลางคืน เร็ว มันส์"));
+
+        let molam = fallback_plan("หมอลำ EDM งานวัด");
+        assert!(
+            molam.music_prompt.contains("mor lam"),
+            "{}",
+            molam.music_prompt
+        );
+        let lofi = fallback_plan("lo-fi ฝนตก ชิลๆ อ่านหนังสือ ง่ายๆ");
+        assert_eq!(lofi.bpm, 72);
+        assert_eq!(lofi.difficulty, Difficulty::Easy);
+        assert!(lofi.music_prompt.contains("rainy-day"));
+        let hard = fallback_plan("HARD ROCK โหดๆ");
+        assert_eq!(hard.difficulty, Difficulty::Hard);
+        assert!(hard.music_prompt.contains("rock"));
+    }
+
+    #[test]
+    fn a_prompt_it_does_not_know_still_gets_a_full_brief() {
+        let plan = fallback_plan("เพลงของแมวส้ม");
+        assert_eq!(plan.bpm, 120);
+        assert_eq!(plan.title, "เพลงของแมวส้ม");
+        assert!(
+            plan.music_prompt
+                .starts_with("Instrumental upbeat electronic pop")
+        );
+        assert!(plan.music_prompt.contains("เพลงของแมวส้ม"));
+        assert!((60..=200).contains(&plan.bpm));
+    }
+
+    #[test]
+    fn every_canned_line_is_short_has_no_digits_and_differs_from_the_others() {
+        let mut seen = std::collections::HashSet::new();
+        for moment in Moment::ALL {
+            for variant in 0..3 {
+                let line = canned_line(moment, variant);
+                let length = line.chars().count();
+                assert!(
+                    (4..=crate::providers::MAX_LINE_CHARS).contains(&length),
+                    "{line}"
+                );
+                assert!(!line.chars().any(|c| c.is_ascii_digit()), "{line}");
+                assert!(seen.insert(line), "{line}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

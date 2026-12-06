@@ -36,6 +36,8 @@ use tower_http::services::{ServeDir, ServeFile};
 
 const MAX_AUDIO_BYTES: usize = 30 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
+/// How long making a level waits for Claude before using the built-in rewrite of the prompt.
+const PLAN_WAIT: Duration = Duration::from_secs(20);
 
 pub struct AppState {
     pub config: Config,
@@ -730,19 +732,24 @@ async fn post_song(
             .then_some(state.providers.as_ref())
             .flatten();
         let plan = match live {
-            Some(providers) => match providers.plan(&prompt).await {
-                Ok(plan) => plan,
-                Err(e) => {
-                    let _ = events.send(failed("planning", e)).await;
-                    return;
+            // Without Claude (no credit, an outage, too slow) the level is still made: the
+            // built-in rewrite of the prompt goes to the music service instead.
+            Some(providers) => {
+                let planned = tokio::time::timeout(PLAN_WAIT, providers.plan(&prompt)).await;
+                match planned.unwrap_or_else(|_| Err("Claude: no plan in time".into())) {
+                    Ok(plan) => plan,
+                    Err(e) => {
+                        eprintln!("FALLBACK: built-in rewrite of the prompt: {e}");
+                        ai::fallback_plan(&prompt)
+                    }
                 }
-            },
+            }
             None => {
                 tokio::time::sleep(Duration::from_millis(state.config.mock_ai_delay_ms)).await;
                 ai::mock_plan(&prompt)
             }
         };
-        let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm, "musicPrompt": plan.music_prompt });
+        let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm, "musicPrompt": plan.music_prompt, "fallback": plan.fallback });
         if events.send(song_event("status", composing)).await.is_err() {
             return;
         }
@@ -860,15 +867,17 @@ async fn post_commentary(
         Ok(Ok(Err(e))) => {
             eprintln!("commentary line failed: {e}");
             return Ok(Json(
-                json!({ "text": built_in(), "audioUrl": null, "mock": false }),
+                json!({ "text": built_in(), "audioUrl": null, "mock": false, "fallback": true }),
             ));
         }
+        // Still being written: this player reads a built-in line, the next one gets the real one.
         _ => {
             return Ok(Json(
-                json!({ "text": built_in(), "audioUrl": null, "mock": false }),
+                json!({ "text": built_in(), "audioUrl": null, "mock": false, "fallback": true }),
             ));
         }
     };
+    let fallback = text == Announcer::built_in(slot);
     let audio_url = if providers.can_speak() {
         // Claimed before answering, so a request for the audio a moment later knows to wait.
         if state.announcer.claim_voice(&state.store, slot).await {
@@ -885,7 +894,7 @@ async fn post_commentary(
         None
     };
     Ok(Json(
-        json!({ "text": text, "audioUrl": audio_url, "mock": false }),
+        json!({ "text": text, "audioUrl": audio_url, "mock": false, "fallback": fallback }),
     ))
 }
 
