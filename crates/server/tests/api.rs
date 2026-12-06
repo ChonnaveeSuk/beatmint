@@ -167,6 +167,7 @@ impl Harness {
             signer: with_chain.then(|| ScoreSigner::from_hex(TEST_KEY).unwrap()),
             relayer: None,
             providers: None,
+            announcer: Default::default(),
             scoring: tokio::sync::Mutex::new(()),
         });
         Harness {
@@ -718,11 +719,29 @@ async fn commentary_describes_the_run() {
 async fn fake_services(music_status: u16) -> String {
     use axum::routing::post;
     let plan = json!({ "music_prompt": "Instrumental synthwave, 150 BPM, punchy drums", "title": "Night Drive", "bpm": 150, "difficulty": "normal" });
-    let reply = json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": plan.to_string() }] });
+    let messages = move |axum::Json(body): axum::Json<Value>| async move {
+        let wants_a_line =
+            body["output_config"]["format"]["schema"]["properties"]["line"].is_object();
+        let text = if wants_a_line {
+            json!({ "line": "นิ้วไวมาก อีกนิดเดียวขึ้นแท่น" }).to_string()
+        } else {
+            plan.to_string()
+        };
+        axum::Json(
+            json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": text }] }),
+        )
+    };
     let router = axum::Router::new()
+        .route("/v1/messages", post(messages))
         .route(
-            "/v1/messages",
-            post(move || async move { axum::Json(reply) }),
+            "/v1/text-to-speech/{voice}",
+            post(|| async {
+                // Slow enough that the request for the audio arrives while it is being made.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let mut mp3 = b"ID3voice".to_vec();
+                mp3.resize(3000, 0);
+                mp3
+            }),
         )
         .route(
             "/v1/music",
@@ -780,6 +799,64 @@ async fn a_failing_music_service_ends_the_stream_with_failed_and_caches_nothing(
     assert_eq!(stream.last().unwrap().0, "failed");
     let (_, again) = make_song(&h, "synthwave night drive").await;
     assert_eq!(again.last().unwrap().0, "failed", "a failure is not cached");
+}
+
+#[tokio::test]
+async fn with_keys_the_announcer_writes_a_line_and_the_voice_follows() {
+    let mut h = Harness::build(false, false);
+    let providers = beatmint_server::providers::Providers::at(&fake_services(200).await);
+    Arc::get_mut(&mut h.state).unwrap().providers = Some(providers);
+    let summary = judge_log(&beatmap(), &[]).unwrap();
+    let body = json!({ "title": "Test Level", "summary": summary });
+    let (status, reply) = h.json("POST", "/api/commentary", body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["text"], "นิ้วไวมาก อีกนิดเดียวขึ้นแท่น");
+    assert_eq!(reply["mock"], false);
+    let url = reply["audioUrl"].as_str().unwrap().to_string();
+    assert!(url.starts_with("/api/commentary/rough-"), "{url}");
+    // The reply did not wait for the voice; asking for it now waits until it is made.
+    let (status, audio) = h.get(&url).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{url} {}",
+        String::from_utf8_lossy(&audio)
+    );
+    assert_eq!(&audio[..8], b"ID3voice");
+
+    let (_, leader) = h
+        .json("POST", "/api/commentary", json!({ "event": "newLeader" }))
+        .await;
+    let leader_url = leader["audioUrl"].as_str().unwrap();
+    assert!(
+        leader_url.starts_with("/api/commentary/leader-"),
+        "{leader_url}"
+    );
+
+    let (status, _) = h
+        .json("POST", "/api/commentary", json!({ "title": "x" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for (name, expected) in [
+        ("great-0", StatusCode::NOT_FOUND),
+        ("great-9", StatusCode::BAD_REQUEST),
+        ("..%2Fx-0", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _) = h.get(&format!("/api/commentary/{name}/audio")).await;
+        assert_eq!(status, expected, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_mock_announcer_has_built_in_lines_and_no_voice() {
+    let h = Harness::new(false);
+    let (status, reply) = h
+        .json("POST", "/api/commentary", json!({ "event": "newLeader" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!reply["text"].as_str().unwrap().is_empty());
+    assert_eq!(reply["audioUrl"], Value::Null);
+    assert_eq!(reply["mock"], true);
 }
 
 #[tokio::test]
@@ -863,6 +940,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         signer: None,
         relayer: None,
         providers: None,
+        announcer: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
 
@@ -995,6 +1073,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         signer: None,
         relayer: None,
         providers: None,
+        announcer: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h
@@ -1114,6 +1193,7 @@ async fn without_an_opus_copy_the_original_is_served() {
         signer: None,
         relayer: None,
         providers: None,
+        announcer: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h.upload_level().await;

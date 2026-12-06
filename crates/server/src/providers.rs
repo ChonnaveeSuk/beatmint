@@ -22,6 +22,107 @@ const PLAN_TIMEOUT: Duration = Duration::from_secs(60);
 const MUSIC_TIMEOUT: Duration = Duration::from_secs(240);
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(30);
 
+const COMMENTARY_TIMEOUT: Duration = Duration::from_secs(20);
+/// A spoken line longer than this would still be playing when the player has moved on.
+pub const MAX_LINE_CHARS: usize = 90;
+
+const COMMENTARY_SYSTEM: &str = "\
+You are the announcer of BeatMint, a four-lane rhythm game played in an arcade hall in \
+Thailand. When something happens you say one line into the microphone, in Thai. It is \
+turned into speech and played aloud, once to the player on their own phone or to the whole \
+room on the big screen.
+
+Your voice: a playful arcade game host. Warm, quick, a little cheeky. You tease the way a \
+friend does and you are generous with praise. You only ever talk about the playing itself: \
+the rhythm, the fingers, the combo, the misses. Never about the person: nothing on looks, \
+age, gender, intelligence, or anything personal, and no rude or vulgar words. Someone who \
+played badly should come away smiling and wanting another go.
+
+The line is reused for every result of the same kind, so it must fit all of them: do not \
+state a score, a count or any number, and do not name the song or the player.
+
+Write one line of spoken Thai, at most about fifteen words, in everyday words that sound \
+natural said aloud. No emoji, no English except words Thai gamers actually say (combo, \
+perfect, miss), no quotation marks, no stage directions.";
+
+/// What the announcer is reacting to. Lines are made once per kind and reused, which is why
+/// they carry no numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Moment {
+    /// No misses at 95% accuracy or better.
+    Flawless,
+    /// 90% or better.
+    Great,
+    /// 70% or better.
+    Good,
+    /// 40% or better.
+    Fair,
+    /// Below 40%.
+    Rough,
+    /// Someone has just taken first place on a level (said on the host screen).
+    NewLeader,
+}
+
+impl Moment {
+    pub const ALL: [Moment; 6] = [
+        Moment::Flawless,
+        Moment::Great,
+        Moment::Good,
+        Moment::Fair,
+        Moment::Rough,
+        Moment::NewLeader,
+    ];
+
+    /// The kind of result a finished run is.
+    pub fn of_run(accuracy_bp: u32, miss: u32) -> Moment {
+        match accuracy_bp {
+            9500.. if miss == 0 => Moment::Flawless,
+            9000.. => Moment::Great,
+            7000.. => Moment::Good,
+            4000.. => Moment::Fair,
+            _ => Moment::Rough,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Moment::Flawless => "flawless",
+            Moment::Great => "great",
+            Moment::Good => "good",
+            Moment::Fair => "fair",
+            Moment::Rough => "rough",
+            Moment::NewLeader => "leader",
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Option<Moment> {
+        Moment::ALL.into_iter().find(|moment| moment.slug() == slug)
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Moment::Flawless => {
+                "A player just finished a song without missing a single note, nearly all of them perfectly on time. Celebrate it."
+            }
+            Moment::Great => {
+                "A player just finished a song with 90% accuracy or better and only a few misses. Praise them; the top spot is within reach."
+            }
+            Moment::Good => {
+                "A player just finished a song with 70 to 90% accuracy. A solid run with room to grow: praise it and nudge them on."
+            }
+            Moment::Fair => {
+                "A player just finished a song with 40 to 70% accuracy. They found the rhythm in places and lost it in others: tease gently and invite another try."
+            }
+            Moment::Rough => {
+                "A player just finished a song with under 40% accuracy, missing most notes. Tease kindly and encourage them to try again."
+            }
+            Moment::NewLeader => {
+                "Someone has just taken first place on the leaderboard of the level the whole room is playing. Announce to the room that there is a new number one and dare the others to beat it. Keep it short: under ten words."
+            }
+        }
+    }
+}
+
 const PLAN_SYSTEM: &str = "\
 You prepare songs for BeatMint, a four-lane rhythm game. A player types a short description \
 of the music they want, in Thai or English, and a music generation model then composes a \
@@ -53,6 +154,7 @@ pub struct Providers {
     elevenlabs_key: Option<String>,
     voice_id: Option<String>,
     pub plan_model: String,
+    pub commentary_model: String,
     pub music_model: String,
     pub speech_model: String,
     anthropic_url: String,
@@ -105,6 +207,9 @@ impl Providers {
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
             voice_id: var("ELEVENLABS_VOICE_ID"),
             plan_model: var("ANTHROPIC_MODEL").unwrap_or_else(|| "claude-opus-5-5".into()),
+            commentary_model: var("ANTHROPIC_COMMENTARY_MODEL")
+                .or_else(|| var("ANTHROPIC_MODEL"))
+                .unwrap_or_else(|| "claude-opus-5-5".into()),
             music_model: var("ELEVENLABS_MUSIC_MODEL").unwrap_or_else(|| "music_v2_5".into()),
             speech_model: var("ELEVENLABS_TTS_MODEL").unwrap_or_else(|| "eleven_v4_turbo".into()),
             anthropic_url: var("ANTHROPIC_BASE_URL")
@@ -122,6 +227,7 @@ impl Providers {
             elevenlabs_key: Some("test-eleven".into()),
             voice_id: Some("voice1".into()),
             plan_model: "claude-opus-5-5".into(),
+            commentary_model: "claude-opus-5-5".into(),
             music_model: "music_v2_5".into(),
             speech_model: "eleven_v4_turbo".into(),
             anthropic_url: base_url.into(),
@@ -154,46 +260,43 @@ impl Providers {
         .collect()
     }
 
-    /// Claude reads the player's prompt and writes the brief for the music model.
-    pub async fn plan(&self, prompt: &str) -> Result<SongPlan, String> {
+    /// One request to Claude that must come back as JSON of the given shape.
+    async fn claude_json(
+        &self,
+        model: &str,
+        system: &str,
+        user: &str,
+        schema: Value,
+        timeout: Duration,
+    ) -> Result<String, String> {
         let key = self
             .anthropic_key
             .as_ref()
             .ok_or("ANTHROPIC_API_KEY is not set")?;
-        let body = json!({
-            "model": self.plan_model,
-            // Thinking shares this budget with the answer; the answer itself is ~150 tokens.
+        let mut body = json!({
+            "model": model,
+            // Thinking shares this budget with the answer; the answers are ~150 tokens.
             "max_tokens": 4000,
-            "system": PLAN_SYSTEM,
-            "messages": [{ "role": "user", "content": prompt }],
+            "system": system,
+            "messages": [{ "role": "user", "content": user }],
             "output_config": {
                 "effort": "low",
-                "format": {
-                    "type": "json_schema",
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "music_prompt": { "type": "string" },
-                            "title": { "type": "string" },
-                            "bpm": { "type": "integer" },
-                            "difficulty": { "type": "string", "enum": ["easy", "normal", "hard"] }
-                        },
-                        "required": ["music_prompt", "title", "bpm", "difficulty"],
-                        "additionalProperties": false
-                    }
-                }
+                "format": { "type": "json_schema", "schema": schema }
             },
-            // If a safety classifier declines the request, the API retries it on its
-            // recommended substitute model inside the same call.
-            "fallbacks": "default",
         });
-        let response = self
+        let mut request = self
             .http
             .post(format!("{}/v1/messages", self.anthropic_url))
             .header("x-api-key", key)
             .header("anthropic-version", "2026-10-21")
-            .header("anthropic-beta", "server-side-fallback-2026-07-01")
-            .timeout(PLAN_TIMEOUT)
+            .timeout(timeout);
+        // If a safety classifier declines the request, the API retries it on its recommended
+        // substitute model inside the same call. Haiku has no such fallback.
+        if !model.contains("haiku") {
+            body["fallbacks"] = json!("default");
+            request = request.header("anthropic-beta", "server-side-fallback-2026-07-01");
+        }
+        let response = request
             .json(&body)
             .send()
             .await
@@ -210,13 +313,38 @@ impl Providers {
             Some("refusal") => return Err("Claude declined this prompt".into()),
             other => return Err(format!("Claude stopped early ({other:?})")),
         }
-        let text = reply["content"]
+        reply["content"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|block| block["type"] == "text")
             .and_then(|block| block["text"].as_str())
-            .ok_or("Claude: the reply has no text")?;
+            .map(str::to_string)
+            .ok_or_else(|| "Claude: the reply has no text".to_string())
+    }
+
+    /// Claude reads the player's prompt and writes the brief for the music model.
+    pub async fn plan(&self, prompt: &str) -> Result<SongPlan, String> {
+        self.plan_with(&self.plan_model, prompt).await
+    }
+
+    /// The same with a named model, for comparing models.
+    pub async fn plan_with(&self, model: &str, prompt: &str) -> Result<SongPlan, String> {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "music_prompt": { "type": "string" },
+                "title": { "type": "string" },
+                "bpm": { "type": "integer" },
+                "difficulty": { "type": "string", "enum": ["easy", "normal", "hard"] }
+            },
+            "required": ["music_prompt", "title", "bpm", "difficulty"],
+            "additionalProperties": false
+        });
+        let text = self
+            .claude_json(model, PLAN_SYSTEM, prompt, schema, PLAN_TIMEOUT)
+            .await?;
+        let text = text.as_str();
         let plan: PlanReply = serde_json::from_str(text)
             .map_err(|e| format!("Claude: the reply is not the plan asked for: {e}"))?;
         let title: String = plan
@@ -237,6 +365,51 @@ impl Providers {
             bpm: plan.bpm.clamp(60, 200) as u32,
             mock: false,
         })
+    }
+
+    /// Claude writes one spoken line for a result of this kind. `earlier` are lines already
+    /// in use for it, so a new one says something else.
+    pub async fn commentary_line(
+        &self,
+        moment: Moment,
+        earlier: &[String],
+    ) -> Result<String, String> {
+        let schema = json!({
+            "type": "object",
+            "properties": { "line": { "type": "string" } },
+            "required": ["line"],
+            "additionalProperties": false
+        });
+        let mut ask = format!("What happened: {}", moment.describe());
+        if !earlier.is_empty() {
+            ask.push_str("\nLines already in use for this, so write a different one:");
+            for line in earlier {
+                ask.push_str(&format!("\n- {line}"));
+            }
+        }
+        let text = self
+            .claude_json(
+                &self.commentary_model,
+                COMMENTARY_SYSTEM,
+                &ask,
+                schema,
+                COMMENTARY_TIMEOUT,
+            )
+            .await?;
+        #[derive(Deserialize)]
+        struct Reply {
+            line: String,
+        }
+        let reply: Reply = serde_json::from_str(&text)
+            .map_err(|e| format!("Claude: the reply is not a line: {e}"))?;
+        let line = reply.line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let length = line.chars().count();
+        if !(4..=MAX_LINE_CHARS).contains(&length) || line.chars().any(|c| c.is_ascii_digit()) {
+            return Err(format!(
+                "Claude: the line does not fit ({length} characters, or it has a number)"
+            ));
+        }
+        Ok(line)
     }
 
     /// ElevenLabs Music composes `SONG_MS` of instrumental music. Returns an MP3.
@@ -340,7 +513,19 @@ mod tests {
                 && headers
                     .get("anthropic-version")
                     .is_some_and(|v| v == "2026-10-21")
-                && body["model"] == "claude-opus-5-5"
+                // Opus asks for the server-side fallback; Haiku, which has none, must not.
+                && match body["model"].as_str() {
+                    Some("claude-opus-5-5") => {
+                        body["fallbacks"] == "default"
+                            && headers
+                                .get("anthropic-beta")
+                                .is_some_and(|v| v == "server-side-fallback-2026-07-01")
+                    }
+                    Some("claude-haiku-5-5") => {
+                        body.get("fallbacks").is_none() && headers.get("anthropic-beta").is_none()
+                    }
+                    _ => false,
+                }
                 && body["output_config"]["format"]["type"] == "json_schema"
                 && body["output_config"]["format"]["schema"]["additionalProperties"] == false
                 && body["output_config"]["effort"] == "low"
@@ -353,6 +538,22 @@ mod tests {
                 );
             }
             let prompt = body["messages"][0]["content"].as_str().unwrap_or_default();
+            if body["output_config"]["format"]["schema"]["properties"]["line"].is_object() {
+                let line = if prompt.contains("without missing") {
+                    "  นิ้วเทพ\nมาเอง ไม่พลาดสักโน้ต "
+                } else if prompt.contains("under 40%") {
+                    "พลาดไป 80 โน้ต"
+                } else {
+                    "จังหวะเริ่มมาแล้ว อีกรอบเดียวติดแน่"
+                };
+                let text = json!({ "line": line }).to_string();
+                return (
+                    StatusCode::OK,
+                    Json(
+                        json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": text }] }),
+                    ),
+                );
+            }
             let reply = match prompt {
                 "refuse me" => json!({ "stop_reason": "refusal", "content": [] }),
                 "ramble" => {
@@ -487,6 +688,52 @@ mod tests {
             error.contains("HTTP 422") && !error.contains('\n'),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn another_model_can_be_named_and_haiku_is_asked_without_a_fallback() {
+        let providers = Providers::at(&services().await);
+        let plan = providers
+            .plan_with("claude-haiku-5-5", "ลูกทุ่ง cyberpunk")
+            .await
+            .unwrap();
+        assert_eq!(plan.title, "ลูกทุ่งนีออน");
+        assert!(providers.plan_with("gpt-9", "x").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_announcers_line_is_tidied_and_a_line_with_a_number_is_refused() {
+        let providers = Providers::at(&services().await);
+        let line = providers
+            .commentary_line(Moment::Flawless, &[])
+            .await
+            .unwrap();
+        assert_eq!(line, "นิ้วเทพ มาเอง ไม่พลาดสักโน้ต");
+        // The line is reused for every result of its kind, so a number in it would be wrong.
+        let error = providers
+            .commentary_line(Moment::Rough, &[])
+            .await
+            .unwrap_err();
+        assert!(error.contains("does not fit"), "{error}");
+        let again = providers
+            .commentary_line(Moment::Good, &["เล่นดีมาก".into()])
+            .await
+            .unwrap();
+        assert!(!again.is_empty());
+    }
+
+    #[test]
+    fn a_run_is_sorted_into_the_kind_of_moment_it_was() {
+        assert_eq!(Moment::of_run(9800, 0), Moment::Flawless);
+        assert_eq!(Moment::of_run(9800, 1), Moment::Great);
+        assert_eq!(Moment::of_run(9000, 9), Moment::Great);
+        assert_eq!(Moment::of_run(8999, 0), Moment::Good);
+        assert_eq!(Moment::of_run(4000, 50), Moment::Fair);
+        assert_eq!(Moment::of_run(0, 120), Moment::Rough);
+        for moment in Moment::ALL {
+            assert_eq!(Moment::from_slug(moment.slug()), Some(moment));
+        }
+        assert_eq!(Moment::from_slug("../x"), None);
     }
 
     #[test]

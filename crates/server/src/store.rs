@@ -201,6 +201,35 @@ impl Store {
         Ok(None)
     }
 
+    /// `name` comes from `announcer::Slot::name`, never from a request as it stands.
+    fn commentary(&self, name: &str, extension: &str) -> PathBuf {
+        debug_assert!(crate::announcer::Slot::parse(name).is_some());
+        self.root
+            .join("commentary")
+            .join(format!("{name}.{extension}"))
+    }
+
+    pub async fn commentary_text(&self, name: &str) -> std::io::Result<Option<String>> {
+        Self::read_json(self.commentary(name, "json")).await
+    }
+
+    pub async fn save_commentary_text(&self, name: &str, text: &str) -> std::io::Result<()> {
+        let json = serde_json::to_vec(text).map_err(std::io::Error::other)?;
+        Self::write(self.commentary(name, "json"), &json).await
+    }
+
+    pub async fn commentary_audio(&self, name: &str) -> std::io::Result<Option<Vec<u8>>> {
+        match tokio::fs::read(self.commentary(name, "mp3")).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn save_commentary_audio(&self, name: &str, audio: &[u8]) -> std::io::Result<()> {
+        Self::write(self.commentary(name, "mp3"), audio).await
+    }
+
     pub async fn score(&self, scope: &str, play_id: u64) -> std::io::Result<Option<ScoreRecord>> {
         Self::read_json(self.score_path(scope, play_id)).await
     }

@@ -58,6 +58,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         signer,
         relayer,
         providers,
+        announcer: Default::default(),
         config,
         scoring: tokio::sync::Mutex::new(()),
     });

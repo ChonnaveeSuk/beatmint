@@ -207,6 +207,16 @@ pub fn mock_commentary(title: &str, accuracy_bp: u32, max_combo: u32, miss: u32)
     }
 }
 
+/// Built-in announcements of a new leader, for the host screen.
+pub fn mock_leader_line(variant: u32) -> &'static str {
+    const LINES: [&str; 3] = [
+        "มีแชมป์คนใหม่แล้ว ใครจะโค่นได้บ้าง",
+        "อันดับหนึ่งเปลี่ยนมือแล้ว!",
+        "บัลลังก์มีเจ้าของใหม่ มาชิงกันเลย",
+    ];
+    LINES[variant as usize % LINES.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

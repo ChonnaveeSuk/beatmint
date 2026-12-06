@@ -1,6 +1,7 @@
 //! BeatMint server: stores levels and signs scores it has recomputed itself.
 
 pub mod ai;
+pub mod announcer;
 pub mod chain;
 pub mod config;
 pub mod providers;
@@ -10,6 +11,7 @@ pub mod store;
 pub mod transcode;
 
 use alloy_primitives::{Address, B256, Bytes as HexBytes};
+use announcer::{Announcer, Slot};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -20,6 +22,7 @@ use axum::{Json, Router};
 use beatmint_engine::{Beatmap, InputEvent, Summary, replay_log};
 use chain::Chain;
 use config::Config;
+use providers::Moment;
 use relayer::{RelayCall, RelayError, Relayer};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,6 +46,8 @@ pub struct AppState {
     pub relayer: Option<Relayer>,
     /// The real language model and music service. None unless both keys are set.
     pub providers: Option<providers::Providers>,
+    /// Lines and voices of the announcer being made right now.
+    pub announcer: Announcer,
     /// One score request at a time, so two requests for one play cannot both be signed.
     pub scoring: tokio::sync::Mutex<()>,
 }
@@ -91,6 +96,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/songs", post(post_song))
         .route("/api/songs/{id}/audio", get(get_song_audio))
         .route("/api/commentary", post(post_commentary))
+        .route("/api/commentary/{name}/audio", get(get_commentary_audio))
         .route("/api/{*rest}", any(no_such_api))
         .route("/rpc", post(rpc_proxy))
         .with_state(state);
@@ -793,16 +799,21 @@ async fn get_song_audio(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommentaryRequest {
+    #[serde(default)]
     title: String,
-    summary: Summary,
+    /// The finished run. Left out when `event` says what happened instead.
+    summary: Option<Summary>,
+    /// "newLeader": someone took first place (asked by the host screen).
+    event: Option<String>,
 }
 
-/// One line about a finished run. `audioUrl` is null until a voice service is connected.
+/// One line about a finished run or a new leader. The reply never waits for a voice:
+/// `audioUrl`, when present, is where the spoken line can be fetched a moment later.
+/// With MOCK_AI the line is a built-in one and there is no voice.
 async fn post_commentary(
     State(state): State<Arc<AppState>>,
     Json(request): Json<CommentaryRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    // The line itself is always one of the built-in ones; a voice is not connected yet.
     if !state.config.mock_ai && state.providers.is_none() {
         return Err(ai_off());
     }
@@ -812,11 +823,105 @@ async fn post_commentary(
         .filter(|c| !c.is_control())
         .take(MAX_TITLE_CHARS)
         .collect();
-    let summary = &request.summary;
-    let text = ai::mock_commentary(&title, summary.accuracy_bp, summary.max_combo, summary.miss);
+    let moment = match (request.event.as_deref(), &request.summary) {
+        (Some("newLeader"), _) => Moment::NewLeader,
+        (None, Some(summary)) => Moment::of_run(summary.accuracy_bp, summary.miss),
+        _ => {
+            return Err(bad(
+                "bad_commentary",
+                "send a summary, or event \"newLeader\"",
+            ));
+        }
+    };
+    let slot = Slot::any(moment);
+    let built_in = || match &request.summary {
+        Some(s) if moment != Moment::NewLeader => {
+            ai::mock_commentary(&title, s.accuracy_bp, s.max_combo, s.miss)
+        }
+        _ => ai::mock_leader_line(slot.variant).to_string(),
+    };
+    let live = (!state.config.mock_ai)
+        .then_some(state.providers.as_ref())
+        .flatten();
+    let Some(providers) = live else {
+        return Ok(Json(
+            json!({ "text": built_in(), "audioUrl": null, "mock": true }),
+        ));
+    };
+    // Claude gets a few seconds; past that, or if it fails, the built-in line is shown. The
+    // line is still stored when it arrives, so the next player of this kind gets it at once.
+    let writing = {
+        let state = state.clone();
+        let providers = providers.clone();
+        tokio::spawn(async move { state.announcer.line(&state.store, &providers, slot).await })
+    };
+    let text = match tokio::time::timeout(announcer::LINE_WAIT, writing).await {
+        Ok(Ok(Ok(text))) => text,
+        Ok(Ok(Err(e))) => {
+            eprintln!("commentary line failed: {e}");
+            return Ok(Json(
+                json!({ "text": built_in(), "audioUrl": null, "mock": false }),
+            ));
+        }
+        _ => {
+            return Ok(Json(
+                json!({ "text": built_in(), "audioUrl": null, "mock": false }),
+            ));
+        }
+    };
+    let audio_url = if providers.can_speak() {
+        // Claimed before answering, so a request for the audio a moment later knows to wait.
+        if state.announcer.claim_voice(&state.store, slot).await {
+            let (state, providers, text) = (state.clone(), providers.clone(), text.clone());
+            tokio::spawn(async move {
+                let voiced = state.announcer.voice(&state.store, &providers, slot, &text);
+                if let Err(e) = voiced.await {
+                    eprintln!("commentary voice failed: {e}");
+                }
+            });
+        }
+        Some(format!("/api/commentary/{}/audio", slot.name()))
+    } else {
+        None
+    };
     Ok(Json(
-        json!({ "text": text, "audioUrl": null, "mock": state.config.mock_ai }),
+        json!({ "text": text, "audioUrl": audio_url, "mock": false }),
     ))
+}
+
+/// The spoken line. A voice still being made is waited for briefly; the browser gives up on
+/// its own after four seconds and shows the text alone.
+async fn get_commentary_audio(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<Response, ApiError> {
+    let slot = Slot::parse(&name).ok_or_else(|| bad("bad_commentary", "no such line"))?;
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(audio) = state
+            .store
+            .commentary_audio(&name)
+            .await
+            .map_err(internal)?
+        {
+            return Ok((
+                [
+                    (header::CONTENT_TYPE, "audio/mpeg"),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                audio,
+            )
+                .into_response());
+        }
+        if !state.announcer.is_voicing(slot) || started.elapsed() > announcer::VOICE_WAIT {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "no_voice",
+                "this line has no voice yet".into(),
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 // ---------------------------------------------------------------- guests and the relayer
