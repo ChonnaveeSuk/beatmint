@@ -197,10 +197,10 @@ impl Config {
                 Some(_) => return Err("MOCK_AI must be 0 or 1".into()),
             },
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
-            mock_ai_compose_delay_ms: match var("MOCK_AI_COMPOSE_DELAY_MS") {
-                Some(_) => number("MOCK_AI_COMPOSE_DELAY_MS", 0)?,
-                None => number("MOCK_AI_DELAY_MS", 1500)?,
-            },
+            // Measured on 6 Dec 2026: the music service took 6.4 s for a 45 s song. With the
+            // 1.5 s above, a mock level takes about as long as a real one made without waiting
+            // for Claude.
+            mock_ai_compose_delay_ms: number("MOCK_AI_COMPOSE_DELAY_MS", 6500)?,
             relayer_max_tx_per_minute: number("RELAYER_MAX_TX_PER_MINUTE", 8)? as usize,
             relayer_max_tx_per_minute_total: number("RELAYER_MAX_TX_PER_MINUTE_TOTAL", 600)?
                 as usize,
