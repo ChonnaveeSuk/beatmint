@@ -3,19 +3,29 @@
 //!     beatmint-ai check                 which keys are set (names only), nothing is called
 //!     beatmint-ai smoke [prompt]        Claude, ElevenLabs Music and speech, one at a time, timed
 //!     beatmint-ai fallbacks [--force]   the backup levels for web/public/fallback/
+//!     beatmint-ai commentary [--force]  every line and voice of the announcer, into DATA_DIR
 //!
 //! Run through `just ai-smoke` / `just make-fallbacks`, which load `.env`. A missing key is
 //! not an error: the step that needs it is skipped and named.
 
 use beatmint_engine::{Difficulty, generate};
 use beatmint_server::ai::{self, SongPlan};
-use beatmint_server::providers::{Providers, SONG_MS};
+use beatmint_server::announcer::{Announcer, Slot, VARIANTS};
+use beatmint_server::providers::{Moment, Providers, SONG_MS};
+use beatmint_server::store::Store;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 const SMOKE_PROMPT: &str = "synthwave ขับรถกลางคืน เร็ว มันส์";
+/// Run through every model being compared, after the prompt given on the command line.
+const COMPARE_PROMPTS: [&str; 3] = [
+    "synthwave ขับรถกลางคืน เร็ว มันส์",
+    "หมอลำ EDM งานวัด",
+    "lo-fi ฝนตก ชิลๆ อ่านหนังสือ",
+];
+const COMPARE_MODELS: &str = "claude-opus-5-5,claude-haiku-5-5";
 const SMOKE_LINE: &str = "เล่นได้ดี! คอมโบ 42 อีกนิดเดียวก็ขึ้นอันดับหนึ่ง";
 const SAMPLE_RATE: u32 = 44_100;
 /// A chart with fewer notes than this is too thin to put in front of an audience.
@@ -104,7 +114,12 @@ async fn plan_for(providers: &Providers, prompt: &str) -> Result<(SongPlan, Opti
     }
 }
 
-async fn smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(), String> {
+async fn smoke(
+    providers: &Providers,
+    prompt: &str,
+    models: &[String],
+    out: &Path,
+) -> Result<(), String> {
     say_missing(providers);
     if !providers.can_plan() && !providers.can_compose() {
         println!("nothing to try yet: add the keys to .env and run this again");
@@ -113,23 +128,60 @@ async fn smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(), St
     std::fs::create_dir_all(out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
     let mut report = json!({ "prompt": prompt, "songMs": SONG_MS });
 
+    // The same prompts through each model, side by side, to choose one for the stage.
+    let prompts: Vec<&str> = std::iter::once(prompt)
+        .chain(COMPARE_PROMPTS.into_iter().filter(|other| *other != prompt))
+        .take(3)
+        .collect();
     println!(
-        "1/3 Claude ({}) reads the prompt: {prompt}",
-        providers.plan_model
+        "1/3 Claude rewrites {} prompts with each of: {}",
+        prompts.len(),
+        models.join(", ")
     );
-    let (plan, took) = plan_for(providers, prompt).await?;
-    match took {
-        Some(took) => {
-            println!(
-                "    {took} s · \"{}\" · {} BPM · {:?}",
-                plan.title, plan.bpm, plan.difficulty
-            );
-            println!("    music prompt: {}", plan.music_prompt);
-            report["plan"] = json!({ "seconds": took, "model": providers.plan_model });
+    let mut plan = ai::mock_plan(prompt);
+    if providers.can_plan() {
+        let mut rows = Vec::new();
+        let mut totals = vec![(0.0, 0u32); models.len()];
+        for (p, asked) in prompts.iter().enumerate() {
+            println!("    prompt: {asked}");
+            for (m, model) in models.iter().enumerate() {
+                let started = Instant::now();
+                match providers.plan_with(model, asked).await {
+                    Ok(made) => {
+                        let took = seconds(started);
+                        totals[m] = (totals[m].0 + took, totals[m].1 + 1);
+                        println!(
+                            "      {model}: {took} s · \"{}\" · {} BPM · {:?}",
+                            made.title, made.bpm, made.difficulty
+                        );
+                        println!("        {}", made.music_prompt);
+                        rows.push(json!({ "prompt": asked, "model": model, "seconds": took, "plan": made }));
+                        // The song below is composed from the first model's plan for the first prompt.
+                        if p == 0 && (m == 0 || plan.mock) {
+                            plan = made;
+                        }
+                    }
+                    Err(e) => {
+                        println!("      {model}: FAILED after {} s: {e}", seconds(started));
+                        rows.push(json!({ "prompt": asked, "model": model, "error": e }));
+                    }
+                }
+            }
         }
-        None => {
-            println!("    skipped (ANTHROPIC_API_KEY): using the built-in rewrite of the prompt")
+        for (model, (total, count)) in models.iter().zip(&totals) {
+            if *count > 0 {
+                println!(
+                    "    {model}: {:.1} s on average over {count} prompts",
+                    total / *count as f64
+                );
+            }
         }
+        if plan.mock {
+            return Err("no model could rewrite the prompt".into());
+        }
+        report["plans"] = json!(rows);
+    } else {
+        println!("    skipped (ANTHROPIC_API_KEY): using the built-in rewrite of the prompt");
     }
     write(
         &out.join("plan.json"),
@@ -179,8 +231,20 @@ async fn smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(), St
         providers.speech_model
     );
     if providers.can_speak() {
+        let mut line = SMOKE_LINE.to_string();
+        if providers.can_plan() {
+            let started = Instant::now();
+            line = providers.commentary_line(Moment::Good, &[]).await?;
+            let took = seconds(started);
+            println!(
+                "    {took} s · Claude ({}) wrote: {line}",
+                providers.commentary_model
+            );
+            report["line"] =
+                json!({ "seconds": took, "text": line, "model": providers.commentary_model });
+        }
         let started = Instant::now();
-        let voice = providers.speak(SMOKE_LINE).await?;
+        let voice = providers.speak(&line).await?;
         let took = seconds(started);
         let path = out.join("commentary.mp3");
         write(&path, &voice)?;
@@ -189,7 +253,7 @@ async fn smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(), St
             voice.len() / 1000,
             path.display()
         );
-        report["speech"] = json!({ "seconds": took, "bytes": voice.len(), "characters": SMOKE_LINE.chars().count(), "model": providers.speech_model });
+        report["speech"] = json!({ "seconds": took, "bytes": voice.len(), "characters": line.chars().count(), "model": providers.speech_model });
     } else {
         println!("    skipped (ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID)");
     }
@@ -267,6 +331,45 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
     Ok(())
 }
 
+/// Every line and voice the announcer can need, made now so that nothing is made on stage.
+async fn commentary(providers: &Providers, data_dir: &Path, force: bool) -> Result<(), String> {
+    say_missing(providers);
+    if !providers.can_plan() {
+        println!("the announcer's lines need ANTHROPIC_API_KEY: nothing was made");
+        return Ok(());
+    }
+    if !providers.can_speak() {
+        println!("no voice will be made: lines only");
+    }
+    if force {
+        let _ = std::fs::remove_dir_all(data_dir.join("commentary"));
+    }
+    let store = Store::new(data_dir);
+    let announcer = Announcer::default();
+    for moment in Moment::ALL {
+        for variant in 0..VARIANTS {
+            let slot = Slot { moment, variant };
+            let started = Instant::now();
+            let line = announcer.line(&store, providers, slot).await?;
+            let mut voiced = "no voice";
+            if providers.can_speak() {
+                voiced = "voice already there";
+                if announcer.claim_voice(&store, slot).await {
+                    announcer.voice(&store, providers, slot, &line).await?;
+                    voiced = "voice made";
+                }
+            }
+            println!(
+                "  {:<10} {} s · {voiced} · {line}",
+                slot.name(),
+                seconds(started)
+            );
+        }
+    }
+    println!("kept in {}", data_dir.join("commentary").display());
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -286,20 +389,28 @@ async fn main() -> ExitCode {
             } else {
                 say_missing(&providers);
             }
-            println!("models: {} · {} · {}", providers.plan_model, providers.music_model, providers.speech_model);
+            println!("models: {} (announcer: {}) · {} · {}", providers.plan_model, providers.commentary_model, providers.music_model, providers.speech_model);
             Ok(())
         }
         Some("smoke") => {
             let prompt = args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str).unwrap_or(SMOKE_PROMPT);
             match ai::clean_prompt(prompt) {
-                Some(prompt) => smoke(&providers, &prompt, &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await,
+                Some(prompt) => {
+                    let models = args.iter().position(|a| a == "--models").and_then(|i| args.get(i + 1)).map_or(COMPARE_MODELS, String::as_str);
+                    let models: Vec<String> = models.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+                    smoke(&providers, &prompt, &models, &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await
+                }
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
         }
         Some("fallbacks") => {
             fallbacks(&providers, &option("--out").unwrap_or_else(|| "web/public/fallback".into()), flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--out dir] | fallbacks [--force] [--out dir]".into()),
+        Some("commentary") => {
+            let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
+            commentary(&providers, &data_dir, flag("--force")).await
+        }
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--models a,b] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

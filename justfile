@@ -318,12 +318,19 @@ relayer-smoke:
 ai-check:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- check
 
-# The real AI services, one at a time and timed: Claude rewrites a prompt, ElevenLabs Music
-# composes 45 s, ElevenLabs reads a Thai line; then the engine charts the song. Results go to
-# fixtures/ai-smoke/ (not committed). Costs about $0.13 a run. A missing key skips its step.
+# The real AI services, one at a time and timed. Claude rewrites three prompts with each of
+# claude-opus-5-5 and claude-haiku-5-5, side by side; ElevenLabs Music composes 45 s; Claude
+# writes an announcer's line and ElevenLabs reads it; then the engine charts the song. Results
+# go to fixtures/ai-smoke/ (not committed). About $0.15 a run. A missing key skips its step.
 #   just ai-smoke                      just ai-smoke "หมอลำ EDM งานวัด"
 ai-smoke *prompt:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke {{ if prompt == "" { "" } else { quote(prompt) } }}
+
+# Every line and voice of the announcer (6 kinds of moment x 3), made ahead of time into
+# DATA_DIR so nothing is written or voiced on stage: about $0.20 once. Run it with the same
+# DATA_DIR the server will use. `--force` throws the old ones away first.
+warm-commentary *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- commentary {{args}}
 
 # The four backup levels for the stage (web/public/fallback/ + manifest.json), made by the
 # real services: about $0.50 for all four. Songs already there are kept; `--force` remakes them.
