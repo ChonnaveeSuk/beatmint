@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateSong, loadAiMode, parseEvents, statusText } from './songs'
+import { fetchCommentary, generateSong, loadAiMode, parseEvents, statusText } from './songs'
 
 describe('parseEvents', () => {
   it('returns complete events and keeps the unfinished tail', () => {
@@ -51,6 +51,16 @@ describe('generateSong', () => {
     expect(song).toEqual(done)
   })
 
+  it('passes on that the server is working without the language model', async () => {
+    const plan = { ...done.plan, mock: false, fallback: true }
+    const text = `event: status\ndata: {"stage":"composing","title":"T","bpm":120,"musicPrompt":"m","fallback":true}\n\nevent: done\ndata: ${JSON.stringify({ ...done, plan })}\n\n`
+    vi.stubGlobal('fetch', streaming([text]))
+    const seen: (boolean | undefined)[] = []
+    const song = await generateSong('x', (status) => seen.push(status.fallback))
+    expect(seen).toEqual([true])
+    expect(song.plan.fallback).toBe(true)
+  })
+
   it('fails with the server message when generation fails', async () => {
     vi.stubGlobal('fetch', streaming(['event: failed\ndata: {"message":"the song could not be made"}\n\n']))
     await expect(generateSong('x', () => {})).rejects.toThrow('the song could not be made')
@@ -90,5 +100,23 @@ describe('loadAiMode', () => {
     vi.stubGlobal('fetch', missing)
     expect(await loadAiMode(3, 0)).toBeNull()
     expect(missing).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('fetchCommentary', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const summary = { score: 1, accuracyBp: 5000, maxCombo: 3, perfect: 1, great: 0, good: 0, miss: 2, rank: 'C' } as unknown as Parameters<typeof fetchCommentary>[1]
+  const reply = (body: unknown, ok = true) => vi.fn(async () => ({ ok, json: async () => body }) as Response)
+
+  it('says when the line is a built-in one, and treats a missing flag as not', async () => {
+    vi.stubGlobal('fetch', reply({ text: 'เริ่มจับทางได้แล้ว', audioUrl: '/api/commentary/fair-2/audio', mock: false, fallback: true }))
+    expect(await fetchCommentary('T', summary)).toEqual({ text: 'เริ่มจับทางได้แล้ว', audioUrl: '/api/commentary/fair-2/audio', fallback: true })
+    vi.stubGlobal('fetch', reply({ text: 'x', audioUrl: null }))
+    expect(await fetchCommentary('T', summary)).toEqual({ text: 'x', audioUrl: null, fallback: false })
+  })
+
+  it('is null when the server has no announcer', async () => {
+    vi.stubGlobal('fetch', reply({ error: 'ai_off' }, false))
+    expect(await fetchCommentary('T', summary)).toBeNull()
   })
 })

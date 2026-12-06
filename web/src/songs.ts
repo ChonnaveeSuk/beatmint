@@ -9,6 +9,8 @@ export interface SongPlan {
   bpm: number
   /** True when the song is the server's built-in test loop, not real generated music. */
   mock: boolean
+  /** True when the language model could not be used and the server's built-in rewrite of the prompt went to the music service. */
+  fallback?: boolean
 }
 
 export interface SongStatus {
@@ -17,6 +19,8 @@ export interface SongStatus {
   bpm?: number
   /** What the music service is being asked for, as rewritten from the player's prompt. */
   musicPrompt?: string
+  /** True when the brief is the server's built-in rewrite, because the language model could not be used. */
+  fallback?: boolean
 }
 
 export interface GeneratedSong {
@@ -109,6 +113,8 @@ export async function generateSong(prompt: string, onStatus: (status: SongStatus
 export interface Commentary {
   text: string
   audioUrl: string | null
+  /** True when the line is a built-in one, because the language model could not write it. */
+  fallback: boolean
 }
 
 async function askAnnouncer(body: unknown): Promise<Commentary | null> {
@@ -120,8 +126,8 @@ async function askAnnouncer(body: unknown): Promise<Commentary | null> {
       signal: AbortSignal.timeout(8000),
     })
     if (!response.ok) return null
-    const reply = (await response.json()) as { text?: string; audioUrl?: string | null }
-    return reply.text ? { text: reply.text, audioUrl: reply.audioUrl ?? null } : null
+    const reply = (await response.json()) as { text?: string; audioUrl?: string | null; fallback?: boolean }
+    return reply.text ? { text: reply.text, audioUrl: reply.audioUrl ?? null, fallback: reply.fallback === true } : null
   } catch {
     return null
   }

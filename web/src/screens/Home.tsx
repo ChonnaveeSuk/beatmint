@@ -128,7 +128,7 @@ export function Home(props: Props) {
           <span>{ready ? `เล่น “${track.title}” ที่โหลดไว้` : 'ด่านตัวอย่าง 30 วินาที ไม่ต้องรอ ไม่ต้องมี wallet'}</span>
         </div>
         {props.mockAi && props.onPrompt && <p className="hint">โหมดทดสอบ (MOCK_AI): เพลงเป็นเสียงสังเคราะห์ในเครื่อง ยังไม่ได้เรียก AI จริง</p>}
-        {busy && props.forge && props.forge.stage !== 'ready' ? <ForgeWait forge={props.forge} /> : busy && <p className="busy">{busy}</p>}
+        {busy && props.forge && props.forge.stage !== 'ready' ? <ForgeWait forge={props.forge} debug={settings.debug} /> : busy && <p className="busy">{busy}</p>}
         {!busy && props.forge?.stage === 'ready' && level && <ForgeSteps stage="ready" />}
         {ready && beatmap && (
           <div className="hero-ready">

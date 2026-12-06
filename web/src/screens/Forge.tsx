@@ -8,6 +8,8 @@ export interface ForgeState {
   title?: string
   bpm?: number
   musicPrompt?: string
+  /** True when the server made the brief without the language model. */
+  fallback?: boolean
   /** When the current stage began, on the performance clock. */
   since: number
 }
@@ -49,7 +51,7 @@ function Typed({ text }: { text: string }) {
 }
 
 /** What is shown while the server works on a song: where it is, for how long, and what it asked for. */
-export function ForgeWait({ forge }: { forge: ForgeState }) {
+export function ForgeWait({ forge, debug }: { forge: ForgeState; debug?: boolean }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const tick = () => setSeconds(Math.floor((performance.now() - forge.since) / 1000))
@@ -84,6 +86,11 @@ export function ForgeWait({ forge }: { forge: ForgeState }) {
                 <p className="forge-prompt">
                   <span className="eyebrow">สิ่งที่ AI สั่งนักแต่งเพลง</span>
                   <Typed text={forge.musicPrompt} />
+                </p>
+              )}
+              {debug && forge.fallback && (
+                <p className="hint" data-testid="forge-fallback">
+                  debug: โหมดสำรอง · เรียก Claude ไม่ได้ ใช้ตัวแปลง prompt ในตัว server แทน
                 </p>
               )}
             </>

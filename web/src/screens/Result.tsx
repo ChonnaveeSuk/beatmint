@@ -21,6 +21,8 @@ interface Props {
   /** The announcer's line about this run, when there is one, and when it was asked for. */
   commentary?: { line: Commentary; askedAt: number } | null
   /** False when the player has muted the announcer's voice. */
+  /** Debug mode: says when the line is a built-in one. */
+  debug?: boolean
   voiceOn: boolean
   onVoice: (on: boolean) => void
   /** Where this level can be played by others; goes on the result card as a QR code. */
@@ -30,7 +32,7 @@ interface Props {
 const BIN_MS = 15
 const BINS = 18 // covers −135..+135 ms
 
-export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary, voiceOn, onVoice, levelUrl }: Props) {
+export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary, debug, voiceOn, onVoice, levelUrl }: Props) {
   const [cardError, setCardError] = useState('')
   // The voice follows the text when it is ready in time; the screen never waits for it.
   const audioUrl = commentary?.line.audioUrl ?? null
@@ -66,7 +68,10 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
 
       {commentary && (
         <p className="commentary" data-testid="commentary">
-          <span>{commentary.line.text}</span>
+          <span>
+            {commentary.line.text}
+            {debug && commentary.line.fallback && <small data-testid="commentary-fallback"> · debug: ประโยคสำรอง (Claude ใช้ไม่ได้)</small>}
+          </span>
           {audioUrl && (
             <button type="button" className="voice-toggle" aria-pressed={voiceOn} data-testid="voice-toggle" onClick={() => onVoice(!voiceOn)}>
               {voiceOn ? '🔊 ปิดเสียงพากย์' : '🔇 เปิดเสียงพากย์'}

@@ -147,7 +147,7 @@ function App() {
     }
     const { plan, audioUrl } = song
     setTrackPrompt(prompt.trim())
-    setForge({ stage: 'analysing', title: plan.title, bpm: plan.bpm, musicPrompt: plan.musicPrompt, since: performance.now() })
+    setForge({ stage: 'analysing', title: plan.title, bpm: plan.bpm, musicPrompt: plan.musicPrompt, fallback: plan.fallback, since: performance.now() })
     setDifficulty(plan.difficulty)
     const made = await analyse(
       plan.title,
@@ -327,6 +327,7 @@ function App() {
         title={stage.title}
         result={result}
         commentary={commentary}
+        debug={settings.debug}
         voiceOn={settings.voice}
         onVoice={(voice) => updateSettings({ voice })}
         levelUrl={chain && chainRun ? joinUrl(window.location.origin, chain.info.publicBaseUrl, chainRun.levelId).url : undefined}
