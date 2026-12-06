@@ -13,7 +13,7 @@ import { Home, type Track } from './screens/Home'
 import type { LevelInfo, PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
 import { resolveOffsetMs, shouldOfferCalibration, useSettings } from './settings'
-import { type AiMode, fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
+import { type AiMode, type Commentary, fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
 
 // The game screen pulls in PixiJS; loading it separately lets the first screen appear sooner.
 const loadPlay = () => import('./screens/Play')
@@ -75,7 +75,7 @@ function App() {
   const [chainRun, setChainRun] = useState<ChainRun | null>(null)
   const [aiMode, setAiMode] = useState<AiMode>(null)
   const [promptDraft, setPromptDraft] = useState('')
-  const [commentary, setCommentary] = useState<string | null>(null)
+  const [commentary, setCommentary] = useState<{ line: Commentary; askedAt: number } | null>(null)
   /** What is being played; for a paid play this is the on-chain level, not the Home screen's track. */
   const [stage, setStage] = useState<StageSet | null>(null)
   /** The prompt the loaded track was made from; empty for files and the demo. */
@@ -300,7 +300,10 @@ function App() {
             setResult(outcome)
             setCommentary(null)
             // AUTO PLAY and debug runs are not real runs; they get no commentary.
-            if (aiMode && stage && !outcome.auto && !outcome.debug) void fetchCommentary(stage.title, outcome.summary).then(setCommentary)
+            if (aiMode && stage && !outcome.auto && !outcome.debug) {
+              const askedAt = performance.now()
+              void fetchCommentary(stage.title, outcome.summary).then((line) => setCommentary(line && { line, askedAt }))
+            }
             setScreen('result')
           }}
           onQuit={() => setScreen('home')}
@@ -324,6 +327,8 @@ function App() {
         title={stage.title}
         result={result}
         commentary={commentary}
+        voiceOn={settings.voice}
+        onVoice={(voice) => updateSettings({ voice })}
         levelUrl={chain && chainRun ? joinUrl(window.location.origin, chain.info.publicBaseUrl, chainRun.levelId).url : undefined}
         offsetMs={offsetMs}
         onApplyOffset={(next) => updateSettings({ offsetMs: next, calibrated: true })}

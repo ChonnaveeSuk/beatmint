@@ -105,18 +105,34 @@ export async function generateSong(prompt: string, onStatus: (status: SongStatus
   throw new Error('the server stopped before the song was ready')
 }
 
-/** One line about the run, or null when the server has no commentator or cannot be reached. */
-export async function fetchCommentary(title: string, summary: Summary): Promise<string | null> {
+/** A line from the announcer. `audioUrl` is where its voice can be fetched, when it has one. */
+export interface Commentary {
+  text: string
+  audioUrl: string | null
+}
+
+async function askAnnouncer(body: unknown): Promise<Commentary | null> {
   try {
     const response = await fetch('/api/commentary', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title, summary }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     })
     if (!response.ok) return null
-    return ((await response.json()) as { text?: string }).text ?? null
+    const reply = (await response.json()) as { text?: string; audioUrl?: string | null }
+    return reply.text ? { text: reply.text, audioUrl: reply.audioUrl ?? null } : null
   } catch {
     return null
   }
+}
+
+/** One line about the run, or null when the server has no announcer or cannot be reached. */
+export function fetchCommentary(title: string, summary: Summary): Promise<Commentary | null> {
+  return askAnnouncer({ title, summary })
+}
+
+/** A short line for the whole room: someone has just taken first place. */
+export function fetchLeaderLine(): Promise<Commentary | null> {
+  return askAnnouncer({ event: 'newLeader' })
 }

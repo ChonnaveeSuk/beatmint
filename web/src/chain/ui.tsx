@@ -1,7 +1,7 @@
 import { signTypedData } from 'wagmi/actions'
 import { privateKeyToAccount } from 'viem/accounts'
 import { scoreClaimTypedData } from './claim'
-import { useCallback, useEffect, useReducer, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { parseEventLogs } from 'viem'
 import { getBlock, readContract } from 'wagmi/actions'
 import type { Beatmap } from '../engine'
@@ -13,6 +13,9 @@ import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
 import { type RelayerStatus, guestApi, loadRelayerStatus, signPermit, signPlay } from './guest'
 import { formatCoin, joinUrl, playsInRound } from '../host'
 import { QrCode } from '../QrCode'
+import { resumeAudio } from '../audio'
+import { fetchLeaderLine } from '../songs'
+import { VOICE_BUDGET_MS, newLeader, speak } from '../voice'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
@@ -565,12 +568,32 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
   const [stale, setStale] = useState(false)
   /** Scores as of the previous poll, to mark rows that just changed. */
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set())
+  /** The line on screen after someone takes first place. */
+  const [announcement, setAnnouncement] = useState('')
+  /** Off until the host turns it on: a browser will not play sound before a click. */
+  const [sound, setSound] = useState(false)
+  const soundOn = useRef(false)
+  useEffect(() => {
+    soundOn.current = sound
+  }, [sound])
 
   useEffect(() => {
     if (levelId === null) return
     let current = true
     let known = new Map<string, bigint>()
     let first = true
+    let leader: string | null | undefined
+    let hide: ReturnType<typeof setTimeout> | undefined
+    // Only a change at the top is announced: the room hears one short line, not every score.
+    const announce = async () => {
+      const askedAt = performance.now()
+      const line = await fetchLeaderLine()
+      if (!current || !line) return
+      setAnnouncement(line.text)
+      clearTimeout(hide)
+      hide = setTimeout(() => setAnnouncement(''), 8000)
+      if (line.audioUrl && soundOn.current) speak(line.audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
+    }
     const poll = async () => {
       // A hidden tab would only be throttled; skip the work until it is shown again.
       if (document.hidden) return
@@ -586,12 +609,16 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
       setFresh(first ? new Set() : changed)
       known = scores
       first = false
+      const top = next.board[0]?.player ?? null
+      if (newLeader(leader, top)) void announce()
+      leader = top
     }
     void poll()
     const timer = setInterval(() => void poll(), HOST_POLL_MS)
     return () => {
       current = false
       clearInterval(timer)
+      clearTimeout(hide)
     }
   }, [config, info, levelId])
 
@@ -624,6 +651,11 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
       <div className="host-board">
         <p className="eyebrow">LEVEL #{levelId} · รอบ {level.round + 1}</p>
         <h2>{level.title}</h2>
+        {announcement && (
+          <p className="host-announce" role="status" data-testid="host-announce">
+            {announcement}
+          </p>
+        )}
         <dl className="host-stats">
           <div>
             <dt>เงินรางวัล</dt>
@@ -651,6 +683,19 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
           {stale ? 'ติดต่อ chain ไม่ได้ ข้อมูลอาจไม่ใช่ล่าสุด · ' : ''}
           อัปเดตทุก {HOST_POLL_MS / 1000} วินาที · แสดง 10 อันดับแรก
         </p>
+        <button
+          type="button"
+          className="btn btn-small btn-ghost"
+          aria-pressed={sound}
+          data-testid="host-sound"
+          onClick={() => {
+            // The click is what lets the browser play sound later, with nobody at the keyboard.
+            if (!sound) void resumeAudio()
+            setSound(!sound)
+          }}
+        >
+          {sound ? '🔊 เสียงประกาศอันดับ 1: เปิด' : '🔇 เสียงประกาศอันดับ 1: ปิด'}
+        </button>
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
             relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} tKUB

@@ -1,9 +1,11 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { downloadCard } from '../card'
 import { timingStats } from '../game/timing'
 import { clampOffset } from '../settings'
 import { formatMs } from '../game/timing'
 import { submitBlocker } from '../submission'
+import type { Commentary } from '../songs'
+import { VOICE_BUDGET_MS, speak } from '../voice'
 import type { PlayResult } from './Play'
 
 interface Props {
@@ -16,8 +18,11 @@ interface Props {
   onHome: () => void
   /** Shown instead of the retry buttons after a paid play (score submission). */
   chainSlot?: ReactNode
-  /** A line about this run from the server's commentator, when it has one. */
-  commentary?: string | null
+  /** The announcer's line about this run, when there is one, and when it was asked for. */
+  commentary?: { line: Commentary; askedAt: number } | null
+  /** False when the player has muted the announcer's voice. */
+  voiceOn: boolean
+  onVoice: (on: boolean) => void
   /** Where this level can be played by others; goes on the result card as a QR code. */
   levelUrl?: string
 }
@@ -25,8 +30,16 @@ interface Props {
 const BIN_MS = 15
 const BINS = 18 // covers −135..+135 ms
 
-export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary, levelUrl }: Props) {
+export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome, chainSlot, commentary, voiceOn, onVoice, levelUrl }: Props) {
   const [cardError, setCardError] = useState('')
+  // The voice follows the text when it is ready in time; the screen never waits for it.
+  const audioUrl = commentary?.line.audioUrl ?? null
+  const askedAt = commentary?.askedAt ?? 0
+  useEffect(() => {
+    if (!audioUrl || !voiceOn) return
+    const voice = speak(audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
+    return () => voice.stop()
+  }, [audioUrl, askedAt, voiceOn])
   const { summary, hits } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
   const bins = new Array<number>(BINS).fill(0)
@@ -53,7 +66,12 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
 
       {commentary && (
         <p className="commentary" data-testid="commentary">
-          {commentary}
+          <span>{commentary.line.text}</span>
+          {audioUrl && (
+            <button type="button" className="voice-toggle" aria-pressed={voiceOn} data-testid="voice-toggle" onClick={() => onVoice(!voiceOn)}>
+              {voiceOn ? '🔊 ปิดเสียงพากย์' : '🔇 เปิดเสียงพากย์'}
+            </button>
+          )}
         </p>
       )}
       {blocker && !chainSlot && <p className="warn">{blocker}</p>}

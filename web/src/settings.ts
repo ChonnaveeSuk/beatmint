@@ -13,11 +13,13 @@ export interface Settings {
   preciseClock: boolean
   /** Hit, combo and countdown sounds. The song itself is not affected. */
   sfx: boolean
+  /** The announcer's spoken line after a run. The line is still shown when this is off. */
+  voice: boolean
   /** True once the player has been offered calibration before a first play (taken or skipped). */
   calibrateAsked: boolean
 }
 
-export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, calibrateAsked: false }
+export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, voice: true, calibrateAsked: false }
 const STORAGE_KEY = 'beatmint.settings.v1'
 
 export function clampOffset(ms: number): number {
@@ -50,6 +52,7 @@ export function parseSettings(raw: string | null): Settings {
       debug: saved.debug === true,
       preciseClock: saved.preciseClock === true,
       sfx: saved.sfx !== false,
+      voice: saved.voice !== false,
       calibrateAsked: saved.calibrateAsked === true,
       calibrated: saved.calibrated === true || (saved.calibrated === undefined && typeof saved.offsetMs === 'number' && saved.offsetMs !== 0),
     }

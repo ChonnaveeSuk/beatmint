@@ -41,6 +41,27 @@ async function usdtBalance(usdt, account) {
   return BigInt(await rpc('eth_call', [{ to: usdt, data }, 'latest']))
 }
 
+/** Half a second of a 660 Hz tone as a WAV file: something the browser can decode and play. */
+function beep() {
+  const rate = 22050
+  const samples = rate / 2
+  const wav = Buffer.alloc(44 + samples * 2)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(36 + samples * 2, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate * 2, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(samples * 2, 40)
+  for (let i = 0; i < samples; i++) wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 660 * i) / rate) * 6000), 44 + i * 2)
+  return wav
+}
+
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
 const page = await browser.newPage()
 const pageErrors = []
@@ -165,7 +186,20 @@ try {
   const relayerGasBefore = BigInt(await rpc('eth_getBalance', [relayer, 'latest']))
   await button(guestPage, 'PAY TO PLAY').click()
   check('a paid play starts at once: nobody in a room playing together is stopped to calibrate', !(await skipOffer(guestPage)))
+  // The server here has no voice (MOCK_AI), so the announcer's reply is stood in for: a line
+  // with a voice that arrives in time must be played, without holding the result screen up.
+  await guestPage.route('**/api/commentary', (route) => route.fulfill({ json: { text: 'จังหวะเริ่มมาแล้ว อีกรอบเดียวติดแน่', audioUrl: '/api/commentary/fair-0/audio', mock: false } }))
+  await guestPage.route('**/api/commentary/fair-0/audio', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await route.fulfill({ contentType: 'audio/wav', body: beep() })
+  })
   const guestShown = await playRun(guestPage, hash, 3)
+  check('the result is on screen before the announcer has spoken', (await guestPage.evaluate(() => document.documentElement.dataset.voice)) === undefined)
+  await guestPage.locator('[data-testid=commentary]', { hasText: 'จังหวะเริ่มมาแล้ว' }).waitFor({ timeout: 10_000 })
+  await guestPage.waitForFunction(() => document.documentElement.dataset.voice !== undefined, null, { timeout: 10_000 })
+  check('the announcer\'s voice follows the text and is played', (await guestPage.evaluate(() => document.documentElement.dataset.voice)) === 'played')
+  await guestPage.locator('[data-testid=voice-toggle]').click()
+  check('the player can mute the announcer, and the choice is kept', await guestPage.evaluate(() => JSON.parse(localStorage.getItem('beatmint.settings.v1')).voice === false))
   check('guest was funded, paid through the relayer and played', guestShown > 0, `score ${guestShown}`)
   check('guest paid one fee out of the 100 USDT from the faucet', (await usdtBalance(usdt, guest)) === 99_000_000n)
   const guestSigned = await submitScore(guestPage)

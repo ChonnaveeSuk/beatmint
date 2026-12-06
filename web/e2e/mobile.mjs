@@ -145,6 +145,15 @@ try {
 
   await hostPage.locator('.host-ranks li', { hasText: String(score) }).waitFor({ timeout: 6000 })
   check('the host leaderboard showed the new score within a few seconds, without a reload', (await hostPage.locator('.host-ranks li').count()) === rowsBefore + 1)
+  if (rowsBefore === 0) {
+    // The round was empty, so this guest is the new number one: the room is told, once.
+    const announced = await hostPage.locator('[data-testid=host-announce]').textContent({ timeout: 6000 })
+    check('the host screen announces the new number one in one short line', announced.trim().length > 5 && announced.length < 60, announced)
+  }
+  const sound = hostPage.locator('[data-testid=host-sound]')
+  check('the announcement is silent until the host turns sound on', (await sound.getAttribute('aria-pressed')) === 'false')
+  await sound.click()
+  check('one click turns the announcer on', (await sound.getAttribute('aria-pressed')) === 'true')
   const playsAfter = parseInt(await hostPage.locator('[data-testid=host-plays]').textContent(), 10)
   check('the host play counter went up by one', playsAfter === playsBefore + 1, `${playsBefore} → ${playsAfter}`)
   check('no uncaught errors in the pages', pageErrors.length === 0, pageErrors.join(' | '))
