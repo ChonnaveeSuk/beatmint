@@ -328,13 +328,17 @@ relayer-smoke:
 ai-check:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- check
 
-# The real AI services, one at a time and timed. Claude rewrites three prompts with each of
-# claude-opus-5-5 and claude-haiku-5-5, side by side; ElevenLabs Music composes 45 s; Claude
-# writes an announcer's line and ElevenLabs reads it; then the engine charts the song. Results
-# go to fixtures/ai-smoke/ (not committed). About $0.15 a run. A missing key skips its step.
-#   just ai-smoke                      just ai-smoke "หมอลำ EDM งานวัด"
-ai-smoke *prompt:
-    cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke {{ if prompt == "" { "" } else { quote(prompt) } }}
+# The real AI services, one at a time and timed, each step reported on its own:
+#   1 Claude rewrites three prompts with claude-opus-5-5 and claude-haiku-5-5, side by side
+#   2 ElevenLabs Music composes 45 s          3 the engine charts it (BPM, notes)
+#   4 Claude writes an announcer's line and ElevenLabs reads it
+# If Claude fails or is skipped, the built-in rewrite of the prompt and a built-in line go to
+# ElevenLabs instead, as on the server. Results go to fixtures/ai-smoke/ (not committed).
+# About $0.15 a run. A missing key skips its step.
+#   just ai-smoke                just ai-smoke "หมอลำ EDM งานวัด"         just ai-smoke --skip-claude
+[positional-arguments]
+ai-smoke *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke "$@"
 
 # Every line and voice of the announcer (6 kinds of moment x 3), made ahead of time into
 # DATA_DIR so nothing is written or voiced on stage: about $0.20 once. Run it with the same

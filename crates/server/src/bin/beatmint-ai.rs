@@ -26,7 +26,6 @@ const COMPARE_PROMPTS: [&str; 3] = [
     "lo-fi ฝนตก ชิลๆ อ่านหนังสือ",
 ];
 const COMPARE_MODELS: &str = "claude-opus-5-5,claude-haiku-5-5";
-const SMOKE_LINE: &str = "เล่นได้ดี! คอมโบ 42 อีกนิดเดียวก็ขึ้นอันดับหนึ่ง";
 const SAMPLE_RATE: u32 = 44_100;
 /// A chart with fewer notes than this is too thin to put in front of an audience.
 const FEW_NOTES: usize = 40;
@@ -103,21 +102,28 @@ fn say_missing(providers: &Providers) {
     }
 }
 
-/// The plan from Claude when its key is set; otherwise the built-in rewrite, and says so.
-async fn plan_for(providers: &Providers, prompt: &str) -> Result<(SongPlan, Option<f64>), String> {
-    if providers.can_plan() {
-        let started = Instant::now();
-        let plan = providers.plan(prompt).await?;
-        Ok((plan, Some(seconds(started))))
-    } else {
-        Ok((ai::mock_plan(prompt), None))
+/// The plan from Claude; without it (no key, no credit, an outage) the built-in rewrite of
+/// the prompt, as the server would use, and says so.
+async fn plan_for(providers: &Providers, prompt: &str) -> SongPlan {
+    if !providers.can_plan() {
+        return ai::fallback_plan(prompt);
+    }
+    match providers.plan(prompt).await {
+        Ok(plan) => plan,
+        Err(e) => {
+            println!("    Claude failed ({e}); using the built-in rewrite of the prompt");
+            ai::fallback_plan(prompt)
+        }
     }
 }
 
+/// Tries each service in turn. One step failing does not stop the next: without Claude the
+/// built-in rewrite of the prompt and a built-in line go to ElevenLabs, as the server does.
 async fn smoke(
     providers: &Providers,
     prompt: &str,
     models: &[String],
+    skip_claude: bool,
     out: &Path,
 ) -> Result<(), String> {
     say_missing(providers);
@@ -127,22 +133,29 @@ async fn smoke(
     }
     std::fs::create_dir_all(out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
     let mut report = json!({ "prompt": prompt, "songMs": SONG_MS });
+    let use_claude = providers.can_plan() && !skip_claude;
+    let why_not = if skip_claude {
+        "--skip-claude"
+    } else {
+        "ANTHROPIC_API_KEY is not set"
+    };
 
-    // The same prompts through each model, side by side, to choose one for the stage.
+    // ---- 1: the same prompts through each model, side by side, to choose one for the stage.
     let prompts: Vec<&str> = std::iter::once(prompt)
         .chain(COMPARE_PROMPTS.into_iter().filter(|other| *other != prompt))
         .take(3)
         .collect();
     println!(
-        "1/3 Claude rewrites {} prompts with each of: {}",
+        "1/4 Claude rewrites {} prompts with each of: {}",
         prompts.len(),
         models.join(", ")
     );
-    let mut plan = ai::mock_plan(prompt);
-    if providers.can_plan() {
+    let mut plan: Option<SongPlan> = None;
+    let claude = if use_claude {
         let mut rows = Vec::new();
         let mut totals = vec![(0.0, 0u32); models.len()];
-        for (p, asked) in prompts.iter().enumerate() {
+        let mut last_error = String::new();
+        'prompts: for (p, asked) in prompts.iter().enumerate() {
             println!("    prompt: {asked}");
             for (m, model) in models.iter().enumerate() {
                 let started = Instant::now();
@@ -156,112 +169,191 @@ async fn smoke(
                         );
                         println!("        {}", made.music_prompt);
                         rows.push(json!({ "prompt": asked, "model": model, "seconds": took, "plan": made }));
-                        // The song below is composed from the first model's plan for the first prompt.
-                        if p == 0 && (m == 0 || plan.mock) {
-                            plan = made;
+                        // The song below is composed from the first plan made for the first prompt.
+                        if p == 0 && plan.is_none() {
+                            plan = Some(made);
                         }
                     }
                     Err(e) => {
                         println!("      {model}: FAILED after {} s: {e}", seconds(started));
                         rows.push(json!({ "prompt": asked, "model": model, "error": e }));
+                        last_error = e;
                     }
                 }
             }
-        }
-        for (model, (total, count)) in models.iter().zip(&totals) {
-            if *count > 0 {
-                println!(
-                    "    {model}: {:.1} s on average over {count} prompts",
-                    total / *count as f64
-                );
+            // No model answered the first prompt: the others would only fail the same way.
+            if plan.is_none() {
+                break 'prompts;
             }
         }
-        if plan.mock {
-            return Err("no model could rewrite the prompt".into());
-        }
         report["plans"] = json!(rows);
+        let averages: Vec<String> = models
+            .iter()
+            .zip(&totals)
+            .filter(|(_, (_, count))| *count > 0)
+            .map(|(model, (total, count))| format!("{model} {:.1} s", total / *count as f64))
+            .collect();
+        if plan.is_some() {
+            format!("ok · average per prompt: {}", averages.join(" · "))
+        } else {
+            format!("FAILED · {last_error}")
+        }
     } else {
-        println!("    skipped (ANTHROPIC_API_KEY): using the built-in rewrite of the prompt");
-    }
+        println!("    skipped ({why_not})");
+        format!("skipped · {why_not}")
+    };
+    let plan = plan.unwrap_or_else(|| {
+        let plan = ai::fallback_plan(prompt);
+        println!("    using the built-in rewrite instead, as the server would:");
+        println!("        {}", plan.music_prompt);
+        plan
+    });
+    report["claude"] = json!(claude);
+    report["plan"] = json!(plan);
     write(
         &out.join("plan.json"),
         &serde_json::to_vec_pretty(&plan).unwrap(),
     )?;
 
+    // ---- 2 and 3: the music, and what the engine makes of it.
     println!(
-        "2/3 ElevenLabs Music ({}) composes {} s",
+        "2/4 ElevenLabs Music ({}) composes {} s",
         providers.music_model,
         SONG_MS / 1000
     );
-    if providers.can_compose() {
+    let mut engine = "skipped · there is no song to chart".to_string();
+    let music = if providers.can_compose() {
         let started = Instant::now();
-        let song = providers.compose(&plan.music_prompt).await?;
-        let took = seconds(started);
-        let path = out.join("song.mp3");
-        write(&path, &song)?;
-        println!(
-            "    {took} s · {} kB · {}",
-            song.len() / 1000,
-            path.display()
-        );
-        report["music"] =
-            json!({ "seconds": took, "bytes": song.len(), "model": providers.music_model });
-        let chart = chart(&path, plan.difficulty)?;
-        write(
-            &out.join("beatmap.json"),
-            &serde_json::to_vec(&chart.beatmap).unwrap(),
-        )?;
-        println!(
-            "    engine: {:.1} BPM (asked for {}) · {} notes at {:?} · {:.1} s of audio",
-            chart.bpm, plan.bpm, chart.notes, plan.difficulty, chart.seconds
-        );
-        if chart.notes < FEW_NOTES {
-            println!(
-                "    WARNING: only {} notes; this song would make a thin level",
-                chart.notes
-            );
+        match providers.compose(&plan.music_prompt).await {
+            Ok(song) => {
+                let took = seconds(started);
+                let path = out.join("song.mp3");
+                write(&path, &song)?;
+                println!(
+                    "    {took} s · {} kB · {}",
+                    song.len() / 1000,
+                    path.display()
+                );
+                report["music"] =
+                    json!({ "seconds": took, "bytes": song.len(), "model": providers.music_model });
+                println!("3/4 The engine charts the song");
+                engine = match chart(&path, plan.difficulty) {
+                    Ok(chart) => {
+                        write(
+                            &out.join("beatmap.json"),
+                            &serde_json::to_vec(&chart.beatmap).unwrap(),
+                        )?;
+                        report["engine"] = json!({ "bpm": chart.bpm, "askedBpm": plan.bpm, "notes": chart.notes, "audioSeconds": chart.seconds });
+                        let thin = if chart.notes < FEW_NOTES {
+                            " · WARNING: few notes, a thin level"
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "ok · {:.1} BPM (asked for {}) · {} notes at {:?} · {:.1} s of audio{thin}",
+                            chart.bpm, plan.bpm, chart.notes, plan.difficulty, chart.seconds
+                        )
+                    }
+                    Err(e) => format!("FAILED · {e}"),
+                };
+                println!("    {engine}");
+                format!(
+                    "ok · {took} s · {} kB · {}",
+                    song.len() / 1000,
+                    path.display()
+                )
+            }
+            Err(e) => {
+                println!("    FAILED after {} s: {e}", seconds(started));
+                format!("FAILED · {e}")
+            }
         }
-        report["engine"] = json!({ "bpm": chart.bpm, "askedBpm": plan.bpm, "notes": chart.notes, "audioSeconds": chart.seconds });
     } else {
-        println!("    skipped (ELEVENLABS_API_KEY)");
-    }
+        println!("    skipped (ELEVENLABS_API_KEY is not set)");
+        "skipped · ELEVENLABS_API_KEY is not set".to_string()
+    };
 
+    // ---- 4: the announcer.
     println!(
-        "3/3 ElevenLabs speech ({}) reads a line in Thai",
+        "4/4 ElevenLabs speech ({}) reads a line in Thai",
         providers.speech_model
     );
-    if providers.can_speak() {
-        let mut line = SMOKE_LINE.to_string();
-        if providers.can_plan() {
+    let speech = if providers.can_speak() {
+        let mut line = ai::canned_line(Moment::Good, 0).to_string();
+        if use_claude {
             let started = Instant::now();
-            line = providers.commentary_line(Moment::Good, &[]).await?;
-            let took = seconds(started);
-            println!(
-                "    {took} s · Claude ({}) wrote: {line}",
-                providers.commentary_model
-            );
-            report["line"] =
-                json!({ "seconds": took, "text": line, "model": providers.commentary_model });
+            match providers.commentary_line(Moment::Good, &[]).await {
+                Ok(written) => {
+                    let took = seconds(started);
+                    println!(
+                        "    {took} s · Claude ({}) wrote: {written}",
+                        providers.commentary_model
+                    );
+                    report["line"] = json!({ "seconds": took, "text": written, "model": providers.commentary_model });
+                    line = written;
+                }
+                Err(e) => {
+                    println!("    Claude could not write the line ({e}); reading a built-in one")
+                }
+            }
         }
+        println!("    line: {line}");
         let started = Instant::now();
-        let voice = providers.speak(&line).await?;
-        let took = seconds(started);
-        let path = out.join("commentary.mp3");
-        write(&path, &voice)?;
-        println!(
-            "    {took} s · {} kB · {}",
-            voice.len() / 1000,
-            path.display()
-        );
-        report["speech"] = json!({ "seconds": took, "bytes": voice.len(), "characters": line.chars().count(), "model": providers.speech_model });
+        match providers.speak(&line).await {
+            Ok(voice) => {
+                let took = seconds(started);
+                let path = out.join("commentary.mp3");
+                write(&path, &voice)?;
+                println!(
+                    "    {took} s · {} kB · {}",
+                    voice.len() / 1000,
+                    path.display()
+                );
+                report["speech"] = json!({ "seconds": took, "bytes": voice.len(), "text": line, "characters": line.chars().count(), "model": providers.speech_model });
+                format!(
+                    "ok · {took} s · {} kB · {}",
+                    voice.len() / 1000,
+                    path.display()
+                )
+            }
+            Err(e) => {
+                println!("    FAILED after {} s: {e}", seconds(started));
+                format!("FAILED · {e}")
+            }
+        }
     } else {
         println!("    skipped (ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID)");
-    }
+        "skipped · ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are needed".to_string()
+    };
+
+    let steps = [
+        ("Claude", &claude),
+        ("Music", &music),
+        ("Engine", &engine),
+        ("Speech", &speech),
+    ];
+    report["summary"] = json!(
+        steps
+            .iter()
+            .map(|(name, result)| json!({ "step": name, "result": result }))
+            .collect::<Vec<_>>()
+    );
     write(
         &out.join("report.json"),
         &serde_json::to_vec_pretty(&report).unwrap(),
     )?;
+    println!("\nRESULT");
+    for (name, result) in steps {
+        println!("  {name:<7} {result}");
+    }
     println!("report: {}", out.join("report.json").display());
+    // Claude failing is reported above but is not the end: the server carries on without it.
+    if [&music, &engine, &speech]
+        .iter()
+        .any(|result| result.starts_with("FAILED"))
+    {
+        return Err("a step after Claude failed: see RESULT above".into());
+    }
     Ok(())
 }
 
@@ -298,7 +390,7 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
             println!("    already there ({file}); --force makes it again");
             continue;
         }
-        let (plan, _) = plan_for(providers, prompt).await?;
+        let plan = plan_for(providers, prompt).await;
         let started = Instant::now();
         let song = providers.compose(&plan.music_prompt).await?;
         write(&path, &song)?;
@@ -334,8 +426,8 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
 /// Every line and voice the announcer can need, made now so that nothing is made on stage.
 async fn commentary(providers: &Providers, data_dir: &Path, force: bool) -> Result<(), String> {
     say_missing(providers);
-    if !providers.can_plan() {
-        println!("the announcer's lines need ANTHROPIC_API_KEY: nothing was made");
+    if !providers.can_plan() && !providers.can_speak() {
+        println!("nothing to make yet: add the keys to .env and run this again");
         return Ok(());
     }
     if !providers.can_speak() {
@@ -346,11 +438,13 @@ async fn commentary(providers: &Providers, data_dir: &Path, force: bool) -> Resu
     }
     let store = Store::new(data_dir);
     let announcer = Announcer::default();
+    let mut built_in = 0;
     for moment in Moment::ALL {
         for variant in 0..VARIANTS {
             let slot = Slot { moment, variant };
             let started = Instant::now();
             let line = announcer.line(&store, providers, slot).await?;
+            built_in += usize::from(line == Announcer::built_in(slot));
             let mut voiced = "no voice";
             if providers.can_speak() {
                 voiced = "voice already there";
@@ -367,6 +461,12 @@ async fn commentary(providers: &Providers, data_dir: &Path, force: bool) -> Resu
         }
     }
     println!("kept in {}", data_dir.join("commentary").display());
+    if built_in > 0 {
+        println!(
+            "{built_in} of these are built-in lines, because Claude could not write them. \
+             When Claude works, `just warm-commentary --force` writes them all again."
+        );
+    }
     Ok(())
 }
 
@@ -398,7 +498,7 @@ async fn main() -> ExitCode {
                 Some(prompt) => {
                     let models = args.iter().position(|a| a == "--models").and_then(|i| args.get(i + 1)).map_or(COMPARE_MODELS, String::as_str);
                     let models: Vec<String> = models.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
-                    smoke(&providers, &prompt, &models, &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await
+                    smoke(&providers, &prompt, &models, flag("--skip-claude"), &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await
                 }
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
@@ -410,7 +510,7 @@ async fn main() -> ExitCode {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--models a,b] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-claude] [--models a,b] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
