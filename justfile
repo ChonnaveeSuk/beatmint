@@ -180,6 +180,14 @@ _with-stack +command: build-wasm
     for attempt in $(seq 1 120); do grep -q "anvil is running" target/tmp/shots-chain.log 2>/dev/null && break; sleep 0.5; done
     grep -q "anvil is running" target/tmp/shots-chain.log || { cat target/tmp/shots-chain.log; exit 1; }
     export RPC_URL={{anvil_rpc}} CHAIN_ID=31337 EXPLORER_URL= PORT=8797 PUBLIC_RPC_URL=/rpc MOCK_AI=1 TX_TYPE=auto WEB_DIR=
+    if [ "${REAL_AI:-}" = 1 ]; then
+        # The real services, with the keys from .env. Say what is missing instead of failing later.
+        missing=""
+        [ -n "${ANTHROPIC_API_KEY:-}" ] || missing="$missing ANTHROPIC_API_KEY"
+        [ -n "${ELEVENLABS_API_KEY:-}" ] || missing="$missing ELEVENLABS_API_KEY"
+        if [ -n "$missing" ]; then echo "REAL_AI=1 needs these in .env:$missing"; exit 0; fi
+        export MOCK_AI=0
+    fi
     export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)" RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
     export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5183 E2E_WEB_URL=http://localhost:5183
@@ -198,7 +206,9 @@ shots label="after": (_with-stack "SHOT_LABEL=" + label + " node e2e/shots.mjs")
 
 # Backup video of the main flow for the stage, 1920x1080, into fixtures/demo-video/ (not
 # committed): prompt → song → mint → pay → countdown → a bot plays → result → score on
-# chain → leaderboard. Uses MOCK_AI on a local chain; the song is mixed in afterwards.
+# chain → leaderboard, on a local chain; the song is mixed in afterwards. MOCK_AI by default;
+# REAL_AI=1 just record-demo makes the song with the real services (about $0.12, or nothing
+# if this prompt was made before) and the announcer speaks on the result screen.
 record-demo: (_with-stack "node e2e/record-demo.mjs")
 
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.

@@ -1,6 +1,8 @@
 // Records the main flow as a backup video for the stage (run with `just record-demo`):
 //   home → prompt → song → mint → pay → countdown → a bot plays the song → result →
 //   score on chain → the level page with its leaderboard
+// With REAL_AI=1 the song comes from the real services; the announcer's voice on the result
+// screen is played by the page but, like every other sound, is not in the recording.
 // 1920x1080 into fixtures/demo-video/. The browser's recording has no sound, so the level's
 // song is mixed in afterwards with ffmpeg, lined up with the moment the song started.
 import { execFileSync } from 'node:child_process'
@@ -52,7 +54,8 @@ try {
   await read(700)
   await page.locator('.hero-prompt button[type=submit]').click()
   step('the song is being made')
-  await page.locator('[data-testid=preview-count]').waitFor({ timeout: 120_000 })
+  // The real music service takes its time; the mock a few seconds.
+  await page.locator('[data-testid=preview-count]').waitFor({ timeout: 360_000 })
   step('the level is ready')
   await page.locator('[data-testid=preview-count]').scrollIntoViewIfNeeded()
   await read(3500)
