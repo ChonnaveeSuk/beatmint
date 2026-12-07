@@ -152,6 +152,8 @@ export interface BossCast {
   lines: Record<BossLine, string>
   /** Where each recorded line can be fetched. */
   voice: Partial<Record<BossLine, string>>
+  /** Set in a raid: the shared hit points and the damage the party had done when this run began. */
+  raid?: { maxHp: number; damage: number }
 }
 
 /** What a boss says in a level that has no boss of its own (a local file, the demo track). */
@@ -183,6 +185,8 @@ export interface BossOutcome {
   /** What the boss says about how it ended, and where its voice is. */
   line?: string
   voiceUrl?: string
+  /** Set in a raid: what this run alone took off the shared boss. `damage` then includes the party's earlier damage. */
+  own?: number
   /** The level hash the sprite and name were made from. */
   seed: string
   maxHp: number
@@ -193,10 +197,19 @@ export interface BossOutcome {
 /** The boss's hit points during one run. */
 export class BossFight {
   readonly maxHp: number
-  private dealt = 0
+  private dealt: number
+  private readonly before: number
 
-  constructor(maxHp: number) {
+  /** `already` is damage done before this run began: the rest of the party's, in a raid. */
+  constructor(maxHp: number, already = 0) {
     this.maxHp = Math.max(1, Math.floor(maxHp))
+    this.before = Math.max(0, Math.floor(already))
+    this.dealt = this.before
+  }
+
+  /** What this run alone has done. */
+  get own(): number {
+    return this.dealt - this.before
   }
 
   /** Takes `damage` off the boss. Returns true when this is the blow that brings it down. */
@@ -225,7 +238,9 @@ export class BossFight {
 
   outcome(seed: string, name: string, cast?: BossCast): BossOutcome {
     const line: BossLine = this.defeated ? 'defeat' : 'victory'
-    return { name, seed, maxHp: this.maxHp, damage: this.dealt, won: this.defeated, line: cast?.lines[line], voiceUrl: cast?.voice[line] }
+    // A raid that is not over has no winner yet: the boss keeps its gloating for later.
+    const speaks = !cast?.raid || this.defeated
+    return { name, seed, maxHp: this.maxHp, damage: this.dealt, won: this.defeated, line: speaks ? cast?.lines[line] : undefined, voiceUrl: speaks ? cast?.voice[line] : undefined, own: cast?.raid ? this.own : undefined }
   }
 }
 

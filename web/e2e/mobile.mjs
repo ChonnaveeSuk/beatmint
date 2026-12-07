@@ -39,6 +39,24 @@ try {
   check('the level picker leads to a host screen', /#\/host\/\d+$/.test(hostPage.url()), hostPage.url())
   await hostPage.goto(`${WEB}/#/host/${LEVEL}`)
 
+  // ---- the raid on the host screen (only with BOSS_MODE=1 on the server)
+  const bossMode = (await (await fetch(`${WEB}/api/config`)).json()).bossMode === true
+  const raidBox = hostPage.locator('[data-testid=host-raid]')
+  const raidNumber = async (id) => Number((await hostPage.locator(`[data-testid=${id}]`).textContent()).replace(/[^0-9/]/g, '').split('/')[0])
+  let raidBefore = null
+  if (bossMode) {
+    await raidBox.waitFor({ timeout: 15_000 })
+    raidBefore = await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json()
+    await hostPage.waitForFunction(() => document.querySelector('[data-testid=host-raid]')?.dataset.feed === 'stream', null, { timeout: 8000 })
+    check('the host screen shows the boss, kept up to date by a stream', true)
+    check('the boss on the host screen is big and has a name', (await hostPage.locator('[data-testid=host-raid] canvas').boundingBox()).width >= 120 && (await hostPage.locator('[data-testid=host-raid-name]').textContent()).trim().length >= 4)
+    check('the host screen shows the shared hit points', (await raidNumber('host-raid-hp')) === raidBefore.hp, `${await hostPage.locator('[data-testid=host-raid-hp]').textContent()} vs ${raidBefore.hp}`)
+    check('the host screen counts who is in the fight', (await raidNumber('host-raid-players')) === raidBefore.players)
+  } else {
+    await hostPage.waitForTimeout(1500)
+    check('with boss mode off the host screen has no boss', (await raidBox.count()) === 0)
+  }
+
   // ---- phone
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true })
   const page = await phone.newPage()
@@ -56,6 +74,12 @@ try {
   await page.locator('button', { hasText: 'PAY TO PLAY' }).tap()
   await page.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
   check('a guest on a phone paid by tapping and the game started without a calibration offer', (await page.locator('.offer').count()) === 0)
+  if (bossMode) {
+    // Paying is joining: the host counts the new player within a second, before they finish.
+    await hostPage.waitForFunction((before) => Number(document.querySelector('[data-testid=host-raid-players]')?.textContent.replace(/[^0-9]/g, '')) === before + 1, raidBefore.players, { timeout: 3000 })
+    check('the host screen counted the new player as soon as they paid', true)
+    check('the phone shows the shared boss, marked as a raid', (await page.locator('.boss-raid-tag').count()) === 1 && (await page.locator('[data-testid=boss-hp]').textContent()).replaceAll(',', '').endsWith(`/ ${raidBefore.maxHp}`), await page.locator('[data-testid=boss-hp]').textContent())
+  }
 
   const canvas = await page.locator('.play-stage canvas').boundingBox()
   check('the playfield is portrait and fills the screen width', canvas.width === 390 && canvas.height > canvas.width, `${canvas.width}x${canvas.height}`)
@@ -139,9 +163,29 @@ try {
   check('the touch run hit most notes on time', score > 50000, `score ${score}`)
   console.log(`      touch run: score ${score} · ${tally}`)
 
+  if (bossMode) {
+    const untouched = await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json()
+    check('a finished run does no damage until the server has checked it', untouched.damage === raidBefore.damage && untouched.plays === raidBefore.plays, JSON.stringify(untouched))
+  }
   await page.locator('button', { hasText: 'ส่งคะแนนขึ้น chain' }).tap()
   await page.locator('.submit [data-tx=success]', { hasText: 'ส่งคะแนน' }).waitFor({ timeout: 30_000 })
   check('the guest submitted from the phone through the relayer', true)
+  if (bossMode) {
+    const raidAfter = await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json()
+    check('the checked run took hit points off the shared boss', raidAfter.plays === raidBefore.plays + 1 && (raidAfter.damage > raidBefore.damage || raidBefore.defeated), `${raidBefore.damage} → ${raidAfter.damage}`)
+    await hostPage.waitForFunction((hp) => Number(document.querySelector('[data-testid=host-raid-hp]')?.textContent.replace(/[^0-9/]/g, '').split('/')[0]) === hp, raidAfter.hp, { timeout: 3000 })
+    check('the host screen showed the new hit points within a second or so, without a reload', true)
+    const top = await hostPage.locator('[data-testid=host-raid-top] li').allTextContents()
+    check('the host screen lists the top damage', top.length >= 1 && top.length <= 5 && top.some((row) => row.replaceAll(',', '').includes(String(raidAfter.top[0].damage))), top.join(' | '))
+    for (const size of [{ width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
+      await hostPage.setViewportSize(size)
+      await hostPage.waitForTimeout(300)
+      const wide = await hostPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+      check(`the host screen fits ${size.width}x${size.height} without sideways scrolling`, wide <= 0, `${wide}px too wide`)
+      await hostPage.screenshot({ path: `../docs/screenshots/raid-host-${size.width}x${size.height}.png` })
+    }
+    await hostPage.setViewportSize({ width: 1280, height: 720 })
+  }
 
   await hostPage.locator('.host-ranks li', { hasText: String(score) }).waitFor({ timeout: 6000 })
   check('the host leaderboard showed the new score within a few seconds, without a reload', (await hostPage.locator('.host-ranks li').count()) === rowsBefore + 1)

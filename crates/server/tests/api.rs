@@ -90,6 +90,7 @@ fn play(player: Address, hash: B256) -> PlayInfo {
         player,
         level_id: 1,
         scored: false,
+        round: 1,
         round_open: true,
         beatmap_hash: hash,
         chain_time: CHAIN_TIME,
@@ -174,6 +175,7 @@ impl Harness {
             relayer: None,
             providers: None,
             announcer: Default::default(),
+            raids: Default::default(),
             scoring: tokio::sync::Mutex::new(()),
         });
         Harness {
@@ -1143,6 +1145,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         relayer: None,
         providers: None,
         announcer: Default::default(),
+        raids: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
 
@@ -1291,6 +1294,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         relayer: None,
         providers: None,
         announcer: Default::default(),
+        raids: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h
@@ -1431,6 +1435,7 @@ async fn without_an_opus_copy_the_original_is_served() {
         relayer: None,
         providers: None,
         announcer: Default::default(),
+        raids: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h.upload_level().await;
@@ -1620,4 +1625,214 @@ async fn with_boss_mode_off_no_boss_is_made_or_stored() {
         )
         .await;
     assert_eq!(metadata["boss"], Value::Null);
+}
+
+/// What the engine says a log does to a boss.
+fn damage_of(log: &[Value]) -> u64 {
+    let events: Vec<beatmint_engine::InputEvent> =
+        serde_json::from_value(Value::Array(log.to_vec())).unwrap();
+    let replay = beatmint_engine::replay_log(&beatmap(), &events).unwrap();
+    u64::from(beatmint_engine::boss::damage(&replay.summary))
+}
+
+#[tokio::test]
+async fn without_boss_mode_there_is_no_raid() {
+    let h = Harness::new(true);
+    h.upload_level().await;
+    let (status, body) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "boss_mode_off");
+    let (status, _) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 1 }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A score is still signed exactly as before.
+    let (status, _) = h.score(1, ALICE, human_log(&beatmap()), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn raid_damage_is_what_the_server_replayed_once_per_paid_play() {
+    let h = Harness::with_flags(true, true, true);
+    h.upload_level().await;
+    let solo = u64::from(beatmint_engine::boss::solo_hp(&beatmap()));
+
+    let (status, fresh) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fresh["round"], 1);
+    assert_eq!(fresh["maxHp"], solo * 4);
+    assert_eq!(fresh["hp"], solo * 4);
+    assert_eq!(fresh["players"], 0);
+    assert_eq!(fresh["hash"], h.hash.as_str());
+    assert_eq!(fresh["title"], "Test Level");
+    assert!(
+        fresh["boss"]["lines"]["opening"]
+            .as_str()
+            .is_some_and(|line| !line.is_empty())
+    );
+
+    // Joining counts the player at once; their damage comes later.
+    let (status, joined) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 1 }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (joined["players"].as_u64(), joined["damage"].as_u64()),
+        (Some(1), Some(0))
+    );
+
+    let first = human_log(&beatmap());
+    let (status, _) = h.score(1, ALICE, first.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    // Asking again for the same play adds nothing.
+    let (status, _) = h.score(1, ALICE, first.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after_one) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(after_one["damage"], damage_of(&first));
+    assert_eq!(after_one["plays"], 1);
+
+    // A run the server refuses does no damage: AUTO PLAY, and a play of a closed round.
+    let (status, _) = h.score(6, ALICE, auto_log(&beatmap()), json!({})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = h.score(3, ALICE, first.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, unchanged) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(unchanged["damage"], after_one["damage"]);
+
+    // A second paid play by the same player adds to the same fight.
+    let second: Vec<Value> = first.iter().skip(10).cloned().collect();
+    let (status, _) = h.score(6, ALICE, second.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after_two) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(after_two["damage"], damage_of(&first) + damage_of(&second));
+    assert_eq!(
+        (after_two["players"].as_u64(), after_two["plays"].as_u64()),
+        (Some(1), Some(2))
+    );
+    assert_eq!(after_two["top"][0]["player"], format!("{ALICE:#x}"));
+    assert_eq!(after_two["top"][0]["plays"], 2);
+    assert!(after_two["seq"].as_u64() > after_one["seq"].as_u64());
+
+    let (status, _) = h.json("GET", "/api/raid/99", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 404 }))
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("unknown_play"))
+    );
+    let (status, body) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 3 }))
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::CONFLICT, Some("round_over"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fifty_players_at_once_add_up_exactly_and_the_stream_reports_it() {
+    const PLAYERS: u64 = 50;
+    let mut h = Harness::with_flags(true, true, true);
+    let hash = B256::from(beatmap().hash());
+    let signers: Vec<PrivateKeySigner> = (0..PLAYERS).map(|_| PrivateKeySigner::random()).collect();
+    let plays: HashMap<u64, PlayInfo> = signers
+        .iter()
+        .enumerate()
+        .map(|(i, signer)| (100 + i as u64, play(signer.address(), hash)))
+        .collect();
+    {
+        let state = Arc::get_mut(&mut h.state).unwrap();
+        state.chain = Some(Chain::Fixed(plays));
+        // Enough hit points that nothing is cut off at zero: every point must be counted.
+        state.raids = beatmint_server::raid::Raids::new(1000, None);
+    }
+    h.upload_level().await;
+    let h = Arc::new(h);
+
+    // The host screen's stream, open before anyone plays.
+    let request = Request::builder()
+        .uri("/api/raid/1/events")
+        .body(Body::empty())
+        .unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let mut body = response.into_body();
+
+    // Everyone plays a different run and sends it at the same moment.
+    let logs: Vec<Vec<Value>> = (0..PLAYERS as usize)
+        .map(|i| human_log(&beatmap()).into_iter().skip(i % 13).collect())
+        .collect();
+    let expected: u64 = logs.iter().map(|log| damage_of(log)).sum();
+    let started = std::time::Instant::now();
+    let sending: Vec<_> = signers
+        .iter()
+        .zip(&logs)
+        .enumerate()
+        .map(|(i, (signer, log))| {
+            let (h, log, player) = (h.clone(), log.clone(), signer.address());
+            let key = alloy_primitives::hex::encode_prefixed(signer.to_bytes());
+            tokio::spawn(async move {
+                let play_id = 100 + i as u64;
+                let (status, _) = h
+                    .json("POST", "/api/raid/join", json!({ "playId": play_id }))
+                    .await;
+                assert_eq!(status, StatusCode::OK);
+                let (status, body) = h
+                    .score_signed_by(&key, play_id, 1, player, log, json!({}))
+                    .await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+            })
+        })
+        .collect();
+    for task in sending {
+        task.await.unwrap();
+    }
+    let took = started.elapsed();
+
+    let (_, raid) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(
+        raid["damage"], expected,
+        "every replayed point is in the shared total"
+    );
+    assert_eq!(
+        (raid["players"].as_u64(), raid["plays"].as_u64()),
+        (Some(PLAYERS), Some(PLAYERS))
+    );
+    let best = logs.iter().map(|log| damage_of(log)).max().unwrap();
+    assert_eq!(raid["top"][0]["damage"], best);
+    assert_eq!(raid["top"].as_array().unwrap().len(), 5);
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "50 runs took {took:?}"
+    );
+
+    // The stream saw the fight go from untouched to its final state, never backwards.
+    let mut seen: Vec<Value> = Vec::new();
+    let mut text = String::new();
+    let reading = async {
+        while let Some(frame) = body.frame().await {
+            if let Some(data) = frame.unwrap().data_ref() {
+                text.push_str(std::str::from_utf8(data).unwrap());
+            }
+            seen = events(text.as_bytes())
+                .into_iter()
+                .map(|(_, data)| data)
+                .collect();
+            if seen.last().is_some_and(|last| last["plays"] == PLAYERS) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), reading)
+        .await
+        .expect("the stream reaches the final state");
+    assert_eq!(seen[0]["damage"], 0);
+    assert_eq!(seen.last().unwrap()["damage"], expected);
+    assert!(seen.windows(2).all(
+        |pair| pair[0]["damage"].as_u64() <= pair[1]["damage"].as_u64()
+            && pair[0]["seq"].as_u64() < pair[1]["seq"].as_u64()
+    ));
 }

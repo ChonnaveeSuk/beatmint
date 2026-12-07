@@ -19,6 +19,8 @@ pub struct PlayInfo {
     pub player: Address,
     pub level_id: u64,
     pub scored: bool,
+    /// The round of its level the play was paid in.
+    pub round: u64,
     /// False once the round the play belongs to has been closed.
     pub round_open: bool,
     pub beatmap_hash: B256,
@@ -50,6 +52,7 @@ impl Chain {
                     player: Address::ZERO,
                     level_id: 0,
                     scored: false,
+                    round: 0,
                     round_open: false,
                     beatmap_hash: B256::ZERO,
                     chain_time: 0,
@@ -111,10 +114,73 @@ impl Chain {
             player: play.player,
             level_id: play.levelId,
             scored: play.scored,
+            round: u64::from(play.round),
             round_open: U256::from(play.round) == current,
             beatmap_hash,
             chain_time,
         })
+    }
+}
+
+/// A level as the chain has it right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LevelNow {
+    /// The round being played.
+    pub round: u64,
+    pub beatmap_hash: B256,
+}
+
+impl Chain {
+    /// The level's current round and beatmap. None when there is no such level.
+    pub async fn level(&self, level_id: u64) -> Result<Option<LevelNow>, String> {
+        let (http, config) = match self {
+            // The fixed chain knows a level by the open plays it holds for it.
+            Chain::Fixed(plays) => {
+                return Ok(plays
+                    .values()
+                    .filter(|play| play.level_id == level_id && play.round_open)
+                    .max_by_key(|play| play.round)
+                    .map(|play| LevelNow {
+                        round: play.round,
+                        beatmap_hash: play.beatmap_hash,
+                    }));
+            }
+            Chain::Rpc { http, config } => (http, config),
+        };
+        let level = U256::from(level_id);
+        let call = |to: Address, data: Vec<u8>| {
+            rpc(
+                http,
+                &config.rpc_url,
+                "eth_call",
+                json!([{ "to": to, "data": hex(&data) }, "latest"]),
+            )
+        };
+        // A level that was never minted has no beatmap hash: the call reverts or is zero.
+        let Ok(raw) = call(
+            config.levels,
+            beatmapHashOfCall { levelId: level }.abi_encode(),
+        )
+        .await
+        else {
+            return Ok(None);
+        };
+        let beatmap_hash = beatmapHashOfCall::abi_decode_returns(&unhex(&raw)?)
+            .map_err(|e| format!("beatmapHashOf(): {e}"))?;
+        if beatmap_hash == B256::ZERO {
+            return Ok(None);
+        }
+        let raw = call(
+            config.vault,
+            currentRoundCall { levelId: level }.abi_encode(),
+        )
+        .await?;
+        let current = currentRoundCall::abi_decode_returns(&unhex(&raw)?)
+            .map_err(|e| format!("currentRound(): {e}"))?;
+        Ok(Some(LevelNow {
+            round: u64::try_from(current).map_err(|_| "currentRound(): too large")?,
+            beatmap_hash,
+        }))
     }
 }
 

@@ -220,6 +220,10 @@ record-demo: (_with-stack "node e2e/record-demo.mjs")
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
 load: (e2e "flow.mjs" "load.mjs")
 
+# The same load test as a raid: BOSS_MODE on, 50 guests fighting one shared boss.
+load-boss:
+    BOSS_MODE=1 just load
+
 # Party mode on the local chain: like dev-local, but reachable from phones on the same Wi-Fi.
 # Open the printed address plus /#/host on this machine, and scan the QR code with a phone.
 party:

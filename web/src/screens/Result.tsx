@@ -96,7 +96,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
         <div className={`boss-outcome ${boss.won ? 'boss-won' : 'boss-lost-fight'}`} data-testid="boss-outcome" data-won={boss.won}>
           <BossSprite seed={boss.seed} />
           <div>
-            <p className="boss-verdict">{boss.won ? 'ชนะ! ปราบบอสสำเร็จ' : 'แพ้… เพลงจบแต่บอสยังรอด'}</p>
+            <p className="boss-verdict">{boss.own !== undefined ? (boss.won ? 'ชนะ! ทั้งปาร์ตี้ปราบบอสสำเร็จ' : 'บอสยังยืนอยู่ ชวนเพื่อนมาช่วยตีต่อ') : boss.won ? 'ชนะ! ปราบบอสสำเร็จ' : 'แพ้… เพลงจบแต่บอสยังรอด'}</p>
             {boss.line && (
               <p className="boss-line" data-testid="boss-line">
                 “{boss.line}”
@@ -104,7 +104,9 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
             )}
             <p className="boss-detail">
               <b>{boss.name}</b>
-              {boss.won
+              {boss.own !== undefined
+                ? ` · รอบนี้คุณทำดาเมจ ${formatHp(boss.own)} · HP กลางเหลือราว ${formatHp(boss.maxHp - Math.min(boss.maxHp, boss.damage))} จาก ${formatHp(boss.maxHp)} (นับจริงเมื่อส่งคะแนน)`
+                : boss.won
                 ? ` · HP ${formatHp(boss.maxHp)} หมดเกลี้ยง (ทำดาเมจ ${formatHp(boss.damage)})`
                 : ` · เหลือ HP ${formatHp(boss.maxHp - boss.damage)} จาก ${formatHp(boss.maxHp)} (${Math.ceil(((boss.maxHp - boss.damage) / boss.maxHp) * 100)}%)`}
             </p>

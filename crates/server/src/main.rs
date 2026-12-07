@@ -62,6 +62,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         relayer,
         providers,
         announcer: Default::default(),
+        raids: beatmint_server::raid::Raids::new(
+            beatmint_server::raid::party_size_from_env()?,
+            Some(config.data_dir.join("raids")),
+        ),
         config,
         scoring: tokio::sync::Mutex::new(()),
     });

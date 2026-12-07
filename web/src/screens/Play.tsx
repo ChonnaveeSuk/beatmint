@@ -165,7 +165,9 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           stage.celebrate(mark, now)
           sfx.combo(mark)
         }
-        const fight = fighting ? new BossFight(bossHp(level.json)) : null
+        const party = bossCast.current?.raid
+        const fight = fighting ? (party ? new BossFight(party.maxHp, party.damage) : new BossFight(bossHp(level.json))) : null
+        if (fight?.defeated) root.current?.classList.add('boss-down')
         const bossParts = bossUi.current
         const showHp = () => {
           if (!fight) return
@@ -193,7 +195,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         // What the boss says: text in a bubble under its bar, and its voice when it has one.
         let saying: ReturnType<typeof setTimeout> | undefined
         let bossVoice: Voice | null = null
-        let saidHalf = false
+        let saidHalf = !!fight && fight.share <= 0.5
         const bossSay = (line: BossLine) => {
           const cast = bossCast.current
           const bubble = bossParts.say
@@ -517,6 +519,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             <div className="boss-info">
               <p className="boss-name">
                 <span data-testid="boss-name">{bossTitle}</span>
+                {boss.raid && <b className="boss-raid-tag">RAID</b>}
                 <b className="boss-rage-tag">RAGE!</b>
                 <b className="boss-down-tag">K.O.</b>
               </p>

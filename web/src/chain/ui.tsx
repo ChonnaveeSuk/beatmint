@@ -15,7 +15,10 @@ import { formatCoin, joinUrl, playsInRound } from '../host'
 import { QrCode } from '../QrCode'
 import { resumeAudio } from '../audio'
 import { fetchLeaderLine } from '../songs'
-import { VOICE_BUDGET_MS, newLeader, speak } from '../voice'
+import { VOICE_BUDGET_MS, type Voice, newLeader, speak } from '../voice'
+import { type BossLine, bossName, castBoss, formatHp } from '../boss'
+import { BossSprite } from '../BossSprite'
+import { type RaidFeed, type RaidView, raidCue, watchRaid } from '../raid'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
@@ -576,6 +579,43 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
   useEffect(() => {
     soundOn.current = sound
   }, [sound])
+  /** The level's shared boss fight; null when the server runs without boss mode. */
+  const [raid, setRaid] = useState<RaidView | null>(null)
+  const [feed, setFeed] = useState<RaidFeed>('off')
+  const [bossSaid, setBossSaid] = useState<{ line: BossLine; text: string } | null>(null)
+  const bossVoice = useRef<Voice | null>(null)
+  useEffect(() => {
+    if (levelId === null) return
+    let before: RaidView | null = null
+    let hide: ReturnType<typeof setTimeout> | undefined
+    const stop = watchRaid(
+      levelId,
+      (next) => {
+        setRaid(next)
+        const cue = next ? raidCue(before, next) : null
+        before = next
+        if (!next || !cue) return
+        // The boss speaks to the room: its line on screen, and its voice when it has one.
+        const cast = castBoss(next.boss, `/api/levels/${next.hash}`)
+        setBossSaid({ line: cue, text: cast.lines[cue] })
+        clearTimeout(hide)
+        hide = setTimeout(() => setBossSaid(null), 9000)
+        const url = cast.voice[cue]
+        if (url && soundOn.current) {
+          bossVoice.current?.stop()
+          bossVoice.current = speak(url, VOICE_BUDGET_MS)
+        }
+      },
+      setFeed,
+    )
+    return () => {
+      stop()
+      clearTimeout(hide)
+      bossVoice.current?.stop()
+      setRaid(null)
+      setBossSaid(null)
+    }
+  }, [levelId])
 
   useEffect(() => {
     if (levelId === null) return
@@ -592,7 +632,13 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
       setAnnouncement(line.text)
       clearTimeout(hide)
       hide = setTimeout(() => setAnnouncement(''), 8000)
-      if (line.audioUrl && soundOn.current) speak(line.audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
+      if (!line.audioUrl || !soundOn.current) return
+      // The boss has the floor when it is speaking; the announcer follows.
+      const boss = bossVoice.current
+      if (boss) {
+        await boss.done
+        if (current) speak(line.audioUrl, VOICE_BUDGET_MS)
+      } else speak(line.audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
     }
     const poll = async () => {
       // A hidden tab would only be throttled; skip the work until it is shown again.
@@ -637,6 +683,49 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
   const plays = playsInRound(level.current.pool, level.fee)
   return (
     <section className="host" data-level={levelId}>
+      {raid && (
+        <div className={`host-raid ${raid.defeated ? 'host-raid-down' : ''}`} data-testid="host-raid" data-feed={feed} data-seq={raid.seq}>
+          <BossSprite seed={raid.hash} className="host-raid-sprite" />
+          <div className="host-raid-info">
+            <p className="eyebrow">BOSS RAID · ทุกคนในห้องช่วยกันตี</p>
+            <h2>
+              <span data-testid="host-raid-name">{raid.boss?.name || bossName(raid.hash)}</span>
+              {raid.defeated && <b className="host-raid-ko">K.O.</b>}
+            </h2>
+            {raid.boss?.personality && <p className="host-raid-personality">{raid.boss.personality}</p>}
+            <div className="host-raid-hp" role="progressbar" aria-label="พลังชีวิตของบอส" aria-valuemin={0} aria-valuemax={raid.maxHp} aria-valuenow={raid.hp}>
+              <i style={{ transform: `scaleX(${(raid.hp / raid.maxHp).toFixed(4)})` }} />
+            </div>
+            <p className="host-raid-numbers">
+              <span data-testid="host-raid-hp">
+                HP {formatHp(raid.hp)} / {formatHp(raid.maxHp)}
+              </span>
+              <span data-testid="host-raid-players">{raid.players} คนร่วมตี</span>
+            </p>
+            {bossSaid && (
+              <p className="host-raid-say" role="status" data-testid="host-raid-say" data-line={bossSaid.line}>
+                “{bossSaid.text}”
+              </p>
+            )}
+          </div>
+          <div className="host-raid-top">
+            <p className="eyebrow">TOP DAMAGE</p>
+            {raid.top.length === 0 ? (
+              <p className="host-empty">ยังไม่มีใครตีโดน</p>
+            ) : (
+              <ol data-testid="host-raid-top">
+                {raid.top.map((fighter, index) => (
+                  <li key={fighter.player}>
+                    <span className="board-rank">{index + 1}</span>
+                    <span className="mono">{shortAddress(fighter.player as Address)}</span>
+                    <b>{formatHp(fighter.damage)}</b>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </div>
+      )}
       <div className="host-join">
         <p className="eyebrow">สแกนเพื่อเล่น · ไม่ต้องมี wallet</p>
         <QrCode text={join.url} label={`QR code ไปยัง ${join.url}`} />
@@ -682,6 +771,7 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
         <p className="host-foot" role="status">
           {stale ? 'ติดต่อ chain ไม่ได้ ข้อมูลอาจไม่ใช่ล่าสุด · ' : ''}
           อัปเดตทุก {HOST_POLL_MS / 1000} วินาที · แสดง 10 อันดับแรก
+          {raid ? ` · บอส: ${feed === 'stream' ? 'สด (stream)' : 'ถามทุก 1 วินาที'}` : ''}
         </p>
         <button
           type="button"
@@ -694,7 +784,7 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
             setSound(!sound)
           }}
         >
-          {sound ? '🔊 เสียงประกาศอันดับ 1: เปิด' : '🔇 เสียงประกาศอันดับ 1: ปิด'}
+          {raid ? (sound ? '🔊 เสียงบอสและประกาศอันดับ 1: เปิด' : '🔇 เสียงบอสและประกาศอันดับ 1: ปิด') : sound ? '🔊 เสียงประกาศอันดับ 1: เปิด' : '🔇 เสียงประกาศอันดับ 1: ปิด'}
         </button>
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>

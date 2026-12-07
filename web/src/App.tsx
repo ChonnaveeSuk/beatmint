@@ -1,4 +1,5 @@
 import { type BossCast, castBoss } from './boss'
+import { joinRaid } from './raid'
 import { type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { audioContext, encodeWav, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
 import { type ChainInfo, fetchAudio, fetchBeatmap, fetchMetadata, loadChainInfo } from './chain/api'
@@ -252,7 +253,7 @@ function App() {
       // Resume inside the click that paid, before any awaited download.
       await resumeAudio()
       await loadEngine()
-      const [beatmap, audio, metadata] = await Promise.all([
+      const [beatmap, audio, metadata, party] = await Promise.all([
         fetchBeatmap(run.hash),
         loadLevelAudio(run.hash, {
           fetchAudio,
@@ -262,6 +263,8 @@ function App() {
         }),
         // Only for the side panel; a level plays without it.
         fetchMetadata(run.hash).catch(() => null),
+        // In boss mode a paid play is a raid: the player joins the level's shared fight.
+        features.bossMode ? joinRaid(run.playId) : null,
       ])
       const buffer = audio.decoded
       document.documentElement.dataset.levelAudio = `${audio.format}:${audio.bytes}`
@@ -272,7 +275,7 @@ function App() {
           buffer,
           level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash },
           info: { prompt: metadata?.prompt ?? undefined, creator: run.creator, levelId: run.levelId },
-          boss: metadata?.boss ? castBoss(metadata.boss, `/api/levels/${run.hash}`) : undefined,
+          boss: features.bossMode ? { ...castBoss(metadata?.boss, `/api/levels/${run.hash}`), raid: party ? { maxHp: party.maxHp, damage: party.damage } : undefined } : undefined,
         },
         false,
         false,
