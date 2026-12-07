@@ -1,7 +1,7 @@
 //! The rage phase of a boss level, on synthesised audio with a known loud stretch.
 
 use beatmint_engine::boss::{boss_hp, damage, defeated, solo_hp};
-use beatmint_engine::{Beatmap, Difficulty, generate, generate_boss, judge_log, InputEvent};
+use beatmint_engine::{Beatmap, Difficulty, InputEvent, generate, generate_boss, judge_log};
 
 mod common;
 use common::{Noise, SR, drum_loop, hat};
@@ -50,10 +50,15 @@ fn the_rage_phase_sits_on_the_loudest_stretch_and_is_denser_at_every_difficulty(
         let boss = generate_boss(&pcm, SR, difficulty).unwrap();
         assert_eq!(plain.rage, None, "an ordinary level has no rage phase");
         boss.validate().unwrap();
-        let rage = boss.rage.unwrap_or_else(|| panic!("{difficulty:?}: no rage phase"));
+        let rage = boss
+            .rage
+            .unwrap_or_else(|| panic!("{difficulty:?}: no rage phase"));
 
         let length = rage.end_ms - rage.start_ms;
-        assert!((6000..=10_000).contains(&length), "{difficulty:?}: {length} ms long");
+        assert!(
+            (6000..=10_000).contains(&length),
+            "{difficulty:?}: {length} ms long"
+        );
         assert!(
             f64::from(rage.start_ms) >= LOUD_FROM_S * 1000.0 - 600.0
                 && f64::from(rage.end_ms) <= LOUD_TO_S * 1000.0 + 600.0,
@@ -65,15 +70,19 @@ fn the_rage_phase_sits_on_the_loudest_stretch_and_is_denser_at_every_difficulty(
         let before = times_in(&plain, rage.start_ms, rage.end_ms).len();
         let after = times_in(&boss, rage.start_ms, rage.end_ms).len();
         // Hard is close to a note on every 16th already, so it has the least room to grow.
-        let growth = if difficulty == Difficulty::Hard { 1.15 } else { 1.25 };
+        let growth = if difficulty == Difficulty::Hard {
+            1.15
+        } else {
+            1.25
+        };
         assert!(
             after as f64 >= before as f64 * growth,
             "{difficulty:?}: {after} note times in the rage phase, {before} without it"
         );
         // Denser than the rest of the same chart, too.
         let inside_nps = after as f64 / (f64::from(length) / 1000.0);
-        let outside = times_in(&boss, 0, rage.start_ms).len()
-            + times_in(&boss, rage.end_ms, u32::MAX).len();
+        let outside =
+            times_in(&boss, 0, rage.start_ms).len() + times_in(&boss, rage.end_ms, u32::MAX).len();
         let outside_nps = outside as f64 / ((f64::from(boss.duration_ms - length)) / 1000.0);
         assert!(
             inside_nps > outside_nps * 1.2,
@@ -121,7 +130,11 @@ fn the_rage_phase_stays_playable() {
             );
         }
         let mut last_in_lane = [None::<u32>; 4];
-        for note in boss.notes.iter().filter(|n| rage.contains(i64::from(n.t_ms))) {
+        for note in boss
+            .notes
+            .iter()
+            .filter(|n| rage.contains(i64::from(n.t_ms)))
+        {
             if let Some(previous) = last_in_lane[note.lane as usize] {
                 assert!(
                     f64::from(note.t_ms - previous) >= limits.jack_gap_ms - 1.5,
@@ -175,7 +188,11 @@ fn a_song_without_a_steady_tempo_still_gets_a_rage_phase_from_what_is_heard() {
         common::snare(&mut pcm, SR, t, &mut noise);
         step = step.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         let jitter = f64::from((step >> 16) % 400) / 1000.0;
-        t += if (20.0..30.0).contains(&t) { 0.16 + jitter * 0.3 } else { 0.55 + jitter };
+        t += if (20.0..30.0).contains(&t) {
+            0.16 + jitter * 0.3
+        } else {
+            0.55 + jitter
+        };
     }
     // Easy thins the most, so its rage limits have something to let through.
     let boss = generate_boss(&pcm, SR, Difficulty::Easy).unwrap();

@@ -1,3 +1,4 @@
+import type { BossData } from './boss'
 import type { Difficulty, Summary } from './engine'
 
 /** What the server decided about a song before making it. */
@@ -27,6 +28,8 @@ export interface GeneratedSong {
   plan: SongPlan
   audioUrl: string
   cached: boolean
+  /** The level's boss, when the server runs with boss mode on. */
+  boss?: BossData | null
 }
 
 export const MAX_PROMPT_CHARS = 300

@@ -86,7 +86,10 @@ impl std::fmt::Display for BeatmapError {
             Self::BadLane { index } => write!(f, "note {index} has a lane outside 0..=3"),
             Self::NotSorted { index } => write!(f, "note {index} is out of order or duplicated"),
             Self::PastEnd { index } => write!(f, "note {index} is after the end of the song"),
-            Self::BadRage => write!(f, "the rage phase is empty or runs past the end of the song"),
+            Self::BadRage => write!(
+                f,
+                "the rage phase is empty or runs past the end of the song"
+            ),
         }
     }
 }

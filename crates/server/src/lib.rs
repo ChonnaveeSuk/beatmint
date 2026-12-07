@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod announcer;
+pub mod boss;
 pub mod chain;
 pub mod config;
 pub mod providers;
@@ -41,6 +42,8 @@ const MAX_TITLE_CHARS: usize = 80;
 const LEVEL_AUDIO_CACHE: &str = "public, max-age=31536000, immutable";
 /// How long making a level waits for Claude before using the built-in rewrite of the prompt.
 const PLAN_WAIT: Duration = Duration::from_secs(20);
+/// A boss line's voice that is not back by now is left out; the line is still shown as text.
+const BOSS_VOICE_WAIT: Duration = Duration::from_secs(20);
 
 pub struct AppState {
     pub config: Config,
@@ -100,6 +103,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/guest/claim", post(guest_claim))
         .route("/api/songs", post(post_song))
         .route("/api/songs/{id}/audio", get(get_song_audio))
+        .route("/api/songs/{id}/{file}", get(get_song_boss_voice))
         .route("/api/commentary", post(post_commentary))
         .route("/api/commentary/{name}/audio", get(get_commentary_audio))
         .route("/api/{*rest}", any(no_such_api))
@@ -340,9 +344,36 @@ async fn put_beatmap(
                 .collect::<String>()
         })
         .filter(|p| !p.is_empty());
+    // The boss made with the level's song, found by the prompt; a level whose song has none
+    // (an uploaded file, a song made before boss mode) gets the built-in boss for its music.
+    let boss = if state.config.boss_mode {
+        let song = prompt
+            .as_deref()
+            .and_then(ai::clean_prompt)
+            .map(|prompt| ai::song_id(&prompt));
+        let made = match &song {
+            Some(id) => state.store.song_boss(id).await.ok().flatten(),
+            None => None,
+        };
+        Some(match made {
+            Some(boss) => (boss, song),
+            None => (
+                boss::fallback(prompt.as_deref().unwrap_or_default(), &title),
+                None,
+            ),
+        })
+    } else {
+        None
+    };
     state
         .store
-        .save_level(hash, &title, prompt.as_deref(), &upload.beatmap)
+        .save_level(
+            hash,
+            &title,
+            prompt.as_deref(),
+            &upload.beatmap,
+            boss.as_ref().map(|(boss, song)| (boss, song.as_deref())),
+        )
         .await
         .map_err(internal)?;
     Ok(Json(
@@ -497,6 +528,11 @@ async fn get_level_file(
                     None => "A BeatMint rhythm level.".to_string(),
                 },
                 "prompt": meta.prompt,
+                // A level minted before boss mode has no boss of its own: it gets the
+                // built-in one for its music, without a voice.
+                "boss": meta.boss.clone().or_else(|| state.config.boss_mode.then(|| {
+                    boss::fallback(meta.prompt.as_deref().unwrap_or_default(), &meta.title)
+                })),
                 "beatmap_hash": hash,
                 "beatmap": format!("{base}/beatmap.json"),
                 "animation_url": meta.audio_type.as_ref().map(|_| format!("{base}/audio")),
@@ -528,8 +564,105 @@ async fn get_level_file(
             )
                 .into_response())
         }
+        voice if boss::Line::from_file(voice).is_some() => {
+            let line = boss::Line::from_file(voice).expect("checked above");
+            let bytes = state
+                .store
+                .level_boss_voice(hash, line)
+                .await
+                .map_err(internal)?
+                .ok_or_else(missing)?;
+            Ok((
+                [
+                    (header::CONTENT_TYPE, "audio/mpeg"),
+                    (header::CACHE_CONTROL, LEVEL_AUDIO_CACHE),
+                ],
+                bytes,
+            )
+                .into_response())
+        }
         _ => Err(missing()),
     }
+}
+
+/// The boss of a song: the stored one, or made now and stored. Claude writes it and
+/// ElevenLabs voices its four lines, once; without them it is the built-in boss for the
+/// kind of music, with no voice. Never fails: a level always has a boss.
+async fn boss_for_song(state: &AppState, plan: &ai::SongPlan, prompt: &str) -> boss::Boss {
+    if let Ok(Some(boss)) = state.store.song_boss(&plan.id).await {
+        return boss;
+    }
+    let live = (!state.config.mock_ai)
+        .then_some(state.providers.as_ref())
+        .flatten();
+    let written = match live.filter(|providers| providers.can_plan()) {
+        Some(providers) => providers.boss(prompt, &plan.title).await,
+        None => Err("no language model".to_string()),
+    };
+    let mut boss = written.unwrap_or_else(|e| {
+        if live.is_some() {
+            eprintln!("FALLBACK: built-in boss: {e}");
+        }
+        boss::fallback(prompt, &plan.title)
+    });
+    if let Some(providers) = live.filter(|providers| providers.can_speak()) {
+        let speak = |line: boss::Line| {
+            let text = boss.line(line).to_string();
+            async move {
+                let spoken = tokio::time::timeout(BOSS_VOICE_WAIT, providers.speak(&text)).await;
+                (
+                    line,
+                    spoken.unwrap_or_else(|_| Err("ElevenLabs speech: no voice in time".into())),
+                )
+            }
+        };
+        let [opening, half, victory, defeat] = boss::Line::ALL;
+        let spoken = tokio::join!(speak(opening), speak(half), speak(victory), speak(defeat));
+        let mut voiced = Vec::new();
+        for (line, audio) in [spoken.0, spoken.1, spoken.2, spoken.3] {
+            let saved = match audio {
+                Ok(audio) => state
+                    .store
+                    .save_song_boss_voice(&plan.id, line, &audio)
+                    .await
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            };
+            match saved {
+                Ok(()) => voiced.push(line),
+                Err(e) => eprintln!("the boss's {} line has no voice: {e}", line.slug()),
+            }
+        }
+        boss.voiced = voiced;
+    }
+    if let Err(e) = state.store.save_song_boss(&plan.id, &boss).await {
+        eprintln!("the boss could not be stored: {e}");
+    }
+    boss
+}
+
+async fn get_song_boss_voice(
+    State(state): State<Arc<AppState>>,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let unknown = || {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_song",
+            "no such song file".into(),
+        )
+    };
+    if !ai::is_song_id(&id) {
+        return Err(bad("bad_song_id", "not a song id"));
+    }
+    let line = boss::Line::from_file(&file).ok_or_else(unknown)?;
+    let bytes = state
+        .store
+        .song_boss_voice(&id, line)
+        .await
+        .map_err(internal)?
+        .ok_or_else(unknown)?;
+    Ok(([(header::CONTENT_TYPE, "audio/mpeg")], bytes).into_response())
 }
 
 #[derive(Deserialize)]
@@ -765,18 +898,22 @@ async fn post_song(
     let (events, stream) = tokio::sync::mpsc::channel(8);
     tokio::spawn(async move {
         let id = ai::song_id(&prompt);
-        let done = |plan: &ai::SongPlan| {
+        let done = |plan: &ai::SongPlan, boss: Option<boss::Boss>| {
             song_event(
                 "done",
-                json!({ "plan": plan, "audioUrl": format!("/api/songs/{}/audio", plan.id), "cached": false }),
+                json!({ "plan": plan, "audioUrl": format!("/api/songs/{}/audio", plan.id), "cached": false, "boss": boss }),
             )
         };
         match state.store.song_plan(&id).await {
             Ok(Some(plan)) => {
+                let boss = match state.config.boss_mode {
+                    true => Some(boss_for_song(&state, &plan, &prompt).await),
+                    false => None,
+                };
                 let _ = events
                     .send(song_event(
                         "done",
-                        json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true }),
+                        json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true, "boss": boss }),
                     ))
                     .await;
                 return;
@@ -822,6 +959,11 @@ async fn post_song(
         if events.send(song_event("status", composing)).await.is_err() {
             return;
         }
+        // The boss is written and voiced while the song is composed, which takes longer.
+        let boss = state.config.boss_mode.then(|| {
+            let (state, plan, prompt) = (state.clone(), plan.clone(), prompt.clone());
+            tokio::spawn(async move { boss_for_song(&state, &plan, &prompt).await })
+        });
         let song = match live {
             Some(providers) => providers.compose_for(&mut plan, &prompt).await,
             None => {
@@ -841,8 +983,12 @@ async fn post_song(
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e),
         };
+        let boss = match boss {
+            Some(making) => making.await.ok(),
+            None => None,
+        };
         let last = match saved {
-            Ok(()) => done(&plan),
+            Ok(()) => done(&plan, boss),
             Err(e) => failed("composing", e),
         };
         let _ = events.send(last).await;

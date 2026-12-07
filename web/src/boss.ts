@@ -130,9 +130,59 @@ export function bossName(seed: string): string {
   return `${head}${tail}`
 }
 
+/** The four moments a boss speaks. */
+export type BossLine = 'opening' | 'half' | 'victory' | 'defeat'
+
+/** A level's boss as the server keeps it (song `done` event, level metadata). */
+export interface BossData {
+  name: string
+  personality: string
+  lines: Record<BossLine, string>
+  /** True when it is one of the server's built-in bosses, not written by the language model. */
+  fallback?: boolean
+  /** The lines that have a recorded voice. */
+  voiced?: BossLine[]
+}
+
+/** The boss as the game screen uses it. */
+export interface BossCast {
+  /** Absent for a level with no boss of its own: a name is made from the level's hash. */
+  name?: string
+  personality?: string
+  lines: Record<BossLine, string>
+  /** Where each recorded line can be fetched. */
+  voice: Partial<Record<BossLine, string>>
+}
+
+/** What a boss says in a level that has no boss of its own (a local file, the demo track). */
+export const HOUSE_LINES: Record<BossLine, string> = {
+  opening: 'มาแล้วเหรอ ลองดูสิว่านิ้วเจ้าจะตามจังหวะข้าทันไหม',
+  half: 'โอ๊ย พลังหายไปครึ่งหนึ่งแล้ว เบามือหน่อยได้ไหม',
+  victory: 'ฮ่า ๆ รอบนี้ข้าชนะ ซ้อมนิ้วแล้วกลับมาแก้มือนะ',
+  defeat: 'ยอมแล้ว ๆ นิ้วพวกเจ้าไวเกินไป ข้าขอกลับไปซ้อมก่อน',
+}
+
+const BOSS_LINES: BossLine[] = ['opening', 'half', 'victory', 'defeat']
+
+/**
+ * `data` is what the server sent, if anything; `base` is where its voices live
+ * (`/api/songs/<id>` or `/api/levels/<hash>`). Anything missing or misshapen falls back to
+ * the house lines, so a fight always has something to say.
+ */
+export function castBoss(data: BossData | null | undefined, base: string | null): BossCast {
+  const usable = !!data && typeof data.name === 'string' && data.name.trim() !== '' && !!data.lines && BOSS_LINES.every((line) => typeof data.lines[line] === 'string' && data.lines[line].trim() !== '')
+  if (!usable) return { lines: HOUSE_LINES, voice: {} }
+  const voice: Partial<Record<BossLine, string>> = {}
+  if (base) for (const line of data.voiced ?? []) if (BOSS_LINES.includes(line)) voice[line] = `${base}/boss-${line}.mp3`
+  return { name: data.name, personality: data.personality || undefined, lines: data.lines, voice }
+}
+
 /** What the result screen says about the fight. */
 export interface BossOutcome {
   name: string
+  /** What the boss says about how it ended, and where its voice is. */
+  line?: string
+  voiceUrl?: string
   /** The level hash the sprite and name were made from. */
   seed: string
   maxHp: number
@@ -173,8 +223,9 @@ export class BossFight {
     return this.dealt >= this.maxHp
   }
 
-  outcome(seed: string, name: string): BossOutcome {
-    return { name, seed, maxHp: this.maxHp, damage: this.dealt, won: this.defeated }
+  outcome(seed: string, name: string, cast?: BossCast): BossOutcome {
+    const line: BossLine = this.defeated ? 'defeat' : 'victory'
+    return { name, seed, maxHp: this.maxHp, damage: this.dealt, won: this.defeated, line: cast?.lines[line], voiceUrl: cast?.voice[line] }
   }
 }
 

@@ -1,3 +1,4 @@
+import type { BossData } from '../boss'
 import type { Beatmap, Summary } from '../engine'
 
 /** What `/api/config` reports about the deployment. */
@@ -66,6 +67,8 @@ export interface LevelMetadata {
   /** The prompt the song was made from, when the creator's browser recorded one. */
   prompt?: string | null
   attributes?: { trait_type: string; value: string | number }[]
+  /** The level's boss, when it has one. */
+  boss?: BossData | null
 }
 
 export async function fetchMetadata(hash: string): Promise<LevelMetadata | null> {

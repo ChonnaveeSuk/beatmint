@@ -2198,6 +2198,37 @@ html.playing body {
   font-size: 26px;
 }
 
+/* What the boss says, under its bar. It never takes a tap from the lanes. */
+.boss-say {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 12px;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--black);
+  background: var(--ink);
+  border: 3px solid var(--black);
+  box-shadow: 3px 3px 0 var(--black);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.boss-say[hidden] {
+  display: none;
+}
+
+.boss-line {
+  margin: 2px 0 4px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
 /* The fight on the result screen. */
 .boss-outcome {
   display: flex;

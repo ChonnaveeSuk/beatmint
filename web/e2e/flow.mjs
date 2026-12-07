@@ -96,6 +96,14 @@ async function playRun(on, beatmapHash, skipEvery) {
   await on.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
   // The boss is there exactly when the server was started with BOSS_MODE=1.
   check(`the play screen ${bossMode ? 'has a' : 'has no'} boss`, ((await on.locator('[data-testid=boss]').count()) > 0) === bossMode)
+  if (bossMode) {
+    // The level was made from a synthwave prompt with the stand-in AI: its boss is the
+    // server's built-in one for electronic music, kept in the level's metadata.
+    const bossName = (await on.locator('[data-testid=boss-name]').textContent()).trim()
+    check("the boss is the level's own, from its metadata", ['ดีเจเบสล้นลำโพง', 'เจ้าซินธ์ไฟกะพริบ'].includes(bossName), bossName)
+    const said = on.locator('[data-testid=boss-say]')
+    check('the boss opens the fight with a line', (await said.getAttribute('data-line')) === 'opening' && (await said.textContent()).includes('เบส'), await said.textContent())
+  }
   if (process.env.E2E_SHOT_DIR) {
     await on.waitForFunction(() => window.__beatmintSongNow() > -1500, null, { timeout: 30_000 })
     await on.screenshot({ path: `${process.env.E2E_SHOT_DIR}/countdown-${skipEvery}.png` })

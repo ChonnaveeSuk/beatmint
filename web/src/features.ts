@@ -12,13 +12,22 @@ export function featuresFrom(body: unknown): Features {
   return { bossMode: config.bossMode === true }
 }
 
-/** Everything off when the server cannot be reached: the game then runs as it always has. */
-export async function loadFeatures(): Promise<Features> {
-  try {
-    const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
-    if (!response.ok) return NO_FEATURES
-    return featuresFrom(await response.json())
-  } catch {
-    return NO_FEATURES
+/**
+ * Everything off when the server cannot be reached: the game then runs as it always has.
+ * One slow answer on a crowded network must not switch a feature off for the whole visit,
+ * so a timeout or a network error is asked again.
+ */
+export async function loadFeatures(attempts = 3, pauseMs = 1500): Promise<Features> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
+      // A site with no server behind it answers 404: asking again would not help.
+      if (response.ok) return featuresFrom(await response.json())
+      if (response.status === 404) return NO_FEATURES
+    } catch {
+      // Timed out or offline: try again.
+    }
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, pauseMs))
   }
+  return NO_FEATURES
 }

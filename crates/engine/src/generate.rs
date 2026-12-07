@@ -476,6 +476,7 @@ const RAGE_MARGIN_MS: f64 = 2000.0;
 /// Finds the loudest stretch of the song (the chorus, in most music) and charts it with
 /// the difficulty's rage limits. `base` is the chart without a rage phase. None when the
 /// song is too short for one, or when the stretch would come out no denser than it was.
+#[allow(clippy::too_many_arguments)]
 fn rage_phase(
     pcm: &[f32],
     sample_rate: u32,
@@ -512,11 +513,7 @@ fn rage_phase(
     // note even when nothing was detected there. Detected onsets are stronger, so they win
     // wherever the limits force a choice.
     if let Some(tempo) = tempo {
-        let section: Vec<Onset> = onsets
-            .iter()
-            .filter(|o| inside(o.t_ms))
-            .copied()
-            .collect();
+        let section: Vec<Onset> = onsets.iter().filter(|o| inside(o.t_ms)).copied().collect();
         if grid_fit(&section, &tempo) >= MIN_GRID_FIT {
             let step = tempo.period_ms / 4.0;
             let mut slot = ((start_ms - tempo.offset_ms) / step).ceil() as i64;

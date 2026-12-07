@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { BossSprite } from '../BossSprite'
 import { formatHp } from '../boss'
 import { downloadCard } from '../card'
@@ -7,7 +7,7 @@ import { clampOffset } from '../settings'
 import { formatMs } from '../game/timing'
 import { submitBlocker } from '../submission'
 import type { Commentary } from '../songs'
-import { VOICE_BUDGET_MS, speak } from '../voice'
+import { VOICE_BUDGET_MS, type Voice, speak } from '../voice'
 import type { PlayResult } from './Play'
 
 interface Props {
@@ -39,10 +39,34 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
   // The voice follows the text when it is ready in time; the screen never waits for it.
   const audioUrl = commentary?.line.audioUrl ?? null
   const askedAt = commentary?.askedAt ?? 0
+  // The boss has the first word; the announcer waits for it to finish.
+  const bossVoiceUrl = result.boss?.voiceUrl
+  const bossVoice = useRef<Voice | null>(null)
+  useEffect(() => {
+    if (!bossVoiceUrl || !voiceOn) return
+    const voice = speak(bossVoiceUrl, VOICE_BUDGET_MS)
+    bossVoice.current = voice
+    return () => {
+      voice.stop()
+      bossVoice.current = null
+    }
+  }, [bossVoiceUrl, voiceOn])
   useEffect(() => {
     if (!audioUrl || !voiceOn) return
-    const voice = speak(audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
-    return () => voice.stop()
+    let voice: Voice | null = null
+    let cancelled = false
+    const before = bossVoice.current
+    const start = () => {
+      if (cancelled) return
+      // Waiting for the boss is not the announcer being late: its budget starts over.
+      voice = speak(audioUrl, before ? VOICE_BUDGET_MS : VOICE_BUDGET_MS - (performance.now() - askedAt))
+    }
+    if (before) void before.done.then(start)
+    else start()
+    return () => {
+      cancelled = true
+      voice?.stop()
+    }
   }, [audioUrl, askedAt, voiceOn])
   const { summary, hits, boss } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
@@ -73,6 +97,11 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
           <BossSprite seed={boss.seed} />
           <div>
             <p className="boss-verdict">{boss.won ? 'ชนะ! ปราบบอสสำเร็จ' : 'แพ้… เพลงจบแต่บอสยังรอด'}</p>
+            {boss.line && (
+              <p className="boss-line" data-testid="boss-line">
+                “{boss.line}”
+              </p>
+            )}
             <p className="boss-detail">
               <b>{boss.name}</b>
               {boss.won

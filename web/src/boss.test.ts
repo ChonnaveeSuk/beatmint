@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BossFight, RAGE_WARNING_MS, SPRITE_SIZE, bossName, bossSprite, formatHp, rageState, seededRandom } from './boss'
+import { type BossLine, BossFight, HOUSE_LINES, castBoss, RAGE_WARNING_MS, SPRITE_SIZE, bossName, bossSprite, formatHp, rageState, seededRandom } from './boss'
 
 const HASH_A = `0x${'a1'.repeat(32)}`
 const HASH_B = `0x${'7c'.repeat(32)}`
@@ -129,5 +129,39 @@ describe('hp read-out', () => {
   it('groups thousands', () => {
     expect(formatHp(6500)).toBe('6,500')
     expect(formatHp(0)).toBe('0')
+  })
+})
+
+describe('castBoss', () => {
+  const data = { name: 'ดีเจนีออน', personality: 'ขี้อวด', lines: { opening: 'มาเลย', half: 'โอ๊ย', victory: 'ข้าชนะ', defeat: 'ยอมแล้ว' }, voiced: ['opening', 'defeat'] as BossLine[] }
+
+  it('keeps the server boss and points each recorded line at its file', () => {
+    const cast = castBoss(data, '/api/levels/0xabc')
+    expect(cast.name).toBe('ดีเจนีออน')
+    expect(cast.lines.half).toBe('โอ๊ย')
+    expect(cast.voice).toEqual({ opening: '/api/levels/0xabc/boss-opening.mp3', defeat: '/api/levels/0xabc/boss-defeat.mp3' })
+  })
+
+  it('has no voice without a place to fetch it from, or for a line it does not know', () => {
+    expect(castBoss(data, null).voice).toEqual({})
+    expect(castBoss({ ...data, voiced: ['shout' as BossLine] }, '/api/songs/x').voice).toEqual({})
+  })
+
+  it('falls back to the house lines when there is no boss or it is misshapen', () => {
+    for (const broken of [null, undefined, { ...data, name: ' ' }, { ...data, lines: { ...data.lines, half: '' } }, { name: 'x' } as never]) {
+      const cast = castBoss(broken, '/api/songs/x')
+      expect(cast.name).toBeUndefined()
+      expect(cast.lines).toBe(HOUSE_LINES)
+      expect(cast.voice).toEqual({})
+    }
+  })
+
+  it('the outcome carries the line for how the fight ended', () => {
+    const cast = castBoss(data, '/api/songs/x')
+    const lost = new BossFight(100)
+    expect(lost.outcome('0x1', 'n', cast)).toMatchObject({ won: false, line: 'ข้าชนะ', voiceUrl: undefined })
+    const won = new BossFight(100)
+    won.hit(100)
+    expect(won.outcome('0x1', 'n', cast)).toMatchObject({ won: true, line: 'ยอมแล้ว', voiceUrl: '/api/songs/x/boss-defeat.mp3' })
   })
 })

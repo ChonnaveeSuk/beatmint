@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { audioContext } from '../audio'
-import { BossFight, type BossOutcome, type RageState, bossName, formatHp, rageState } from '../boss'
+import { BossFight, type BossCast, type BossLine, type BossOutcome, type RageState, bossName, formatHp, rageState } from '../boss'
+import { type Voice, speak } from '../voice'
 import { BossSprite } from '../BossSprite'
 import { type Level, LiveJudge, type Summary, bossHp, hitDamage } from '../engine'
 import { OpeningMisses, formatAccuracy, shortAddress, songProgress } from '../game/hud'
@@ -35,10 +36,12 @@ export interface PlayResult {
 }
 
 /** The boss of the level being played. */
-export interface BossInfo {
-  /** Given name; a name made from the level's hash is used when there is none. */
-  name?: string
-}
+export type BossInfo = BossCast
+
+/** A line of the boss stays on screen this long. */
+const BOSS_SAY_MS = 3600
+/** A voice that cannot start within this of its moment is dropped; the text stands alone. */
+const BOSS_VOICE_BUDGET_MS = 2500
 
 /** What the side panel says about the level, when known. */
 export interface LevelInfo {
@@ -84,8 +87,10 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
     miss: null,
   })
   // The boss's bar and effects, written to directly for the same reason.
-  const bossUi = useRef<Record<'box' | 'sprite' | 'bar' | 'hp' | 'flash' | 'lost' | 'warning', HTMLElement | null>>({ box: null, sprite: null, bar: null, hp: null, flash: null, lost: null, warning: null })
+  const bossUi = useRef<Record<'box' | 'sprite' | 'bar' | 'hp' | 'flash' | 'lost' | 'warning' | 'say', HTMLElement | null>>({ box: null, sprite: null, bar: null, hp: null, flash: null, lost: null, warning: null, say: null })
   const fighting = !!boss
+  // Read when the run starts; a boss does not change during a run.
+  const bossCast = useRef(boss)
   const bossTitle = boss ? (boss.name ?? bossName(level.hash)) : ''
   const [hint, setHint] = useState(false)
   const callbacks = useRef({ onDone, onQuit })
@@ -185,9 +190,35 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           }
         }
         /** A hit lands on the boss: the bar drops, the boss flinches, and it may fall. */
+        // What the boss says: text in a bubble under its bar, and its voice when it has one.
+        let saying: ReturnType<typeof setTimeout> | undefined
+        let bossVoice: Voice | null = null
+        let saidHalf = false
+        const bossSay = (line: BossLine) => {
+          const cast = bossCast.current
+          const bubble = bossParts.say
+          if (!fight || !cast || !bubble) return
+          bubble.textContent = cast.lines[line]
+          bubble.dataset.line = line
+          bubble.hidden = false
+          clearTimeout(saying)
+          saying = setTimeout(() => (bubble.hidden = true), BOSS_SAY_MS)
+          bossVoice?.stop()
+          const url = cast.voice[line]
+          bossVoice = url && settings.voice ? speak(url, BOSS_VOICE_BUDGET_MS) : null
+        }
+        const stopBossTalk = () => {
+          clearTimeout(saying)
+          bossVoice?.stop()
+        }
+        bossSay('opening')
         const bossHit = (grade: number) => {
           if (!fight) return
           const felled = fight.hit(hitDamage(grade))
+          if (!saidHalf && !felled && fight.share <= 0.5) {
+            saidHalf = true
+            bossSay('half')
+          }
           showHp()
           if (motion && !fight.defeated) bossParts.sprite?.animate([{ transform: 'scale(0.86)' }, { transform: 'scale(1)' }], { duration: 110, easing: 'ease-out' })
           if (felled) {
@@ -385,7 +416,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             finished = true
             judge.finish()
             const summary = JSON.parse(judge.summary()) as Summary
-            callbacks.current.onDone({ summary, hits, inputLog, auto, debug: settings.debug, boss: fight?.outcome(level.hash, bossTitle) })
+            callbacks.current.onDone({ summary, hits, inputLog, auto, debug: settings.debug, boss: fight?.outcome(level.hash, bossTitle, bossCast.current) })
           }
         })
 
@@ -428,6 +459,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           context.removeEventListener('statechange', onAudioState)
           element.removeEventListener('pointerdown', onPointerDown)
           clock.stop()
+          stopBossTalk()
           delete hooks.__beatmintSongNow
           delete hooks.__beatmintInput
           delete hooks.__beatmintNotes
@@ -452,7 +484,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
       disposed = true
       cleanup()
     }
-  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.sfx, auto, fighting, bossTitle])
+  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.sfx, settings.voice, auto, fighting, bossTitle])
 
   const stats = timingStats(allDeltas)
 
@@ -495,6 +527,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
                 HP <span data-testid="boss-hp" ref={(node) => void (bossUi.current.hp = node)} />
               </p>
             </div>
+            <p className="boss-say" data-testid="boss-say" hidden ref={(node) => void (bossUi.current.say = node)} />
           </div>
           <div className="boss-flash" aria-hidden="true" ref={(node) => void (bossUi.current.flash = node)} />
           <p className="boss-lost" aria-hidden="true" ref={(node) => void (bossUi.current.lost = node)} />

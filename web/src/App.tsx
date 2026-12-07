@@ -1,3 +1,4 @@
+import { type BossCast, castBoss } from './boss'
 import { type ReactNode, Suspense, lazy, useEffect, useState } from 'react'
 import { audioContext, encodeWav, renderDemoTrack, reportedLatency, resumeAudio, toMono } from './audio'
 import { type ChainInfo, fetchAudio, fetchBeatmap, fetchMetadata, loadChainInfo } from './chain/api'
@@ -39,6 +40,8 @@ interface StageSet {
   buffer: AudioBuffer
   level: Level
   info?: LevelInfo
+  /** The level's boss; a level without one gets the house boss when boss mode is on. */
+  boss?: BossCast
 }
 
 interface Loaded {
@@ -82,6 +85,7 @@ function App() {
   const [stage, setStage] = useState<StageSet | null>(null)
   /** The prompt the loaded track was made from; empty for files and the demo. */
   const [trackPrompt, setTrackPrompt] = useState('')
+  const [trackBoss, setTrackBoss] = useState<BossCast | null>(null)
   /** A run waiting behind the one-time calibration offer. */
   const [offer, setOffer] = useState<{ next: StageSet; calibrating: boolean } | null>(null)
 
@@ -106,6 +110,7 @@ function App() {
     if (!fromPrompt) {
       setForge(null)
       setTrackPrompt('')
+      setTrackBoss(null)
     }
     setError('')
     setLevel(null)
@@ -150,6 +155,7 @@ function App() {
     }
     const { plan, audioUrl } = song
     setTrackPrompt(prompt.trim())
+    setTrackBoss(song.boss ? castBoss(song.boss, `/api/songs/${plan.id}`) : null)
     setForge({ stage: 'analysing', title: plan.title, bpm: plan.bpm, musicPrompt: plan.musicPrompt, fallback: plan.fallback, since: performance.now() })
     setDifficulty(plan.difficulty)
     const made = await analyse(
@@ -225,7 +231,7 @@ function App() {
   const start = async (autoPlay: boolean) => {
     if (!track || !level) return
     setChainRun(null)
-    await begin({ title: track.title, buffer: track.buffer, level, info: { prompt: trackPrompt || undefined } }, autoPlay, true)
+    await begin({ title: track.title, buffer: track.buffer, level, info: { prompt: trackPrompt || undefined }, boss: trackBoss ?? undefined }, autoPlay, true)
   }
 
   /** "Play now": the loaded level if there is one, otherwise the built-in demo, with no stop in between. */
@@ -266,6 +272,7 @@ function App() {
           buffer,
           level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash },
           info: { prompt: metadata?.prompt ?? undefined, creator: run.creator, levelId: run.levelId },
+          boss: metadata?.boss ? castBoss(metadata.boss, `/api/levels/${run.hash}`) : undefined,
         },
         false,
         false,
@@ -299,7 +306,7 @@ function App() {
           settings={settings}
           offsetMs={offsetMs}
           auto={auto}
-          boss={features.bossMode ? {} : undefined}
+          boss={features.bossMode ? (stage.boss ?? castBoss(null, null)) : undefined}
           onDone={(outcome) => {
             setResult(outcome)
             setCommentary(null)

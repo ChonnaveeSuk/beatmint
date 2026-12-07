@@ -773,13 +773,28 @@ async fn fake_services(music_status: u16) -> String {
 /// `music_status` 422 is a music service that refuses any brief quoting the player's words
 /// and accepts the rest; any other status is its answer to everything.
 async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
+    fake_services_counted(claude_status, music_status, Arc::default()).await
+}
+
+/// The same, counting in `paid` every request that writes a boss or records a voice.
+async fn fake_services_counted(
+    claude_status: u16,
+    music_status: u16,
+    paid: Arc<AtomicU32>,
+) -> String {
     use axum::routing::post;
+    let (boss_paid, voice_paid) = (paid.clone(), paid);
     let plan = json!({ "music_prompt": "Instrumental synthwave, 150 BPM, punchy drums", "title": "Night Drive", "bpm": 150, "difficulty": "normal" });
     let messages = move |axum::Json(body): axum::Json<Value>| async move {
         let wants_a_line =
             body["output_config"]["format"]["schema"]["properties"]["line"].is_object();
+        let wants_a_boss =
+            body["output_config"]["format"]["schema"]["properties"]["opening"].is_object();
         let text = if wants_a_line {
             json!({ "line": "นิ้วไวมาก อีกนิดเดียวขึ้นแท่น" }).to_string()
+        } else if wants_a_boss {
+            boss_paid.fetch_add(1, Ordering::Relaxed);
+            json!({ "name": "ดีเจนีออนตาเดียว", "personality": "ดีเจจอมโอ้อวดแห่งถนนกลางคืน", "opening": "ขึ้นรถมาเลย ดูซิว่าจะตามจังหวะข้าทันไหม", "half": "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว", "victory": "ข้าเข้าเส้นชัยก่อน ไว้มาแข่งใหม่นะ", "defeat": "ยอมแล้ว นิ้วพวกเจ้าเร็วกว่ารถข้าอีก" }).to_string()
         } else {
             plan.to_string()
         };
@@ -801,7 +816,8 @@ async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
         .route("/v1/messages", post(messages))
         .route(
             "/v1/text-to-speech/{voice}",
-            post(|| async {
+            post(move || async move {
+                voice_paid.fetch_add(1, Ordering::Relaxed);
                 // Slow enough that the request for the audio arrives while it is being made.
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 let mut mp3 = b"ID3voice".to_vec();
@@ -1458,4 +1474,150 @@ async fn without_an_opus_copy_the_original_is_served() {
     assert_eq!(on.send(request).await.0, StatusCode::NO_CONTENT);
     let (_, body) = on.get(&format!("{path}?format=opus")).await;
     assert_eq!(body, playlist, "ffmpeg refused it, so no copy was made");
+}
+
+/// A level uploaded with the prompt its song was made from.
+async fn upload_with_prompt(h: &Harness, prompt: Option<&str>) {
+    let body = json!({ "title": "Night Drive", "prompt": prompt, "beatmap": beatmap() });
+    let (status, _) = h
+        .json("PUT", &format!("/api/levels/{}/beatmap", h.hash), body)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn in_boss_mode_the_boss_is_written_and_voiced_once_and_kept_with_the_level() {
+    let mut h = Harness::with_flags(false, false, true);
+    let paid = Arc::new(AtomicU32::new(0));
+    let services = fake_services_counted(200, 200, paid.clone()).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    let boss = stream.last().unwrap().1["boss"].clone();
+    assert_eq!(boss["name"], "ดีเจนีออนตาเดียว");
+    assert_eq!(boss["lines"]["half"], "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว");
+    assert_eq!(boss["fallback"], false);
+    assert_eq!(
+        boss["voiced"],
+        json!(["opening", "half", "victory", "defeat"])
+    );
+    assert_eq!(paid.load(Ordering::Relaxed), 5, "one boss and four voices");
+    let id = stream.last().unwrap().1["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, voice) = h.get(&format!("/api/songs/{id}/boss-opening.mp3")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&voice[..8], b"ID3voice");
+    let (status, _) = h.get(&format!("/api/songs/{id}/boss-nothing.mp3")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Asking again costs nothing: the same boss comes back.
+    let (_, again) = make_song(&h, "Synthwave night drive").await;
+    assert_eq!(again[0].1["cached"], true);
+    assert_eq!(again[0].1["boss"], boss);
+    assert_eq!(paid.load(Ordering::Relaxed), 5);
+
+    // The level made from that prompt keeps the boss and its own copy of the voices.
+    upload_with_prompt(&h, Some("synthwave night drive")).await;
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"], boss);
+    let request = Request::builder()
+        .uri(format!("/api/levels/{}/boss-defeat.mp3", h.hash))
+        .body(Body::empty())
+        .unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "audio/mpeg");
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..8], b"ID3voice");
+    assert_eq!(
+        paid.load(Ordering::Relaxed),
+        5,
+        "minting pays for nothing more"
+    );
+}
+
+#[tokio::test]
+async fn without_claude_the_boss_is_the_built_in_one_for_the_music_and_still_gets_a_voice() {
+    let mut h = Harness::with_flags(false, false, true);
+    let services = fake_services_with(400, 200).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    let boss = &stream.last().unwrap().1["boss"];
+    let built_in = beatmint_server::boss::fallback("synthwave night drive", "");
+    assert_eq!(boss["fallback"], true);
+    assert_eq!(boss["personality"], built_in.personality.as_str());
+    assert_eq!(boss["lines"]["opening"], built_in.lines.opening.as_str());
+    assert_eq!(boss["voiced"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn with_mock_ai_the_boss_is_built_in_and_silent_and_any_level_gets_one() {
+    let h = Harness::with_flags(false, true, true);
+    let (_, stream) = make_song(&h, "heavy metal guitar").await;
+    let boss = &stream.last().unwrap().1["boss"];
+    assert_eq!(boss["fallback"], true);
+    assert_eq!(boss["voiced"], json!([]));
+    assert_eq!(
+        boss["personality"],
+        beatmint_server::boss::fallback("heavy metal guitar", "")
+            .personality
+            .as_str()
+    );
+
+    // A level from an uploaded file has no prompt and no song: it still has a boss.
+    upload_with_prompt(&h, None).await;
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"]["fallback"], true);
+    assert!(
+        metadata["boss"]["lines"]["victory"]
+            .as_str()
+            .is_some_and(|line| !line.is_empty())
+    );
+    let (status, _) = h
+        .get(&format!("/api/levels/{}/boss-opening.mp3", h.hash))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn with_boss_mode_off_no_boss_is_made_or_stored() {
+    let mut h = Harness::build(false, false);
+    let paid = Arc::new(AtomicU32::new(0));
+    let services = fake_services_counted(200, 200, paid.clone()).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(stream.last().unwrap().1["boss"], Value::Null);
+    assert_eq!(paid.load(Ordering::Relaxed), 0);
+    upload_with_prompt(&h, Some("synthwave night drive")).await;
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"], Value::Null);
 }
