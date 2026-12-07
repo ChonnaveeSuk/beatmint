@@ -1047,6 +1047,16 @@ async fn unknown_api_paths_are_json_404s() {
     );
 }
 
+/// The Cache-Control header of a GET, if there is one.
+async fn cache_control(h: &Harness, path: &str) -> Option<String> {
+    let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    response
+        .headers()
+        .get("cache-control")
+        .map(|value| value.to_str().unwrap().to_string())
+}
+
 #[tokio::test]
 async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
     let mut h = Harness::new(true);
@@ -1087,6 +1097,21 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
             "{path}"
         );
     }
+    // Hashed files may be kept for good by browsers and a CDN; the page and the service
+    // worker are always asked for again; the API is left alone.
+    for (path, expected) in [
+        (
+            "/assets/app.js",
+            Some("public, max-age=31536000, immutable"),
+        ),
+        ("/", Some("no-cache")),
+        ("/sw.js", Some("no-cache")),
+        ("/some/page", Some("no-cache")),
+        ("/api/health", None),
+    ] {
+        assert_eq!(cache_control(&h, path).await.as_deref(), expected, "{path}");
+    }
+
     // Files outside the site are not reachable.
     let (_, body) = h.get("/../Cargo.toml").await;
     assert!(!String::from_utf8_lossy(&body).contains("[package]"));
@@ -1298,6 +1323,14 @@ async fn a_level_song_gets_a_smaller_opus_copy_and_keeps_the_original() {
 
     let (status, opus) = h.get(&format!("{path}?format=opus")).await;
     assert_eq!(status, StatusCode::OK);
+    // Both copies are named by the level's hash and never change: a CDN may keep them.
+    for address in [path.clone(), format!("{path}?format=opus")] {
+        assert_eq!(
+            cache_control(&h, &address).await.as_deref(),
+            Some("public, max-age=31536000, immutable"),
+            "{address}"
+        );
+    }
     assert_eq!(&opus[..4], &[0x1a, 0x45, 0xdf, 0xa3], "a WebM file");
     assert!(
         opus.len() * 3 < wav.len(),
@@ -1343,6 +1376,13 @@ async fn without_an_opus_copy_the_original_is_served() {
     assert_eq!(
         (status, body.as_slice()),
         (StatusCode::OK, &b"not really audio"[..])
+    );
+    // The original standing in for the smaller copy is not kept for long under its address.
+    assert_eq!(
+        cache_control(&h, &format!("{path}?format=opus"))
+            .await
+            .as_deref(),
+        Some("public, max-age=60")
     );
 
     let on = Harness::new(true);

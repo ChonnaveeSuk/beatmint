@@ -241,6 +241,8 @@ mod tests {
         }
         for url in [
             "https://beatmint.example.com",
+            "https://beatmint.party",
+            "https://play.beatmint.party",
             "https://play.beatmint.xyz/",
             "http://43.156.10.20:8787",
             "https://trycloudflare.com.example.org",

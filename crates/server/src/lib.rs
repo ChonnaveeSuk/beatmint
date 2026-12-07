@@ -36,6 +36,9 @@ use tower_http::services::{ServeDir, ServeFile};
 
 const MAX_AUDIO_BYTES: usize = 30 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
+/// A level's song is stored under the hash of its beatmap and never changes: browsers and
+/// a CDN may keep it for good, so fifty phones in a room do not each pull it from the server.
+const LEVEL_AUDIO_CACHE: &str = "public, max-age=31536000, immutable";
 /// How long making a level waits for Claude before using the built-in rewrite of the prompt.
 const PLAN_WAIT: Duration = Duration::from_secs(20);
 
@@ -105,9 +108,45 @@ pub fn app(state: Arc<AppState>) -> Router {
     match web_dir {
         // Any path that is not a file is the app itself (it routes in the browser).
         Some(dir) => router
-            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")))),
+            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))))
+            .layer(axum::middleware::from_fn(site_cache_headers)),
         None => router,
     }
+}
+
+/// How long a file of the site may be kept by browsers and by a CDN in front of the server.
+/// None for the API, which says so itself where it matters.
+pub fn site_cache_policy(path: &str) -> Option<&'static str> {
+    if path.starts_with("/api/") || path == "/rpc" {
+        None
+    } else if path.starts_with("/assets/") {
+        // The build puts a hash of the contents in every name here: a name never changes meaning.
+        Some("public, max-age=31536000, immutable")
+    } else if path.starts_with("/fallback/") {
+        Some("public, max-age=3600")
+    } else {
+        // The page itself and the service worker: always asked for again, so a new build is
+        // picked up at once.
+        Some("no-cache")
+    }
+}
+
+async fn site_cache_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let policy = site_cache_policy(request.uri().path());
+    let mut response = next.run(request).await;
+    if let Some(policy) = policy
+        && response.status().is_success()
+        && !response.headers().contains_key(header::CACHE_CONTROL)
+    {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static(policy),
+        );
+    }
+    response
 }
 
 fn missing() -> ApiError {
@@ -381,9 +420,26 @@ async fn get_audio(
         && is_hash(&hash)
         && let Some(bytes) = state.store.opus_audio(&hash).await.map_err(internal)?
     {
-        return Ok(([(header::CONTENT_TYPE, "audio/webm")], bytes).into_response());
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "audio/webm"),
+                (header::CACHE_CONTROL, LEVEL_AUDIO_CACHE),
+            ],
+            bytes,
+        )
+            .into_response());
     }
-    get_level_file(state, Path((hash, "audio".to_string()))).await
+    let asked_for_opus = query.format.is_some();
+    let mut response = get_level_file(state, Path((hash, "audio".to_string()))).await?;
+    if asked_for_opus {
+        // The original standing in for a smaller copy that is not there (yet): not to be
+        // kept for long under the smaller copy's address.
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("public, max-age=60"),
+        );
+    }
+    Ok(response)
 }
 
 async fn get_level_file(
@@ -450,10 +506,7 @@ async fn get_level_file(
             Ok((
                 [
                     (header::CONTENT_TYPE, kind),
-                    (
-                        header::CACHE_CONTROL,
-                        "public, max-age=31536000, immutable".into(),
-                    ),
+                    (header::CACHE_CONTROL, LEVEL_AUDIO_CACHE.into()),
                 ],
                 bytes,
             )
