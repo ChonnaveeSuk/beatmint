@@ -403,7 +403,8 @@ tunnel-named: build-release
 
 # Looks at a running public address the way a phone does: the API, the page, the service
 # worker, the WASM, and a level's song when there is one, each fetched twice with the time,
-# the size and whether Cloudflare answered from its cache (HIT) or asked this computer (MISS).
+# the size and whether Cloudflare answered from its cache (HIT) or asked this computer (MISS);
+# then a headless browser checks the service worker, the level list, a leaderboard and a song.
 #   just tunnel-timing                      just tunnel-timing https://play.beatmint.party
 tunnel-timing url="https://beatmint.party":
     #!/usr/bin/env bash
@@ -432,13 +433,15 @@ tunnel-timing url="https://beatmint.party":
     # A level this server holds, if any: its song is what fifty phones fetch at once.
     hash="$(ls "${DATA_DIR:-data}/levels" 2>/dev/null | grep -E '^0x[0-9a-f]{64}$' | head -1)"
     if [ -n "$hash" ]; then
-        look "level song, smaller copy" "$url/api/levels/$hash/audio?format=opus"
-        look "level song, original" "$url/api/levels/$hash/audio"
+        look "level song, smaller copy" "$url/api/levels/$hash/audio.webm"
+        look "level song, original" "$url/api/levels/$hash/audio.bin"
         look "level beatmap" "$url/api/levels/$hash/beatmap.json"
     else
         echo "  no level in ${DATA_DIR:-data}/levels yet: make one, then run this again to time its song"
     fi
     echo "  leaderboard: read from the chain by the browser through $(curl -s --max-time 10 "$url/api/config" | jq -r '.chain.rpcUrl // "no chain"')"
+    # The same address in a real browser (nothing is paid or changed).
+    (cd web && PUBLIC_URL="$url" node e2e/public-check.mjs)
 
 # With a server running (for example `just preview`): one new guest gets test USDT and an approval,
 # gas paid by the relayer. Works on any chain and needs no level; on testnet it costs the
