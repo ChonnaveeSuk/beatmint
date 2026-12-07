@@ -23,6 +23,17 @@ export function waveformPeaks(samples: Float32Array, buckets: number): Float32Ar
   return peaks
 }
 
+/** A real song takes about this long to compose (ElevenLabs Music, 45 s song: 6.4 s measured on 6 Dec 2026). */
+export const USUAL_WAIT_SECONDS = 10
+/** The brief is typed out within this time whatever its length, so it can be read while the song is made. */
+export const TYPING_MS = 2000
+export const TYPING_TICK_MS = 30
+
+/** Characters to add on each tick so that `length` characters are typed within `TYPING_MS`; never fewer than 2. */
+export function typingStep(length: number): number {
+  return Math.max(2, Math.ceil(length / Math.floor(TYPING_MS / TYPING_TICK_MS)))
+}
+
 /** How many notes (sorted by time) start at or before `progress` (0..1) of the song. */
 export function notesRevealed(notes: readonly { tMs: number }[], durationMs: number, progress: number): number {
   if (progress >= 1) return notes.length

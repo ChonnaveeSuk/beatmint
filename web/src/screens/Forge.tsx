@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Beatmap } from '../engine'
 import { LANE_COLORS } from '../game/lanes'
-import { FORGE_STEPS, type ForgeStage, notesRevealed, stepStates, waveformPeaks } from '../preview'
+import { FORGE_STEPS, type ForgeStage, TYPING_TICK_MS, USUAL_WAIT_SECONDS, notesRevealed, stepStates, typingStep, waveformPeaks } from '../preview'
 
 export interface ForgeState {
   stage: ForgeStage
@@ -33,12 +33,13 @@ export function ForgeSteps({ stage }: { stage: ForgeStage }) {
   )
 }
 
-/** Types `text` out a few characters at a time; all at once when motion is reduced. */
+/** Types `text` out quickly, a long one faster, so it is all there to read for most of a ten-second wait; all at once when motion is reduced. */
 function Typed({ text }: { text: string }) {
   const [shown, setShown] = useState(() => (reducedMotion() ? text.length : 0))
   useEffect(() => {
     if (reducedMotion()) return
-    const timer = setInterval(() => setShown((count) => (count >= text.length ? count : count + 2)), 30)
+    const step = typingStep(text.length)
+    const timer = setInterval(() => setShown((count) => (count >= text.length ? count : count + step)), TYPING_TICK_MS)
     return () => clearInterval(timer)
   }, [text])
   const done = shown >= text.length
@@ -77,11 +78,15 @@ export function ForgeWait({ forge, debug }: { forge: ForgeState; debug?: boolean
         <div className="forge-text">
           {forge.stage === 'planning' && <p className="forge-line">AI กำลังอ่าน prompt แล้วคิดชื่อเพลง แนว และความเร็ว…</p>}
           {composing && (
+            <p className="forge-line">
+              กำลังแต่ง <b>“{forge.title}”</b>
+              {forge.bpm ? ` · ${forge.bpm} BPM` : ''}
+            </p>
+          )}
+          {forge.stage === 'analysing' && <p className="forge-line">ได้เพลงแล้ว engine กำลังฟังหาจังหวะและวางโน้ต…</p>}
+          {/* The brief stays up while the engine listens: the song itself arrives in seconds. */}
+          {(composing || forge.stage === 'analysing') && (
             <>
-              <p className="forge-line">
-                กำลังแต่ง <b>“{forge.title}”</b>
-                {forge.bpm ? ` · ${forge.bpm} BPM` : ''}
-              </p>
               {forge.musicPrompt && (
                 <p className="forge-prompt">
                   <span className="eyebrow">สิ่งที่ AI สั่งนักแต่งเพลง</span>
@@ -95,8 +100,10 @@ export function ForgeWait({ forge, debug }: { forge: ForgeState; debug?: boolean
               )}
             </>
           )}
-          {forge.stage === 'analysing' && <p className="forge-line">ได้เพลงแล้ว engine กำลังฟังหาจังหวะและวางโน้ต…</p>}
-          <p className="forge-clock">{seconds} วินาที</p>
+          <p className="forge-clock">
+            {seconds} วินาที
+            {forge.stage !== 'analysing' && <span className="forge-usual"> · ปกติราว {USUAL_WAIT_SECONDS} วินาที</span>}
+          </p>
         </div>
       </div>
     </div>

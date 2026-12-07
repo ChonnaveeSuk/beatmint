@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { notesRevealed, stepStates, waveformPeaks } from './preview'
+import { TYPING_MS, TYPING_TICK_MS, notesRevealed, stepStates, typingStep, waveformPeaks } from './preview'
 
 describe('waveformPeaks', () => {
   it('keeps the extremes of each slice', () => {
@@ -42,5 +42,16 @@ describe('stepStates', () => {
     expect(stepStates('planning')).toEqual(['active', 'todo', 'todo', 'todo'])
     expect(stepStates('analysing')).toEqual(['done', 'done', 'active', 'todo'])
     expect(stepStates('ready')).toEqual(['done', 'done', 'done', 'active'])
+  })
+})
+
+describe('typingStep', () => {
+  it('types any brief out within the time allowed, and a short one no slower than before', () => {
+    for (const length of [1, 40, 133, 420, 1000]) {
+      const ticks = Math.ceil(length / typingStep(length))
+      expect(ticks * TYPING_TICK_MS).toBeLessThanOrEqual(TYPING_MS)
+    }
+    expect(typingStep(40)).toBe(2)
+    expect(typingStep(420)).toBe(7)
   })
 })
