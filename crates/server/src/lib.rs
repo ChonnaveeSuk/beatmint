@@ -269,6 +269,7 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
         "mintBlocked": state.config.mint_blocker(),
         "chain": chain,
         "ai": ai,
+        "bossMode": state.config.boss_mode,
     }))
 }
 

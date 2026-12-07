@@ -42,6 +42,7 @@ fn beatmap() -> Beatmap {
                 lane: (i % 4) as u8,
             })
             .collect(),
+        rage: None,
     };
     beatmap.validate().unwrap();
     beatmap
@@ -101,6 +102,10 @@ impl Harness {
     }
 
     fn build(with_chain: bool, mock_ai: bool) -> Harness {
+        Harness::with_flags(with_chain, mock_ai, false)
+    }
+
+    fn with_flags(with_chain: bool, mock_ai: bool, boss_mode: bool) -> Harness {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "api-{}-{}",
@@ -155,6 +160,7 @@ impl Harness {
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
                 mock_ai,
+                boss_mode,
                 relayer_max_tx_per_minute: 8,
                 relayer_max_tx_per_minute_total: 600,
                 relayer_low_balance_wei: alloy_primitives::U256::ZERO,
@@ -599,6 +605,47 @@ async fn without_contracts_the_server_says_so() {
         serde_json::from_slice::<Value>(&bytes).unwrap()["chain"],
         Value::Null
     );
+}
+
+#[tokio::test]
+async fn boss_mode_is_off_unless_the_server_was_started_with_it() {
+    let (_, bytes) = Harness::new(true).get("/api/config").await;
+    let config: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(config["bossMode"], false);
+
+    let (_, bytes) = Harness::with_flags(true, true, true)
+        .get("/api/config")
+        .await;
+    let config: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(config["bossMode"], true);
+}
+
+#[tokio::test]
+async fn a_boss_level_with_a_rage_phase_is_stored_under_its_own_hash() {
+    let h = Harness::new(true);
+    let mut level = beatmap();
+    level.rage = Some(beatmint_engine::Section {
+        start_ms: 8000,
+        end_ms: 16_000,
+    });
+    let hash = level.hash_hex();
+    assert_ne!(hash, h.hash, "the rage phase is part of the hash");
+    let body = json!({"title": "Boss level", "beatmap": level});
+    let (status, _) = h
+        .json("PUT", &format!("/api/levels/{hash}/beatmap"), body.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // Under the hash of the same notes without the rage phase it is refused.
+    let (status, _) = h
+        .json("PUT", &format!("/api/levels/{}/beatmap", h.hash), body)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, bytes) = h.get(&format!("/api/levels/{hash}/beatmap.json")).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored: Beatmap = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stored, level);
+    assert_eq!(stored.hash_hex(), hash);
 }
 
 #[tokio::test]

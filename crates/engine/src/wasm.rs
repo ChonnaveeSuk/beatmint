@@ -27,6 +27,40 @@ pub fn generate_beatmap(pcm: &[f32], sample_rate: u32, difficulty: u8) -> Result
     )?)?)
 }
 
+/// Like `generateBeatmap`, for a boss level: the loudest stretch of the song becomes the
+/// rage phase (`rage: {startMs, endMs}` in the JSON) and is charted more densely.
+#[wasm_bindgen(js_name = generateBossBeatmap)]
+pub fn generate_boss_beatmap(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: u8,
+) -> Result<String, JsError> {
+    let difficulty = Difficulty::from_u8(difficulty)
+        .ok_or_else(|| JsError::new("difficulty must be 0, 1 or 2"))?;
+    Ok(serde_json::to_string(&crate::generate_boss(
+        pcm,
+        sample_rate,
+        difficulty,
+    )?)?)
+}
+
+/// Hit points of the beatmap's boss for one player.
+#[wasm_bindgen(js_name = bossHp)]
+pub fn boss_hp(beatmap_json: &str) -> Result<u32, JsError> {
+    Ok(crate::boss::solo_hp(&parse_beatmap(beatmap_json)?))
+}
+
+/// Hit points a hit of this grade (0 perfect, 1 great, 2 good) takes off the boss.
+#[wasm_bindgen(js_name = hitDamage)]
+pub fn hit_damage(grade: u8) -> u32 {
+    crate::boss::hit_damage(match grade {
+        0 => crate::judge::Grade::Perfect,
+        1 => crate::judge::Grade::Great,
+        2 => crate::judge::Grade::Good,
+        _ => crate::judge::Grade::Miss,
+    })
+}
+
 /// keccak256 of the beatmap as a 0x-prefixed hex string.
 #[wasm_bindgen(js_name = beatmapHash)]
 pub fn beatmap_hash(beatmap_json: &str) -> Result<String, JsError> {

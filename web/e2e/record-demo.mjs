@@ -21,7 +21,7 @@ const READ_MS = 1800
 
 await rm(RAW, { recursive: true, force: true })
 await mkdir(RAW, { recursive: true })
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const context = await browser.newContext({ viewport: SIZE, recordVideo: { dir: RAW, size: SIZE } })
 const page = await context.newPage()
 const videoStartedAt = Date.now()

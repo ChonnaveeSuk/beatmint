@@ -18,6 +18,8 @@ const WALLET_SKIP = Number(process.env.E2E_WALLET_SKIP ?? 11)
 const BOARD_ABI = parseAbi(['struct Entry { address player; uint256 score; }', 'function leaderboard(uint256 levelId, uint256 round) view returns (Entry[])'])
 const chainClient = createPublicClient({ transport: http(RPC) })
 
+/** Set from /api/config: whether this server runs with BOSS_MODE=1. */
+let bossMode = false
 const steps = []
 function check(name, condition, detail = '') {
   steps.push(name)
@@ -62,7 +64,7 @@ function beep() {
   return wav
 }
 
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const page = await browser.newPage()
 const pageErrors = []
 const watch = (target, who) => target.on('pageerror', (error) => pageErrors.push(`${who}: ${error}`))
@@ -92,6 +94,8 @@ async function skipOffer(on) {
 
 async function playRun(on, beatmapHash, skipEvery) {
   await on.waitForFunction(() => typeof window.__beatmintSongNow === 'function', null, { timeout: 30_000 })
+  // The boss is there exactly when the server was started with BOSS_MODE=1.
+  check(`the play screen ${bossMode ? 'has a' : 'has no'} boss`, ((await on.locator('[data-testid=boss]').count()) > 0) === bossMode)
   if (process.env.E2E_SHOT_DIR) {
     await on.waitForFunction(() => window.__beatmintSongNow() > -1500, null, { timeout: 30_000 })
     await on.screenshot({ path: `${process.env.E2E_SHOT_DIR}/countdown-${skipEvery}.png` })
@@ -133,6 +137,7 @@ try {
   const config = await (await fetch(`${WEB}/api/config`)).json()
   check('server reports the local chain', config.chain?.chainId === 31337, JSON.stringify(config.chain))
   check('server makes songs in mock mode', config.ai === 'mock', String(config.ai))
+  bossMode = config.bossMode === true
   const { usdt, vault, levels, relayer } = config.chain
   check('server has a relayer for guests', /^0x[0-9a-f]{40}$/i.test(relayer ?? ''), String(relayer))
   const before = { creator: await usdtBalance(usdt, CREATOR), player: await usdtBalance(usdt, PLAYER), vault: await usdtBalance(usdt, vault) }

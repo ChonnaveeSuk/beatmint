@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "song generation is off: set ANTHROPIC_API_KEY and ELEVENLABS_API_KEY, or MOCK_AI=1"
         ),
     }
+    if config.boss_mode {
+        println!("boss mode is on (BOSS_MODE=1)");
+    }
     let port = config.port;
     let state = Arc::new(AppState {
         store: Store::new(config.data_dir.clone()),

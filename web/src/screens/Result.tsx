@@ -1,4 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react'
+import { BossSprite } from '../BossSprite'
+import { formatHp } from '../boss'
 import { downloadCard } from '../card'
 import { timingStats } from '../game/timing'
 import { clampOffset } from '../settings'
@@ -42,7 +44,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
     const voice = speak(audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
     return () => voice.stop()
   }, [audioUrl, askedAt, voiceOn])
-  const { summary, hits } = result
+  const { summary, hits, boss } = result
   const stats = timingStats(hits.map((h) => h.deltaMs))
   const bins = new Array<number>(BINS).fill(0)
   for (const hit of hits) {
@@ -66,6 +68,20 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
         </div>
       </div>
 
+      {boss && (
+        <div className={`boss-outcome ${boss.won ? 'boss-won' : 'boss-lost-fight'}`} data-testid="boss-outcome" data-won={boss.won}>
+          <BossSprite seed={boss.seed} />
+          <div>
+            <p className="boss-verdict">{boss.won ? 'ชนะ! ปราบบอสสำเร็จ' : 'แพ้… เพลงจบแต่บอสยังรอด'}</p>
+            <p className="boss-detail">
+              <b>{boss.name}</b>
+              {boss.won
+                ? ` · HP ${formatHp(boss.maxHp)} หมดเกลี้ยง (ทำดาเมจ ${formatHp(boss.damage)})`
+                : ` · เหลือ HP ${formatHp(boss.maxHp - boss.damage)} จาก ${formatHp(boss.maxHp)} (${Math.ceil(((boss.maxHp - boss.damage) / boss.maxHp) * 100)}%)`}
+            </p>
+          </div>
+        </div>
+      )}
       {commentary && (
         <p className="commentary" data-testid="commentary">
           <span>

@@ -163,6 +163,11 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     done
     echo "e2e output kept in $logs"
 
+# `just e2e` with BOSS_MODE on, plus the boss fight itself at projector and phone size (win
+# and lose, rage phase, result screen). Writes docs/screenshots/boss-*.png.
+e2e-boss:
+    BOSS_MODE=1 just e2e flow.mjs mobile.mjs boss.mjs
+
 # A local chain, the server (MOCK_AI) on :8797 and the web app on :5183, then `command` in web/.
 # Runs beside `just preview`, but not beside `just e2e` or `just dev-local`: one anvil on :8545.
 _with-stack +command: build-wasm

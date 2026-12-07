@@ -23,7 +23,7 @@ const rpcVia = async (base, method) => {
   return { status: response.status, body: await response.json().catch(() => ({})) }
 }
 
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const pageErrors = []
 
 try {

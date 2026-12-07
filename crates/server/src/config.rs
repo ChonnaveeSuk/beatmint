@@ -40,6 +40,9 @@ pub struct Config {
     pub score_ttl_seconds: u64,
     /// MOCK_AI=1: songs and commentary come from built-in stand-ins, no outside API is called.
     pub mock_ai: bool,
+    /// BOSS_MODE=1: every level has a boss to fight. Off, nothing of the boss is shown and
+    /// new levels are charted exactly as before.
+    pub boss_mode: bool,
     /// How long the mock pretends to spend reading the prompt.
     pub mock_ai_delay_ms: u64,
     /// How long the mock pretends to spend composing; real music generation takes far longer than planning.
@@ -195,6 +198,11 @@ impl Config {
                 None | Some("0") => false,
                 Some("1") => true,
                 Some(_) => return Err("MOCK_AI must be 0 or 1".into()),
+            },
+            boss_mode: match var("BOSS_MODE").as_deref() {
+                None | Some("0") => false,
+                Some("1") => true,
+                Some(_) => return Err("BOSS_MODE must be 0 or 1".into()),
             },
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
             // Measured on 6 Dec 2026: the music service took 6.4 s for a 45 s song. With the

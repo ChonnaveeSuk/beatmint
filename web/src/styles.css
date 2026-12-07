@@ -1988,3 +1988,265 @@ html.playing body {
     opacity: 0;
   }
 }
+
+/* ---------------------------------------------------------------- boss (BOSS_MODE) */
+
+.boss-sprite {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+/* The boss sits over the top of the lanes: notes come out from under it. */
+.boss {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 66px);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: min(var(--field, 92vw), 92vw);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: rgb(5 3 15 / 0.78);
+  border: 3px solid var(--panel-edge);
+  border-top: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.boss-figure {
+  flex: none;
+  width: 56px;
+  height: 56px;
+}
+
+.boss-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.boss-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.boss-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.boss-rage-tag,
+.boss-down-tag {
+  display: none;
+  font-family: var(--display);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.boss-rage-tag {
+  color: var(--pink);
+}
+
+.boss-down-tag {
+  color: var(--lime);
+}
+
+.boss-hp {
+  height: 14px;
+  background: var(--black);
+  border: 2px solid var(--ink);
+  overflow: hidden;
+}
+
+.boss-hp i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--pink), #ff7a3d);
+  transform-origin: left;
+  transition: transform 90ms linear;
+  will-change: transform;
+}
+
+.boss-hp-text {
+  margin: 3px 0 0;
+  font-family: var(--display);
+  font-size: 9px;
+  color: var(--dim);
+}
+
+.boss-flash {
+  position: absolute;
+  inset: 0;
+  background: #ff1436;
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.boss-lost {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 150px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--pink);
+  text-shadow: 0 2px 0 var(--black);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.boss-warning {
+  display: none;
+  position: absolute;
+  top: 34%;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: min(var(--field, 92vw), 92vw);
+  padding: 10px 8px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 20px;
+  color: var(--black);
+  background: var(--yellow);
+  border-block: 4px solid var(--black);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.play[data-rage='warning'] .boss-warning {
+  display: block;
+}
+
+.play[data-rage='rage'] .boss {
+  border-color: var(--pink);
+  background: rgb(60 4 24 / 0.86);
+}
+
+.play[data-rage='rage'] .boss-rage-tag {
+  display: inline;
+}
+
+/* The boss bobs and the warning blinks from the game's own frame loop (Play.tsx), in step
+   with the song clock: no CSS animation runs while a song is playing. */
+
+.play.boss-down .boss-figure {
+  transform: rotate(90deg) translateX(8px) !important;
+  opacity: 0.45;
+}
+
+.play.boss-down .boss-down-tag {
+  display: inline;
+}
+
+.play.boss-down .boss-rage-tag {
+  display: none;
+}
+
+.play.boss-down .boss {
+  border-color: var(--lime);
+}
+
+.play-wide .boss {
+  gap: 18px;
+  padding: 10px 16px;
+}
+
+.play-wide .boss-figure {
+  width: 96px;
+  height: 96px;
+}
+
+.play-wide .boss-name {
+  font-size: 22px;
+}
+
+.play-wide .boss-rage-tag,
+.play-wide .boss-down-tag {
+  font-size: 14px;
+}
+
+.play-wide .boss-hp {
+  height: 22px;
+}
+
+.play-wide .boss-hp-text {
+  font-size: 12px;
+}
+
+.play-wide .boss-warning {
+  font-size: 30px;
+  padding: 16px 8px;
+}
+
+.play-wide .boss-lost {
+  top: calc(env(safe-area-inset-top) + 210px);
+  font-size: 26px;
+}
+
+/* The fight on the result screen. */
+.boss-outcome {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 3px solid var(--panel-edge);
+  background: var(--black);
+}
+
+.boss-outcome .boss-sprite {
+  flex: none;
+  width: 72px;
+  height: 72px;
+}
+
+.boss-outcome p {
+  margin: 0;
+}
+
+.boss-verdict {
+  font-weight: 700;
+  font-size: 20px;
+}
+
+.boss-detail {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.boss-won {
+  border-color: var(--lime);
+}
+
+.boss-won .boss-verdict {
+  color: var(--lime);
+}
+
+.boss-won .boss-sprite {
+  transform: rotate(90deg);
+  filter: grayscale(1) brightness(0.6);
+}
+
+.boss-lost-fight {
+  border-color: var(--pink);
+}
+
+.boss-lost-fight .boss-verdict {
+  color: var(--pink);
+}

@@ -79,6 +79,22 @@ export class Sfx {
     this.play(digit === 0 ? { wave: 'square', from: 1319, to: 1319, seconds: 0.22, gain: 0.1 } : { wave: 'square', from: 660, to: 660, seconds: 0.08, gain: 0.1 })
   }
 
+  /** The boss hits back after a miss: a low thud under the miss blip. */
+  bossAttack(): void {
+    this.play({ wave: 'square', from: 140, to: 55, seconds: 0.18, gain: 0.14 })
+  }
+
+  /** Two rising sirens: the rage phase is about to start. */
+  rageWarning(): void {
+    for (const delay of [0, 0.38, 0.76]) this.play({ wave: 'sawtooth', from: 520, to: 1040, seconds: 0.3, gain: 0.09 }, delay)
+  }
+
+  /** The boss falls: a tumble down the scale, then a bright chord. */
+  bossDown(): void {
+    ;[988, 784, 587, 392].forEach((from, index) => this.play({ wave: 'square', from, to: from * 0.8, seconds: 0.1, gain: 0.1 }, index * 0.08))
+    ;[784, 988, 1319].forEach((from) => this.play({ wave: 'triangle', from, to: from, seconds: 0.5, gain: 0.08 }, 0.4))
+  }
+
   dispose(): void {
     this.out?.disconnect()
   }

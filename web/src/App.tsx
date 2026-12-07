@@ -4,6 +4,7 @@ import { type ChainInfo, fetchAudio, fetchBeatmap, fetchMetadata, loadChainInfo 
 import type { ChainRun } from './chain/ui'
 import { type Difficulty, type Level, buildLevel, engineVersion, loadEngine } from './engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from './fallback'
+import { type Features, NO_FEATURES, loadFeatures } from './features'
 import { joinUrl } from './host'
 import { loadLevelAudio } from './levelAudio'
 import { navigate, useRoute } from './route'
@@ -74,6 +75,7 @@ function App() {
   /** Set while a paid play is in the game or waiting to be submitted. */
   const [chainRun, setChainRun] = useState<ChainRun | null>(null)
   const [aiMode, setAiMode] = useState<AiMode>(null)
+  const [features, setFeatures] = useState<Features>(NO_FEATURES)
   const [promptDraft, setPromptDraft] = useState('')
   const [commentary, setCommentary] = useState<{ line: Commentary; askedAt: number } | null>(null)
   /** What is being played; for a paid play this is the on-chain level, not the Home screen's track. */
@@ -89,6 +91,7 @@ function App() {
       .catch((reason: unknown) => setError(`โหลด engine ไม่สำเร็จ: ${String(reason)}`))
     void loadFallbackLevels().then(setFallbacks)
     void loadAiMode().then(setAiMode)
+    void loadFeatures().then(setFeatures)
     void loadChainInfo().then(async (info) => {
       if (!info) return
       setChainUi(await import('./chain/ui'))
@@ -115,7 +118,7 @@ function App() {
       await new Promise(requestAnimationFrame)
       const mono = toMono(buffer)
       setTrack({ title, buffer, mono, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
-      const built = buildLevel(mono, buffer.sampleRate, forDifficulty)
+      const built = buildLevel(mono, buffer.sampleRate, forDifficulty, features.bossMode)
       setLevel(built)
       return { title, buffer, level: built }
     } catch (reason) {
@@ -167,7 +170,7 @@ function App() {
     if (!track) return
     try {
       setError('')
-      setLevel(buildLevel(track.mono, track.buffer.sampleRate, next))
+      setLevel(buildLevel(track.mono, track.buffer.sampleRate, next, features.bossMode))
     } catch (reason) {
       setLevel(null)
       setError(`สร้างโน้ตระดับนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
@@ -296,6 +299,7 @@ function App() {
           settings={settings}
           offsetMs={offsetMs}
           auto={auto}
+          boss={features.bossMode ? {} : undefined}
           onDone={(outcome) => {
             setResult(outcome)
             setCommentary(null)

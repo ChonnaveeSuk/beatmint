@@ -346,6 +346,7 @@ mod tests {
                 .iter()
                 .map(|&(t_ms, lane)| Note { t_ms, lane })
                 .collect(),
+            rage: None,
         };
         b.validate().unwrap();
         b

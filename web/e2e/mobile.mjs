@@ -17,7 +17,7 @@ const stats = (values) => {
   return { n: sorted.length, median: sorted[sorted.length >> 1] ?? 0, max: sorted[sorted.length - 1] ?? 0 }
 }
 
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const pageErrors = []
 
 try {

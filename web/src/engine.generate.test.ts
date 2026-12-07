@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { mixToMono } from './audio'
-import init, { beatmapHash, generateBeatmap } from './engine-wasm/beatmint_engine'
+import init, { beatmapHash, bossHp, generateBeatmap, generateBossBeatmap, hitDamage } from './engine-wasm/beatmint_engine'
 import type { Beatmap } from './engine'
 
 const SR = 44100
@@ -88,6 +88,47 @@ describe('beatmap generation in WASM', () => {
     const bad = drumLoop(120, 10)
     bad[1000] = Number.NaN
     expect(() => generateBeatmap(bad, SR, 1)).toThrow(/invalid samples/)
+  })
+})
+
+describe('boss levels in WASM', () => {
+  /** The drum loop with a louder, busier stretch from 30 s to 40 s. */
+  function songWithChorus(): Float32Array {
+    const pcm = drumLoop(120, 60)
+    for (let i = 30 * SR; i < 40 * SR; i++) pcm[i] *= 1.8
+    return pcm
+  }
+
+  it('charts a rage phase on the loudest stretch, with a hash of its own', () => {
+    const pcm = songWithChorus()
+    const plain = generateBeatmap(pcm, SR, 1)
+    const json = generateBossBeatmap(pcm, SR, 1)
+    const boss = parse(json)
+    expect(parse(plain).rage).toBeUndefined()
+    expect(boss.rage).toBeDefined()
+    const { startMs, endMs } = boss.rage!
+    expect(startMs).toBeGreaterThanOrEqual(29_500)
+    expect(endMs).toBeLessThanOrEqual(40_500)
+    const inside = (map: Beatmap) => new Set(map.notes.filter((note) => note.tMs >= startMs && note.tMs < endMs).map((note) => note.tMs)).size
+    expect(inside(boss)).toBeGreaterThan(inside(parse(plain)) * 1.25)
+    // Deterministic, and the hash is of the chart that is played.
+    expect(generateBossBeatmap(pcm, SR, 1)).toBe(json)
+    expect(beatmapHash(json)).toMatch(/^0x[0-9a-f]{64}$/)
+    expect(beatmapHash(json)).toBe(beatmapHash(JSON.stringify(boss, null, 2)))
+    expect(beatmapHash(json)).not.toBe(beatmapHash(plain))
+    // Without its rage phase the same notes hash differently: the phase cannot be edited out.
+    const { rage: _rage, ...stripped } = boss
+    expect(beatmapHash(JSON.stringify(stripped))).not.toBe(beatmapHash(json))
+  })
+
+  it('gives the boss hit points from the chart, and more damage for better hits', () => {
+    const json = generateBossBeatmap(songWithChorus(), SR, 1)
+    const notes = parse(json).notes.length
+    expect(bossHp(json)).toBe(Math.floor((notes * 100 * 65) / 100))
+    expect(hitDamage(0)).toBeGreaterThan(hitDamage(1))
+    expect(hitDamage(1)).toBeGreaterThan(hitDamage(2))
+    expect(hitDamage(2)).toBeGreaterThan(0)
+    expect(hitDamage(3)).toBe(0)
   })
 })
 
