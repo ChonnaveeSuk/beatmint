@@ -82,7 +82,7 @@ try {
   const wallStart = performance.now()
 
   await all('level download (map + audio)', guests, async () => {
-    const [map, audio] = await Promise.all([fetch(`${WEB}/api/levels/${hash}/beatmap.json`), fetch(`${WEB}/api/levels/${hash}/audio?format=opus`)])
+    const [map, audio] = await Promise.all([fetch(`${WEB}/api/levels/${hash}/beatmap.json`), fetch(`${WEB}/api/levels/${hash}/audio.webm`)])
     if (!map.ok || !audio.ok) throw new Error(`HTTP ${map.status}/${audio.status}`)
     await Promise.all([map.arrayBuffer(), audio.arrayBuffer()])
   })

@@ -1105,7 +1105,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
             Some("public, max-age=31536000, immutable"),
         ),
         ("/", Some("no-cache")),
-        ("/sw.js", Some("no-cache")),
+        ("/sw.js", Some("no-store")),
         ("/some/page", Some("no-cache")),
         ("/api/health", None),
     ] {
@@ -1324,7 +1324,19 @@ async fn a_level_song_gets_a_smaller_opus_copy_and_keeps_the_original() {
     let (status, opus) = h.get(&format!("{path}?format=opus")).await;
     assert_eq!(status, StatusCode::OK);
     // Both copies are named by the level's hash and never change: a CDN may keep them.
-    for address in [path.clone(), format!("{path}?format=opus")] {
+    let (_, by_name) = h.get(&format!("{path}.webm")).await;
+    assert_eq!(
+        by_name, opus,
+        "the smaller copy under a name that ends like a file"
+    );
+    let (_, by_name) = h.get(&format!("{path}.bin")).await;
+    assert_eq!(by_name, wav, "and the original");
+    for address in [
+        path.clone(),
+        format!("{path}?format=opus"),
+        format!("{path}.webm"),
+        format!("{path}.bin"),
+    ] {
         assert_eq!(
             cache_control(&h, &address).await.as_deref(),
             Some("public, max-age=31536000, immutable"),
@@ -1378,12 +1390,13 @@ async fn without_an_opus_copy_the_original_is_served() {
         (StatusCode::OK, &b"not really audio"[..])
     );
     // The original standing in for the smaller copy is not kept for long under its address.
-    assert_eq!(
-        cache_control(&h, &format!("{path}?format=opus"))
-            .await
-            .as_deref(),
-        Some("public, max-age=60")
-    );
+    for address in [format!("{path}?format=opus"), format!("{path}.webm")] {
+        assert_eq!(
+            cache_control(&h, &address).await.as_deref(),
+            Some("public, max-age=60"),
+            "{address}"
+        );
+    }
 
     let on = Harness::new(true);
     on.upload_level().await;

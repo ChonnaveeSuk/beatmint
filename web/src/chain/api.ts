@@ -79,9 +79,13 @@ export async function fetchBeatmap(hash: string): Promise<Beatmap> {
   return (await response.json()) as Beatmap
 }
 
-/** `opus` asks for the smaller copy; the server sends the original when it has none. */
+/** Where a level's song is: `opus` is the smaller copy (the server sends the original when it has none). The names end like files so that a CDN keeps them. */
+export function audioPath(hash: string, format?: 'opus'): string {
+  return `/api/levels/${hash}/${format ? 'audio.webm' : 'audio.bin'}`
+}
+
 export async function fetchAudio(hash: string, format?: 'opus'): Promise<ArrayBuffer> {
-  const response = await fetch(`/api/levels/${hash}/audio${format ? `?format=${format}` : ''}`)
+  const response = await fetch(audioPath(hash, format))
   if (!response.ok) throw await failure(response)
   return response.arrayBuffer()
 }

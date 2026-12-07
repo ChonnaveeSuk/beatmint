@@ -124,9 +124,12 @@ pub fn site_cache_policy(path: &str) -> Option<&'static str> {
         Some("public, max-age=31536000, immutable")
     } else if path.starts_with("/fallback/") {
         Some("public, max-age=3600")
+    } else if path == "/sw.js" {
+        // Never kept anywhere: with only `no-cache`, Cloudflare told browsers to keep it
+        // for four hours (measured on 7 Dec 2026), and a new build would arrive late.
+        Some("no-store")
     } else {
-        // The page itself and the service worker: always asked for again, so a new build is
-        // picked up at once.
+        // The page itself: always asked for again, so a new build is picked up at once.
         Some("no-cache")
     }
 }
@@ -416,9 +419,16 @@ async fn get_audio(
     Path(hash): Path<String>,
     Query(query): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
-    if query.format.as_deref() == Some("opus")
-        && is_hash(&hash)
-        && let Some(bytes) = state.store.opus_audio(&hash).await.map_err(internal)?
+    if query.format.as_deref() == Some("opus") {
+        return smaller_audio(state, &hash).await;
+    }
+    get_level_file(state, Path((hash, "audio".to_string()))).await
+}
+
+/// The smaller Opus copy of a level's song; the original when there is none (yet).
+async fn smaller_audio(state: State<Arc<AppState>>, hash: &str) -> Result<Response, ApiError> {
+    if is_hash(hash)
+        && let Some(bytes) = state.store.opus_audio(hash).await.map_err(internal)?
     {
         return Ok((
             [
@@ -429,16 +439,17 @@ async fn get_audio(
         )
             .into_response());
     }
-    let asked_for_opus = query.format.is_some();
-    let mut response = get_level_file(state, Path((hash, "audio".to_string()))).await?;
-    if asked_for_opus {
-        // The original standing in for a smaller copy that is not there (yet): not to be
-        // kept for long under the smaller copy's address.
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("public, max-age=60"),
-        );
-    }
+    let mut response = Box::pin(get_level_file(
+        state,
+        Path((hash.to_string(), "audio".to_string())),
+    ))
+    .await?;
+    // The original standing in for a smaller copy that is not there (yet): not to be kept
+    // for long under the smaller copy's address.
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("public, max-age=60"),
+    );
     Ok(response)
 }
 
@@ -496,7 +507,11 @@ async fn get_level_file(
             }))
             .into_response())
         }
-        "audio" => {
+        // The same two files under names that end like files. A CDN in front of the server
+        // (Cloudflare) decides what to keep by the end of the address, not by these headers
+        // alone: measured on 7 Dec 2026, `/audio` was passed through every time.
+        "audio.webm" => smaller_audio(State(state), hash).await,
+        "audio" | "audio.bin" => {
             let (kind, bytes) = state
                 .store
                 .audio(hash)
