@@ -1162,6 +1162,99 @@ html.playing body {
   }
 }
 
+/* The host's prompt box and the wait for a new level. */
+.host-forge {
+  grid-column: 1 / -1;
+  padding: 16px 20px;
+  background: rgb(8 4 22 / 0.7);
+  border: 3px solid var(--cyan);
+}
+
+/* Being made, or just failed: above the boss and the QR code, where the room is looking. */
+.host-forge:not([data-stage='idle']) {
+  order: -1;
+  scroll-margin-top: 12px;
+}
+
+.host-start {
+  display: block;
+  margin-bottom: 20px;
+}
+
+.host-forge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.host-forge-row input {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 18px;
+  color: var(--ink);
+  background: var(--black);
+  border: 3px solid var(--ink);
+}
+
+.host-forge-status {
+  margin-top: 16px;
+  padding: 24px 16px;
+  text-align: center;
+  background: var(--black);
+  border: 4px solid var(--yellow);
+}
+
+.host-forge-now {
+  margin: 0;
+  font-size: clamp(24px, 3.6vw, 60px);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--yellow);
+}
+
+.host-forge-steps {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: 18px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.host-forge-steps li {
+  width: clamp(28px, 6vw, 90px);
+  height: 12px;
+  background: rgb(255 255 255 / 0.15);
+}
+
+.host-forge-steps li.done {
+  background: var(--lime);
+}
+
+.host-forge-steps li.now {
+  background: var(--yellow);
+}
+
+.host-forge-wait {
+  margin: 0;
+  font-size: clamp(15px, 1.5vw, 24px);
+  color: var(--dim);
+}
+
+.host-forge-wait b {
+  color: var(--ink);
+  font-size: 1.4em;
+}
+
+.host-forge-failed,
+.host-forge-backups,
+.host-forge-old {
+  margin-top: 14px;
+}
+
 /* The shared boss of a raid, across the top of the host screen. */
 .host-raid {
   grid-column: 1 / -1;
