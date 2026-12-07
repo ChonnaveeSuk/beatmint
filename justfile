@@ -318,6 +318,128 @@ tunnel mode="env": build-release
     tail -n 0 -f target/tmp/tunnel-server.log &
     wait $!
 
+# One-time setup of the named Cloudflare tunnel that puts this computer at https://beatmint.party
+# (the domain must be on the same Cloudflare account). Before it, once, in a browser:
+#   cloudflared tunnel login
+# Then this creates the tunnel "beatmint" (unless it exists), points the hostname at it and
+# writes ~/.cloudflared/beatmint.yml. Everything it makes stays in ~/.cloudflared, outside this
+# repository: the credentials file there lets anyone run the tunnel, so it is never copied here.
+#   just tunnel-setup                       just tunnel-setup play.beatmint.party
+tunnel-setup hostname="beatmint.party":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v cloudflared >/dev/null || { echo "cloudflared is not installed: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"; exit 1; }
+    dir="${CLOUDFLARED_DIR:-$HOME/.cloudflared}"
+    [ -f "$dir/cert.pem" ] || { echo "not logged in yet: run  cloudflared tunnel login  and choose the zone of {{hostname}} in the browser, then run this again"; exit 1; }
+    tunnel_id() { cloudflared tunnel list --name beatmint --output json | jq -r '.[0].id // empty'; }
+    id="$(tunnel_id)"
+    if [ -z "$id" ]; then
+        cloudflared tunnel create beatmint
+        id="$(tunnel_id)"
+    fi
+    [ -n "$id" ] || { echo "the tunnel was not created"; exit 1; }
+    [ -f "$dir/$id.json" ] || { echo "the tunnel beatmint ($id) exists, but its credentials file $dir/$id.json is not on this computer."; echo "copy it from the computer that created the tunnel, or delete the tunnel (cloudflared tunnel delete beatmint) and run this again"; exit 1; }
+    # Fails, changing nothing, if the hostname already has a record: look at it in the
+    # dashboard before deciding to replace it (cloudflared tunnel route dns --overwrite-dns).
+    cloudflared tunnel route dns beatmint "{{hostname}}"
+    umask 077
+    printf '%s\n' "tunnel: $id" "credentials-file: $dir/$id.json" "ingress:" "  - hostname: {{hostname}}" "    service: http://localhost:8787" "  - service: http_status:404" > "$dir/beatmint.yml"
+    echo "tunnel beatmint ($id) → https://{{hostname}} → http://localhost:8787"
+    echo "config: $dir/beatmint.yml    next: just tunnel-named"
+
+# The product at its lasting address, https://beatmint.party, through the named tunnel set up
+# by `just tunnel-setup`: builds, starts the server with the contracts and keys in .env and
+# PUBLIC_BASE_URL set to that address (so minting is allowed: the address outlives this run),
+# then the tunnel. Ctrl+C stops both; the address answers again the next time this runs.
+tunnel-named: build-release
+    #!/usr/bin/env bash
+    set -uo pipefail
+    command -v cloudflared >/dev/null || { echo "cloudflared is not installed: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"; exit 1; }
+    config="${CLOUDFLARED_DIR:-$HOME/.cloudflared}/beatmint.yml"
+    [ -f "$config" ] || { echo "$config is missing: run  just tunnel-setup  first"; exit 1; }
+    hostname="$(sed -n 's/^ *- hostname: *//p' "$config" | head -1)"
+    [ -n "$hostname" ] || { echo "$config names no hostname: run  just tunnel-setup  again"; exit 1; }
+    url="https://$hostname"
+    if (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null; then echo "port 8787 is in use; stop whatever is running there first (just preview?)"; exit 1; fi
+    mkdir -p target/tmp
+    pids=()
+    cleanup() { for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null; done; kill $(jobs -p) 2>/dev/null; }
+    trap cleanup EXIT
+    trap 'exit 0' INT TERM
+
+    export PORT=8787 WEB_DIR=web/dist PUBLIC_BASE_URL="$url"
+    setsid target/release/beatmint-server > target/tmp/tunnel-server.log 2>&1 &
+    pids+=($!)
+    for attempt in $(seq 1 40); do
+        curl -sf --max-time 2 http://localhost:8787/api/health >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    curl -sf --max-time 2 http://localhost:8787/api/health >/dev/null 2>&1 || { echo "the server did not start:"; cat target/tmp/tunnel-server.log; exit 1; }
+    # HTTP/2 (TCP) by default, as in `just tunnel`: QUIC (UDP) was much slower on this
+    # machine's network. TUNNEL_PROTOCOL=quic or auto switches back.
+    setsid cloudflared tunnel --config "$config" --no-autoupdate --protocol "${TUNNEL_PROTOCOL:-http2}" run beatmint > target/tmp/cloudflared.log 2>&1 &
+    pids+=($!)
+    ready=""
+    for attempt in $(seq 1 60); do
+        curl -sf --max-time 5 "$url/api/health" >/dev/null 2>&1 && { ready=1; break; }
+        sleep 1
+    done
+    cat target/tmp/tunnel-server.log
+    echo
+    (cd web && node scripts/qr-terminal.mjs "$url/#/host")
+    echo
+    echo "host screen (projector): $url/#/host"
+    echo "phones:                  scan the code on the host screen, or open $url"
+    if [ -n "$ready" ]; then
+        blocked="$(curl -sf --max-time 5 "$url/api/config" | jq -r '.mintBlocked // "no"')"
+        echo "minting blocked:         $blocked"
+    else
+        echo "warning: $url did not answer yet (log: target/tmp/cloudflared.log)"; tail -5 target/tmp/cloudflared.log
+    fi
+    echo "check it from outside:   just tunnel-timing $url"
+    echo "Ctrl+C stops the tunnel and the server."
+    tail -n 0 -f target/tmp/tunnel-server.log &
+    wait $!
+
+# Looks at a running public address the way a phone does: the API, the page, the service
+# worker, the WASM, and a level's song when there is one, each fetched twice with the time,
+# the size and whether Cloudflare answered from its cache (HIT) or asked this computer (MISS).
+#   just tunnel-timing                      just tunnel-timing https://play.beatmint.party
+tunnel-timing url="https://beatmint.party":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    url="{{url}}"; url="${url%/}"
+    look() {
+        local label="$1" address="$2"
+        for round in 1 2; do
+            curl -s -o /dev/null --max-time 120 -H 'accept-encoding: gzip, br' \
+                -w "  %{http_code}  %{time_total}s  %{size_download} B  cache=%header{cf-cache-status}  [%header{cache-control}]  $label\n" "$address" \
+                || echo "  FAILED  $label  $address"
+        done
+    }
+    echo "$url"
+    look "/api/health" "$url/api/health"
+    look "/api/config" "$url/api/config"
+    look "/ (page)" "$url/"
+    look "/sw.js (service worker)" "$url/sw.js"
+    page="$(curl -s --max-time 30 "$url/")"
+    script="$(printf '%s' "$page" | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)"
+    [ -n "$script" ] && look "$script" "$url$script"
+    worker="$(curl -s --max-time 30 "$url/sw.js")"
+    wasm="$(printf '%s' "$worker" | grep -oE '/assets/[A-Za-z0-9_-]+\.wasm' | head -1)"
+    [ -n "$wasm" ] && look "$wasm" "$url$wasm"
+    printf '%s' "$worker" | grep -q "VERSION = '[0-9a-f]\{12\}'" && echo "  service worker: built with a version and a file list" || echo "  service worker: NOT the built one"
+    # A level this server holds, if any: its song is what fifty phones fetch at once.
+    hash="$(ls "${DATA_DIR:-data}/levels" 2>/dev/null | grep -E '^0x[0-9a-f]{64}$' | head -1)"
+    if [ -n "$hash" ]; then
+        look "level song, smaller copy" "$url/api/levels/$hash/audio?format=opus"
+        look "level song, original" "$url/api/levels/$hash/audio"
+        look "level beatmap" "$url/api/levels/$hash/beatmap.json"
+    else
+        echo "  no level in ${DATA_DIR:-data}/levels yet: make one, then run this again to time its song"
+    fi
+    echo "  leaderboard: read from the chain by the browser through $(curl -s --max-time 10 "$url/api/config" | jq -r '.chain.rpcUrl // "no chain"')"
+
 # With a server running (for example `just preview`): one new guest gets test USDT and an approval,
 # gas paid by the relayer. Works on any chain and needs no level; on testnet it costs the
 # relayer about 0.0054 tKUB. E2E_SERVER_URL points it at another server.
