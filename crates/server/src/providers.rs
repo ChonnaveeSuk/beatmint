@@ -1,7 +1,14 @@
-//! The real services behind `ai.rs`'s stand-ins: Claude turns a prompt into a plan for a
-//! song, ElevenLabs Music composes it, ElevenLabs text to speech reads a line aloud.
+//! The real services behind `ai.rs`'s stand-ins: a language model turns a prompt into a plan
+//! for a song (and a boss, and the announcer's lines), ElevenLabs Music composes it,
+//! ElevenLabs text to speech reads a line aloud.
+//!
+//! The language model is Gemini first, then Claude, then nothing (the callers have built-in
+//! stand-ins). Gemini gets 8 seconds and one try: a 429 (the free tier's quota), a 5xx, a
+//! timeout or a reply that is not the JSON asked for moves straight on to Claude.
 //!
 //! Request shapes were taken from the providers' documentation on 2026-12-06:
+//! - Gemini (13 Dec, as given by the project owner; not yet tried against the real service):
+//!   the OpenAI-compatible `POST {base}/chat/completions` with `Authorization: Bearer`.
 //! - Claude: `POST /v1/messages`, JSON output through `output_config.format`.
 //! - Music: `POST /v1/music` (`music_v1` is removed on 2027-01-31, hence `music_v2_5`).
 //! - Speech: `POST /v1/text-to-speech/{voice_id}`. Thai needs `eleven_v3` or `eleven_v4`
@@ -14,7 +21,8 @@ use crate::boss::Boss;
 use beatmint_engine::Difficulty;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Length asked of the music service for every song.
 pub const SONG_MS: u32 = 45_000;
@@ -25,6 +33,12 @@ const SPEECH_TIMEOUT: Duration = Duration::from_secs(30);
 
 const COMMENTARY_TIMEOUT: Duration = Duration::from_secs(20);
 const BOSS_TIMEOUT: Duration = Duration::from_secs(20);
+/// Gemini answers within this or the next provider is asked.
+const GEMINI_TIMEOUT: Duration = Duration::from_secs(8);
+/// A reply slower than this makes later requests ask for less thinking.
+const GEMINI_SLOW: Duration = Duration::from_secs(4);
+const GEMINI_MODEL: &str = "gemini-4-hydrogen";
+const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// A spoken line longer than this would still be playing when the player has moved on.
 pub const MAX_LINE_CHARS: usize = 90;
 
@@ -183,6 +197,13 @@ Thai gamers actually say (combo, perfect, miss), no quotation marks, no stage di
 /// What the server needs to call the outside services. Any part may be missing.
 #[derive(Clone)]
 pub struct Providers {
+    gemini_key: Option<String>,
+    pub gemini_model: String,
+    gemini_url: String,
+    gemini_timeout: Duration,
+    gemini_slow: Duration,
+    /// What has been learnt about Gemini while running; shared by every copy.
+    gemini_tuning: Arc<Mutex<GeminiTuning>>,
     anthropic_key: Option<String>,
     elevenlabs_key: Option<String>,
     voice_id: Option<String>,
@@ -204,6 +225,82 @@ impl std::fmt::Debug for Providers {
             .field("speech_model", &self.speech_model)
             .finish()
     }
+}
+
+/// What the requests to Gemini have taught us so far.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeminiTuning {
+    /// A reply took longer than `GEMINI_SLOW`: ask for `reasoning_effort: low`.
+    pub low_effort: bool,
+    /// The API answered 400 to `reasoning_effort`: it is not sent again.
+    pub effort_refused: bool,
+    /// The API answered 400 to `response_format`: it is not sent again.
+    pub json_mode_refused: bool,
+}
+
+/// A language model's answer, with who gave it and how long the whole thing took.
+#[derive(Debug)]
+pub struct Answered<T> {
+    pub value: T,
+    /// "Gemini" or "Claude".
+    pub by: &'static str,
+    pub model: String,
+    pub seconds: f64,
+    /// Why each provider asked before this one did not answer.
+    pub skipped: Vec<String>,
+}
+
+/// Checks a value against the small part of JSON Schema our schemas use: objects with
+/// required properties and no others, strings (with `enum`) and integers.
+pub fn fits_schema(value: &Value, schema: &Value) -> Result<(), String> {
+    match schema["type"].as_str() {
+        Some("object") => {
+            let object = value.as_object().ok_or("not an object")?;
+            let properties = schema["properties"].as_object();
+            for name in schema["required"].as_array().into_iter().flatten() {
+                let name = name.as_str().unwrap_or_default();
+                if !object.contains_key(name) {
+                    return Err(format!("\"{name}\" is missing"));
+                }
+            }
+            for (name, inner) in object {
+                match properties.and_then(|known| known.get(name)) {
+                    Some(inner_schema) => {
+                        fits_schema(inner, inner_schema).map_err(|e| format!("\"{name}\": {e}"))?
+                    }
+                    None if schema["additionalProperties"] == false => {
+                        return Err(format!("\"{name}\" was not asked for"));
+                    }
+                    None => {}
+                }
+            }
+            Ok(())
+        }
+        Some("string") => {
+            let text = value.as_str().ok_or("not a string")?;
+            match schema["enum"].as_array() {
+                Some(allowed) if !allowed.iter().any(|one| one == text) => {
+                    Err(format!("{text:?} is not one of the allowed values"))
+                }
+                _ => Ok(()),
+            }
+        }
+        Some("integer") => value
+            .as_i64()
+            .map(|_| ())
+            .ok_or_else(|| "not a whole number".to_string()),
+        other => Err(format!("schema type {other:?} is not supported")),
+    }
+}
+
+/// The JSON inside a reply: models sometimes wrap it in a Markdown code fence.
+fn unfenced(text: &str) -> &str {
+    let text = text.trim();
+    let Some(inner) = text.strip_prefix("```") else {
+        return text;
+    };
+    let inner = inner.strip_prefix("json").unwrap_or(inner);
+    inner.strip_suffix("```").unwrap_or(inner).trim()
 }
 
 fn var(name: &str) -> Option<String> {
@@ -264,6 +361,15 @@ struct PlanReply {
 impl Providers {
     pub fn from_env() -> Providers {
         Providers {
+            gemini_key: var("GEMINI_API_KEY"),
+            gemini_model: var("GEMINI_MODEL").unwrap_or_else(|| GEMINI_MODEL.into()),
+            gemini_url: var("GEMINI_BASE_URL")
+                .unwrap_or_else(|| GEMINI_URL.into())
+                .trim_end_matches('/')
+                .to_string(),
+            gemini_timeout: GEMINI_TIMEOUT,
+            gemini_slow: GEMINI_SLOW,
+            gemini_tuning: Default::default(),
             anthropic_key: var("ANTHROPIC_API_KEY"),
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
             voice_id: var("ELEVENLABS_VOICE_ID"),
@@ -281,9 +387,15 @@ impl Providers {
         }
     }
 
-    /// For tests: every key set, both services at `base_url`.
+    /// For tests: Claude's and ElevenLabs' keys set, both services at `base_url`. No Gemini.
     pub fn at(base_url: &str) -> Providers {
         Providers {
+            gemini_key: None,
+            gemini_model: GEMINI_MODEL.into(),
+            gemini_url: base_url.into(),
+            gemini_timeout: GEMINI_TIMEOUT,
+            gemini_slow: GEMINI_SLOW,
+            gemini_tuning: Default::default(),
             anthropic_key: Some("test-anthropic".into()),
             elevenlabs_key: Some("test-eleven".into()),
             voice_id: Some("voice1".into()),
@@ -297,8 +409,57 @@ impl Providers {
         }
     }
 
-    pub fn can_plan(&self) -> bool {
+    /// For tests: the same, with Gemini's key set and Gemini at `base_url` too.
+    pub fn with_gemini(mut self, timeout: Duration, slow: Duration) -> Providers {
+        self.gemini_key = Some("test-gemini".into());
+        self.gemini_timeout = timeout;
+        self.gemini_slow = slow;
+        self
+    }
+
+    /// The same services with only Gemini, or only Claude, as the language model.
+    pub fn only_gemini(&self) -> Providers {
+        Providers {
+            anthropic_key: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn only_claude(&self) -> Providers {
+        Providers {
+            gemini_key: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn has_gemini(&self) -> bool {
+        self.gemini_key.is_some()
+    }
+
+    pub fn has_claude(&self) -> bool {
         self.anthropic_key.is_some()
+    }
+
+    pub fn gemini_tuning(&self) -> GeminiTuning {
+        *self.gemini_tuning.lock().expect("not poisoned")
+    }
+
+    /// The language models that will be asked, in order, for a log line.
+    pub fn llm_order(&self) -> String {
+        let mut order = Vec::new();
+        if self.has_gemini() {
+            order.push(format!("Gemini {}", self.gemini_model));
+        }
+        if self.has_claude() {
+            order.push(format!("Claude {}", self.plan_model));
+        }
+        order.push("the built-in stand-ins".into());
+        order.join(" -> ")
+    }
+
+    /// True when a language model can be asked at all.
+    pub fn can_plan(&self) -> bool {
+        self.gemini_key.is_some() || self.anthropic_key.is_some()
     }
 
     pub fn can_compose(&self) -> bool {
@@ -312,6 +473,7 @@ impl Providers {
     /// Names of the environment variables that are not set. Names only, never values.
     pub fn missing(&self) -> Vec<&'static str> {
         [
+            ("GEMINI_API_KEY", self.gemini_key.is_some()),
             ("ANTHROPIC_API_KEY", self.anthropic_key.is_some()),
             ("ELEVENLABS_API_KEY", self.elevenlabs_key.is_some()),
             ("ELEVENLABS_VOICE_ID", self.voice_id.is_some()),
@@ -319,6 +481,172 @@ impl Providers {
         .into_iter()
         .filter_map(|(name, set)| (!set).then_some(name))
         .collect()
+    }
+
+    /// One request to Gemini, through its OpenAI-compatible endpoint, that must come back as
+    /// JSON. One try: the caller moves on to the next provider on any error.
+    async fn gemini_json(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &Value,
+    ) -> Result<String, String> {
+        let key = self
+            .gemini_key
+            .as_ref()
+            .ok_or("GEMINI_API_KEY is not set")?;
+        let tuning = self.gemini_tuning();
+        let effort = tuning.low_effort && !tuning.effort_refused;
+        let json_mode = !tuning.json_mode_refused;
+        // JSON mode does not carry a schema, so the shape is spelt out in the instructions
+        // and checked when the reply comes back.
+        let system = format!(
+            "{system}\n\nReply with one JSON object and nothing else. It must match this JSON Schema:\n{schema}"
+        );
+        let mut body = json!({
+            "model": self.gemini_model,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user }
+            ],
+        });
+        if json_mode {
+            body["response_format"] = json!({ "type": "json_object" });
+        }
+        if effort {
+            body["reasoning_effort"] = json!("low");
+        }
+        let started = Instant::now();
+        let seconds = self.gemini_timeout.as_secs_f32();
+        let sent = self
+            .http
+            .post(format!("{}/chat/completions", self.gemini_url))
+            .bearer_auth(key)
+            .timeout(self.gemini_timeout)
+            .json(&body)
+            .send()
+            .await;
+        let response = match sent {
+            Ok(response) => response,
+            Err(e) if e.is_timeout() => return Err(format!("no reply within {seconds} s")),
+            Err(e) => return Err(e.without_url().to_string()),
+        };
+        let status = response.status();
+        if status == reqwest::StatusCode::BAD_REQUEST {
+            let text = response.text().await.unwrap_or_default();
+            // A setting this model does not take is not sent again. When the reply does not
+            // say which one it was, the thinking level goes first.
+            let mut tuning = self.gemini_tuning.lock().expect("not poisoned");
+            if effort && (text.contains("reasoning_effort") || !text.contains("response_format")) {
+                tuning.effort_refused = true;
+            } else if json_mode && text.contains("response_format") {
+                tuning.json_mode_refused = true;
+            }
+            return Err(format!("HTTP {status}: {}", excerpt(&text)));
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            let why = match status.as_u16() {
+                429 => " (over the quota)",
+                _ => "",
+            };
+            return Err(format!("HTTP {status}{why}: {}", excerpt(&text)));
+        }
+        let reply: Value = match response.json().await {
+            Ok(reply) => reply,
+            Err(e) if e.is_timeout() => return Err(format!("no reply within {seconds} s")),
+            Err(e) => return Err(format!("unreadable reply: {}", e.without_url())),
+        };
+        let took = started.elapsed();
+        if took > self.gemini_slow && !tuning.low_effort {
+            self.gemini_tuning.lock().expect("not poisoned").low_effort = true;
+            if !tuning.effort_refused {
+                println!(
+                    "Gemini took {:.1} s: asking for low reasoning effort from now on",
+                    took.as_secs_f32()
+                );
+            }
+        }
+        let choice = &reply["choices"][0];
+        match choice["finish_reason"].as_str() {
+            Some("stop") | None => {}
+            Some(other) => return Err(format!("the reply stopped early ({other})")),
+        }
+        choice["message"]["content"]
+            .as_str()
+            .map(|text| unfenced(text).to_string())
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "the reply has no text".to_string())
+    }
+
+    /// Asks the language models in order (Gemini, then Claude) until one gives an answer
+    /// that `read` accepts. Each is asked once. `read` turns the JSON into the value and
+    /// refuses what does not fit.
+    async fn ask<T>(
+        &self,
+        claude_model: &str,
+        system: &str,
+        user: &str,
+        schema: Value,
+        claude_timeout: Duration,
+        read: impl Fn(&str) -> Result<T, String>,
+    ) -> Result<Answered<T>, String> {
+        let started = Instant::now();
+        let checked = |text: String| {
+            let value: Value =
+                serde_json::from_str(&text).map_err(|e| format!("the reply is not JSON: {e}"))?;
+            fits_schema(&value, &schema)
+                .map_err(|e| format!("the reply is not the JSON asked for: {e}"))?;
+            read(&text)
+        };
+        let mut skipped = Vec::new();
+        if self.gemini_key.is_some() {
+            match self
+                .gemini_json(system, user, &schema)
+                .await
+                .and_then(checked)
+            {
+                Ok(value) => {
+                    return Ok(Answered {
+                        value,
+                        by: "Gemini",
+                        model: self.gemini_model.clone(),
+                        seconds: started.elapsed().as_secs_f64(),
+                        skipped,
+                    });
+                }
+                Err(e) => {
+                    let e = format!("Gemini: {e}");
+                    if self.anthropic_key.is_some() {
+                        eprintln!("FALLBACK: {e}; asking Claude instead");
+                    }
+                    skipped.push(e);
+                }
+            }
+        }
+        if self.anthropic_key.is_some() {
+            let asked = self
+                .claude_json(claude_model, system, user, schema.clone(), claude_timeout)
+                .await;
+            match asked.and_then(|text| checked(text).map_err(|e| format!("Claude: {e}"))) {
+                Ok(value) => {
+                    return Ok(Answered {
+                        value,
+                        by: "Claude",
+                        model: claude_model.to_string(),
+                        seconds: started.elapsed().as_secs_f64(),
+                        skipped,
+                    });
+                }
+                Err(e) => skipped.push(e),
+            }
+        }
+        if skipped.is_empty() {
+            return Err(
+                "no language model key is set (GEMINI_API_KEY or ANTHROPIC_API_KEY)".into(),
+            );
+        }
+        Err(skipped.join(" · "))
     }
 
     /// One request to Claude that must come back as JSON of the given shape.
@@ -384,13 +712,23 @@ impl Providers {
             .ok_or_else(|| "Claude: the reply has no text".to_string())
     }
 
-    /// Claude reads the player's prompt and writes the brief for the music model.
+    /// A language model reads the player's prompt and writes the brief for the music model.
     pub async fn plan(&self, prompt: &str) -> Result<SongPlan, String> {
-        self.plan_with(&self.plan_model, prompt).await
+        Ok(self.plan_traced(prompt).await?.value)
     }
 
-    /// The same with a named model, for comparing models.
+    /// The same, with who answered and how long it took.
+    pub async fn plan_traced(&self, prompt: &str) -> Result<Answered<SongPlan>, String> {
+        self.plan_asking(&self.plan_model, prompt).await
+    }
+
+    /// The same from Claude alone with a named model, for comparing models.
     pub async fn plan_with(&self, model: &str, prompt: &str) -> Result<SongPlan, String> {
+        let claude = self.only_claude();
+        Ok(claude.plan_asking(model, prompt).await?.value)
+    }
+
+    async fn plan_asking(&self, model: &str, prompt: &str) -> Result<Answered<SongPlan>, String> {
         let schema = json!({
             "type": "object",
             "properties": {
@@ -402,36 +740,41 @@ impl Providers {
             "required": ["music_prompt", "title", "bpm", "difficulty"],
             "additionalProperties": false
         });
-        let text = self
-            .claude_json(model, PLAN_SYSTEM, prompt, schema, PLAN_TIMEOUT)
-            .await?;
-        let text = text.as_str();
-        let plan: PlanReply = serde_json::from_str(text)
-            .map_err(|e| format!("Claude: the reply is not the plan asked for: {e}"))?;
-        let title: String = plan
-            .title
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(40)
-            .collect();
-        let music_prompt = plan.music_prompt.trim().to_string();
-        if title.trim().is_empty() || music_prompt.is_empty() {
-            return Err("Claude: the plan is empty".into());
-        }
-        Ok(SongPlan {
-            id: ai::song_id(prompt),
-            title,
-            difficulty: plan.difficulty,
-            music_prompt,
-            bpm: plan.bpm.clamp(60, 200) as u32,
-            mock: false,
-            fallback: false,
-        })
+        let read = |text: &str| {
+            let plan: PlanReply = serde_json::from_str(text)
+                .map_err(|e| format!("the reply is not the plan asked for: {e}"))?;
+            let title: String = plan
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(40)
+                .collect();
+            let music_prompt = plan.music_prompt.trim().to_string();
+            if title.trim().is_empty() || music_prompt.is_empty() {
+                return Err("the plan is empty".to_string());
+            }
+            Ok(SongPlan {
+                id: ai::song_id(prompt),
+                title,
+                difficulty: plan.difficulty,
+                music_prompt,
+                bpm: plan.bpm.clamp(60, 200) as u32,
+                mock: false,
+                fallback: false,
+            })
+        };
+        self.ask(model, PLAN_SYSTEM, prompt, schema, PLAN_TIMEOUT, read)
+            .await
     }
 
-    /// Claude invents the boss of a level from the player's prompt and the level's title.
-    /// A boss that does not fit the bounds or has a word a boss never says is an error.
+    /// A language model invents the boss of a level from the player's prompt and the level's
+    /// title. A boss that does not fit the bounds or has a word a boss never says is an
+    /// error for that model, and the next one is asked.
     pub async fn boss(&self, prompt: &str, title: &str) -> Result<Boss, String> {
+        Ok(self.boss_traced(prompt, title).await?.value)
+    }
+
+    pub async fn boss_traced(&self, prompt: &str, title: &str) -> Result<Answered<Boss>, String> {
         let line = json!({ "type": "string" });
         let schema = json!({
             "type": "object",
@@ -443,15 +786,6 @@ impl Providers {
             "additionalProperties": false
         });
         let ask = format!("What the player asked for: {prompt}\nTitle of the level: {title}");
-        let text = self
-            .claude_json(
-                &self.commentary_model,
-                BOSS_SYSTEM,
-                &ask,
-                schema,
-                BOSS_TIMEOUT,
-            )
-            .await?;
         #[derive(Deserialize)]
         struct Reply {
             name: String,
@@ -461,27 +795,32 @@ impl Providers {
             victory: String,
             defeat: String,
         }
-        let reply: Reply = serde_json::from_str(&text)
-            .map_err(|e| format!("Claude: the reply is not a boss: {e}"))?;
-        let boss = crate::boss::checked(
-            &reply.name,
-            &reply.personality,
-            &reply.opening,
-            &reply.half,
-            &reply.victory,
-            &reply.defeat,
-        )
-        .map_err(|e| format!("Claude: the boss does not fit: {e}"))?;
-        let has_number = crate::boss::Line::ALL
-            .into_iter()
-            .any(|line| boss.line(line).chars().any(|c| c.is_ascii_digit()));
-        if has_number {
-            return Err("Claude: a line of the boss has a number".into());
-        }
-        Ok(boss)
+        let read = |text: &str| {
+            let reply: Reply =
+                serde_json::from_str(text).map_err(|e| format!("the reply is not a boss: {e}"))?;
+            let boss = crate::boss::checked(
+                &reply.name,
+                &reply.personality,
+                &reply.opening,
+                &reply.half,
+                &reply.victory,
+                &reply.defeat,
+            )
+            .map_err(|e| format!("the boss does not fit: {e}"))?;
+            let has_number = crate::boss::Line::ALL
+                .into_iter()
+                .any(|line| boss.line(line).chars().any(|c| c.is_ascii_digit()));
+            if has_number {
+                return Err("a line of the boss has a number".to_string());
+            }
+            Ok(boss)
+        };
+        let model = &self.commentary_model;
+        self.ask(model, BOSS_SYSTEM, &ask, schema, BOSS_TIMEOUT, read)
+            .await
     }
 
-    /// Claude writes one spoken line for a result of this kind. `earlier` are lines already
+    /// A language model writes one spoken line for a result of this kind. `earlier` are lines already
     /// in use for it, so a new one says something else.
     pub async fn commentary_line(
         &self,
@@ -501,29 +840,34 @@ impl Providers {
                 ask.push_str(&format!("\n- {line}"));
             }
         }
-        let text = self
-            .claude_json(
-                &self.commentary_model,
-                COMMENTARY_SYSTEM,
-                &ask,
-                schema,
-                COMMENTARY_TIMEOUT,
-            )
-            .await?;
         #[derive(Deserialize)]
         struct Reply {
             line: String,
         }
-        let reply: Reply = serde_json::from_str(&text)
-            .map_err(|e| format!("Claude: the reply is not a line: {e}"))?;
-        let line = reply.line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let length = line.chars().count();
-        if !(4..=MAX_LINE_CHARS).contains(&length) || line.chars().any(|c| c.is_ascii_digit()) {
-            return Err(format!(
-                "Claude: the line does not fit ({length} characters, or it has a number)"
-            ));
-        }
-        Ok(line)
+        let read = |text: &str| {
+            let reply: Reply =
+                serde_json::from_str(text).map_err(|e| format!("the reply is not a line: {e}"))?;
+            let line = reply.line.split_whitespace().collect::<Vec<_>>().join(" ");
+            let length = line.chars().count();
+            if !(4..=MAX_LINE_CHARS).contains(&length) || line.chars().any(|c| c.is_ascii_digit()) {
+                return Err(format!(
+                    "the line does not fit ({length} characters, or it has a number)"
+                ));
+            }
+            Ok(line)
+        };
+        let model = &self.commentary_model;
+        let answered = self
+            .ask(
+                model,
+                COMMENTARY_SYSTEM,
+                &ask,
+                schema,
+                COMMENTARY_TIMEOUT,
+                read,
+            )
+            .await?;
+        Ok(answered.value)
     }
 
     /// ElevenLabs Music composes `SONG_MS` of instrumental music. Returns an MP3.
@@ -632,7 +976,7 @@ async fn audio(what: &str, response: reqwest::Response) -> Result<Vec<u8>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::extract::{Path, Query};
+    use axum::extract::{Path, Query, State};
     use axum::http::{HeaderMap, StatusCode};
     use axum::routing::post;
     use axum::{Json, Router};
@@ -641,6 +985,82 @@ mod tests {
     /// A stand-in for both services on a local port. It answers only requests shaped the
     /// way the documentation asks, so a drift in our requests fails here.
     async fn services() -> String {
+        services_seen().await.0
+    }
+
+    /// What the stand-in for Gemini was sent, one entry per request.
+    type Seen = Arc<Mutex<Vec<Value>>>;
+
+    /// The stand-in for Gemini's OpenAI-compatible endpoint. What it does is chosen by a
+    /// word in the player's prompt.
+    async fn chat(
+        State(seen): State<Seen>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        seen.lock().unwrap().push(body.clone());
+        let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+        let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+        let refuse = |status: StatusCode, message: &str| {
+            (status, Json(json!({ "error": { "message": message } })))
+        };
+        let shaped = headers
+            .get("authorization")
+            .is_some_and(|v| v == "Bearer test-gemini")
+            && body["model"] == "gemini-4-hydrogen"
+            && body["messages"][0]["role"] == "system"
+            && body["messages"][1]["role"] == "user"
+            && system.contains("JSON Schema")
+            && system.contains("\"additionalProperties\":false");
+        if !shaped {
+            return refuse(StatusCode::BAD_REQUEST, "bad shape");
+        }
+        if user.contains("no effort knob") && body.get("reasoning_effort").is_some() {
+            return refuse(StatusCode::BAD_REQUEST, "Unknown name \"reasoning_effort\"");
+        }
+        if user.contains("no json mode") && body.get("response_format").is_some() {
+            return refuse(StatusCode::BAD_REQUEST, "response_format is not supported");
+        }
+        if user.contains("quota") {
+            return refuse(StatusCode::TOO_MANY_REQUESTS, "RESOURCE_EXHAUSTED");
+        }
+        if user.contains("outage") {
+            return refuse(StatusCode::SERVICE_UNAVAILABLE, "overloaded");
+        }
+        if user.contains("slow") {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let plan = json!({
+            "music_prompt": "Instrumental synthwave, 120 BPM, punchy drums",
+            "title": "จาก Gemini",
+            "bpm": 120,
+            "difficulty": "normal"
+        });
+        let line = "ลองดูสิว่านิ้วจะตามทันไหม";
+        let mut finish = "stop";
+        let content = if system.contains("\"opening\"") {
+            json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line }).to_string()
+        } else if user.contains("garbage") {
+            "Sure! Here is the plan you asked for.".to_string()
+        } else if user.contains("wrong shape") {
+            json!({ "title": "x", "bpm": "fast" }).to_string()
+        } else if user.contains("extra field") {
+            let mut more = plan.clone();
+            more["notes"] = json!("something nobody asked for");
+            more.to_string()
+        } else if user.contains("cut off") {
+            finish = "length";
+            "{\"music_prompt\": \"Instr".to_string()
+        } else if user.contains("fenced") {
+            format!("```json\n{plan}\n```")
+        } else {
+            plan.to_string()
+        };
+        let reply = json!({ "choices": [{ "finish_reason": finish, "message": { "role": "assistant", "content": content } }] });
+        (StatusCode::OK, Json(reply))
+    }
+
+    async fn services_seen() -> (String, Seen) {
         async fn messages(
             headers: HeaderMap,
             Json(body): Json<Value>,
@@ -770,14 +1190,221 @@ mod tests {
                 (StatusCode::BAD_REQUEST, Vec::new())
             }
         }
+        let seen = Seen::default();
         let app = Router::new()
+            .route("/chat/completions", post(chat))
+            .with_state(seen.clone())
             .route("/v1/messages", post(messages))
             .route("/v1/music", post(music))
             .route("/v1/text-to-speech/{voice}", post(speech));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        url
+        (url, seen)
+    }
+
+    const LONG: Duration = Duration::from_secs(8);
+
+    #[tokio::test]
+    async fn gemini_is_asked_first_and_claude_is_left_alone_when_it_answers() {
+        let (url, seen) = services_seen().await;
+        let providers = Providers::at(&url).with_gemini(LONG, LONG);
+        let plan = providers.plan_traced("synthwave").await.unwrap();
+        assert_eq!(
+            (plan.by, plan.model.as_str()),
+            ("Gemini", "gemini-4-hydrogen")
+        );
+        assert!(plan.skipped.is_empty());
+        assert_eq!(plan.value.title, "จาก Gemini");
+        assert_eq!(plan.value.id, ai::song_id("synthwave"));
+        let fenced = providers.plan_traced("fenced").await.unwrap();
+        assert_eq!(fenced.by, "Gemini");
+        let boss = providers.boss_traced("synthwave", "x").await.unwrap();
+        assert_eq!((boss.by, boss.value.name.as_str()), ("Gemini", "เจ้าซินธ์"));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        // JSON mode is asked for; the thinking level is not touched until a reply is slow.
+        assert_eq!(seen[0]["response_format"]["type"], "json_object");
+        assert!(
+            seen.iter()
+                .all(|body| body.get("reasoning_effort").is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_gemini_that_fails_is_skipped_at_once_and_never_asked_twice() {
+        for (prompt, why) in [
+            ("quota", "HTTP 429"),
+            ("outage", "HTTP 503"),
+            ("garbage", "not JSON"),
+            ("wrong shape", "not the JSON asked for"),
+            ("extra field", "\"notes\" was not asked for"),
+            ("cut off", "stopped early (length)"),
+        ] {
+            let (url, seen) = services_seen().await;
+            let providers = Providers::at(&url).with_gemini(LONG, LONG);
+            let plan = providers.plan_traced(prompt).await.unwrap();
+            assert_eq!(plan.by, "Claude", "{prompt}");
+            assert_eq!(plan.value.title, "ลูกทุ่งนีออน");
+            assert_eq!(plan.skipped.len(), 1);
+            assert!(
+                plan.skipped[0].starts_with("Gemini: ") && plan.skipped[0].contains(why),
+                "{prompt}: {:?}",
+                plan.skipped
+            );
+            assert_eq!(
+                seen.lock().unwrap().len(),
+                1,
+                "{prompt}: asked once, no retry"
+            );
+            assert!(!plan.skipped[0].contains("test-gemini"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_gemini_that_is_too_slow_is_given_up_on() {
+        let (url, seen) = services_seen().await;
+        let providers = Providers::at(&url).with_gemini(Duration::from_millis(80), LONG);
+        let started = Instant::now();
+        let plan = providers.plan_traced("slow").await.unwrap();
+        assert_eq!(plan.by, "Claude");
+        assert!(
+            plan.skipped[0].contains("no reply within"),
+            "{:?}",
+            plan.skipped
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_claude_a_failed_gemini_is_an_error_for_the_built_in_stand_in() {
+        let (url, _) = services_seen().await;
+        let providers = Providers::at(&url).with_gemini(LONG, LONG).only_gemini();
+        let error = providers.plan("quota").await.unwrap_err();
+        assert!(
+            error.starts_with("Gemini: HTTP 429") && error.contains("over the quota"),
+            "{error}"
+        );
+        let mut nobody = providers.clone();
+        nobody.gemini_key = None;
+        assert!(!nobody.can_plan());
+        assert!(
+            nobody
+                .plan("x")
+                .await
+                .unwrap_err()
+                .contains("no language model key")
+        );
+        // Claude's own failures still read as before, after Gemini's.
+        let both = Providers::at(&url).with_gemini(LONG, LONG);
+        let error = both.boss("quota rude boss", "x").await.unwrap_err();
+        assert!(
+            error.contains("Gemini: HTTP 429") && error.contains("Claude: the boss does not fit"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_slow_gemini_is_asked_to_think_less_until_the_api_refuses_that() {
+        let (url, seen) = services_seen().await;
+        let providers = Providers::at(&url).with_gemini(LONG, Duration::from_millis(100));
+        assert_eq!(providers.gemini_tuning(), GeminiTuning::default());
+        assert_eq!(providers.plan_traced("quick").await.unwrap().by, "Gemini");
+        assert!(
+            !providers.gemini_tuning().low_effort,
+            "a quick reply changes nothing"
+        );
+        // Slower than the limit: the answer is used, and later requests ask for less thinking.
+        assert_eq!(providers.plan_traced("slow").await.unwrap().by, "Gemini");
+        assert!(providers.gemini_tuning().low_effort);
+        assert_eq!(
+            providers.clone().plan_traced("quick").await.unwrap().by,
+            "Gemini"
+        );
+        assert_eq!(seen.lock().unwrap()[2]["reasoning_effort"], "low");
+        // The API says 400 to it: this request goes to Claude, and it is never sent again.
+        let refused = providers.plan_traced("no effort knob").await.unwrap();
+        assert_eq!(refused.by, "Claude");
+        assert!(
+            refused.skipped[0].contains("HTTP 400"),
+            "{:?}",
+            refused.skipped
+        );
+        assert!(providers.gemini_tuning().effort_refused);
+        assert_eq!(
+            providers.plan_traced("no effort knob").await.unwrap().by,
+            "Gemini"
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 5);
+        assert_eq!(seen[3]["reasoning_effort"], "low");
+        assert!(seen[4].get("reasoning_effort").is_none());
+    }
+
+    #[tokio::test]
+    async fn json_mode_is_dropped_when_the_api_refuses_it() {
+        let (url, seen) = services_seen().await;
+        let providers = Providers::at(&url).with_gemini(LONG, LONG);
+        assert_eq!(
+            providers.plan_traced("no json mode").await.unwrap().by,
+            "Claude"
+        );
+        assert!(providers.gemini_tuning().json_mode_refused);
+        assert_eq!(
+            providers.plan_traced("no json mode").await.unwrap().by,
+            "Gemini"
+        );
+        assert!(seen.lock().unwrap()[1].get("response_format").is_none());
+    }
+
+    #[test]
+    fn a_reply_is_checked_against_the_schema_before_it_is_used() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "title": { "type": "string" },
+                "bpm": { "type": "integer" },
+                "difficulty": { "type": "string", "enum": ["easy", "normal", "hard"] }
+            },
+            "required": ["title", "bpm", "difficulty"],
+            "additionalProperties": false
+        });
+        let good = json!({ "title": "x", "bpm": 120, "difficulty": "hard" });
+        assert_eq!(fits_schema(&good, &schema), Ok(()));
+        for (bad, why) in [
+            (json!([good.clone()]), "not an object"),
+            (
+                json!({ "title": "x", "bpm": 120 }),
+                "\"difficulty\" is missing",
+            ),
+            (
+                json!({ "title": 5, "bpm": 120, "difficulty": "hard" }),
+                "\"title\": not a string",
+            ),
+            (
+                json!({ "title": "x", "bpm": 120.5, "difficulty": "hard" }),
+                "not a whole number",
+            ),
+            (
+                json!({ "title": "x", "bpm": "120", "difficulty": "hard" }),
+                "not a whole number",
+            ),
+            (
+                json!({ "title": "x", "bpm": 120, "difficulty": "brutal" }),
+                "not one of the allowed",
+            ),
+            (
+                json!({ "title": "x", "bpm": 120, "difficulty": "hard", "more": 1 }),
+                "\"more\" was not asked for",
+            ),
+        ] {
+            let error = fits_schema(&bad, &schema).unwrap_err();
+            assert!(error.contains(why), "{bad}: {error}");
+        }
+        assert_eq!(unfenced(" {\"a\":1} "), "{\"a\":1}");
+        assert_eq!(unfenced("```json\n{\"a\":1}\n```"), "{\"a\":1}");
+        assert_eq!(unfenced("```\n{\"a\":1}\n```"), "{\"a\":1}");
     }
 
     #[tokio::test]
@@ -910,12 +1537,15 @@ mod tests {
     #[test]
     fn missing_keys_are_named_and_values_never_shown() {
         let mut providers = Providers::at("http://unused");
-        assert!(providers.missing().is_empty());
+        assert_eq!(providers.missing(), ["GEMINI_API_KEY"]);
+        let both = providers.clone().with_gemini(GEMINI_TIMEOUT, GEMINI_SLOW);
+        assert!(both.missing().is_empty() && both.only_gemini().can_plan());
+        assert!(!format!("{both:?}").contains("test-gemini"));
         providers.anthropic_key = None;
         providers.voice_id = None;
         assert_eq!(
             providers.missing(),
-            ["ANTHROPIC_API_KEY", "ELEVENLABS_VOICE_ID"]
+            ["GEMINI_API_KEY", "ANTHROPIC_API_KEY", "ELEVENLABS_VOICE_ID"]
         );
         assert!(!providers.can_plan() && providers.can_compose() && !providers.can_speak());
         let shown = format!("{providers:?}");

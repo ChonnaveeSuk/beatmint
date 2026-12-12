@@ -195,6 +195,15 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 6. เอา `MOCK_AI=1` ออกจาก `.env` แล้ว restart server: ต้องขึ้น `songs are made by … and ElevenLabs music_v2_5` (ถ้ายังมี `MOCK_AI=1` อยู่ server จะใช้ของจำลองต่อ เพื่อไม่ให้ซ้อมแล้วเสียเงินโดยไม่ตั้งใจ)
 7. `REAL_AI=1 just record-demo` อัดวิดีโอสำรองด้วยเพลงจริง
 
+### Gemini เป็น LLM ตัวแรก (13 ธ.ค.) ⏳ ยังไม่เคยเรียกของจริง
+
+ลำดับ: Gemini → Claude → โหมดสำรองในตัว ใส่ `GEMINI_API_KEY` ใน `.env` (เปลี่ยนรุ่นด้วย `GEMINI_MODEL` ค่าเริ่มต้น `gemini-4-hydrogen`) มี key ตัวเดียวก็พอ ไม่ต้องมีเครดิต Claude
+
+- Gemini ได้เวลา 8 วินาที เรียกครั้งเดียว: 429 (โควตาแพ็กเกจฟรี), 5xx, timeout หรือ JSON ผิดรูปแบบ → ไป Claude ทันที log ของ server ขึ้น `FALLBACK: Gemini: …`
+- ถ้าตอบช้ากว่า 4 วินาที คำขอถัดไปจะขอ `reasoning_effort: low` เอง (log: `Gemini took … s`)
+- `just ai-check` บอกว่ามี `GEMINI_API_KEY` หรือไม่ (set / not set เท่านั้น) และลำดับที่จะใช้
+- `just ai-smoke` ขั้นที่ 1 ทดสอบ Gemini และจับเวลา · `just ai-smoke --skip-claude` ถ้ายังไม่มีเครดิต Claude
+
 ### ถ้า Claude ใช้ไม่ได้ (ไม่มีเครดิต / ล่ม / ช้าเกิน 20 วินาที)
 
 - ถ้า ElevenLabs ปฏิเสธคำสั่งในโหมดสำรอง (HTTP 400/422 เช่น prompt มีชื่อศิลปิน) server ลองอีกครั้งเดียวโดยตัดข้อความของผู้เล่นออก เหลือแต่แนวเพลง ความเร็ว อารมณ์

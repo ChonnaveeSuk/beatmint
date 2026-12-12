@@ -2,6 +2,25 @@
 
 เรื่องที่เลือกแล้วว่าทำหรือไม่ทำ พร้อมเหตุผล เพื่อไม่ต้องถกซ้ำ เรียงจากใหม่ไปเก่า
 
+## 2026-12-13 · LLM: Gemini ก่อน แล้ว Claude แล้วโหมดสำรองในตัว · ตัด Tencent Hy
+
+**ตัดสินใจ:** ลำดับ provider ของ LLM (แผนเพลง, บอส, บทพากย์) คือ Gemini → Claude → โหมดสำรองในตัว (`fallback_plan`, บอสสำเร็จรูป, บทพากย์สำเร็จรูป)
+
+- Gemini เรียกผ่าน endpoint แบบ OpenAI: `POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, header `Authorization: Bearer <GEMINI_API_KEY>`, โมเดลจาก `GEMINI_MODEL` (ค่าเริ่มต้น `gemini-4-hydrogen`)
+- ขอ `response_format: json_object` และแนบ JSON Schema ไว้ในคำสั่ง แล้ว **ตรวจคำตอบกับ schema เดิมทุกครั้งก่อนใช้** (ชนิดข้อมูล, field ที่ต้องมี, ห้ามมี field เกิน) ตามด้วยการตรวจขอบเขตเดิม (ความยาว, คำหยาบ, ตัวเลขในบทพูด)
+- timeout 8 วินาที เรียกครั้งเดียว ไม่ retry: 429, 5xx, timeout, JSON ผิดรูปแบบ หรือคำตอบถูกตัด → ข้ามไป Claude ทันที (log ขึ้น `FALLBACK:`) ถ้า Claude ไม่มี key หรือล้มด้วย → โหมดสำรองในตัว
+- วัดเวลาตอบจริง: ถ้าคำตอบที่สำเร็จใช้เกิน 4 วินาที คำขอถัดไปจะส่ง `reasoning_effort: "low"` ถ้า API ตอบ 400 กับค่านี้ จะเลิกส่งตลอดการรันนั้น (เช่นเดียวกับ `response_format` ถ้า 400 ระบุชื่อมัน)
+
+**เหตุผล:** บัญชี Anthropic ยังไม่มีเครดิต (เคยได้ 400 "credit balance is too low") Gemini มีแพ็กเกจฟรีให้ใช้ทันที แต่มีโควตา (429) จึงต้องมีทางลงที่ไม่ทำให้คนดูรอ: ล้มแล้วไปตัวถัดไปเลย ไม่วน retry
+
+**ยังไม่ได้ทดสอบกับบริการจริง:** รูปแบบ request ทำตามที่กำหนดไว้และทดสอบกับ server จำลองเท่านั้น ชื่อโมเดล `gemini-4-hydrogen`, การรองรับ `json_object` และ `reasoning_effort` ของ endpoint นี้จะรู้ผลเมื่อรัน `just ai-smoke`
+
+### ไม่ทำ Tencent Hy provider
+
+**ตัดสินใจ:** ตัดออกจากแผน ไม่มีโค้ดส่วนนี้ใน repo
+
+**เหตุผล:** บัญชี Tencent Cloud ต้องกันเงินไว้ $30 ก่อนจึงจะเปิดใช้โมเดล Hunyuan ได้ ไม่คุ้มสำหรับ provider สำรองตัวที่สามในงานที่เหลือ 2 วัน Gemini (ฟรี) + Claude + โหมดสำรองในตัวครอบคลุมแล้ว
+
 ## 2026-12-13 · /host: server เป็นคน mint ไม่บังคับ MetaMask
 
 **ตัดสินใจ:** ด่านที่สร้างจากหน้า `/host` ให้ server ส่งธุรกรรม `mint` เองผ่าน `POST /api/host/mint` ด้วย key ที่มีอยู่แล้วใน `.env`: ใช้ `CREATOR_PRIVATE_KEY` ถ้ามี ไม่มีก็ใช้ `DEPLOYER_PRIVATE_KEY` (ตอนนี้ `.env` มีแต่ `DEPLOYER_PRIVATE_KEY` จึงใช้ตัวนี้) ไม่มีการสร้าง key ใหม่ ปุ่ม MetaMask ยังอยู่เป็นทางเลือก: ถ้าผู้จัดเชื่อม wallet ไว้ จะมีช่องติ๊ก "mint ด้วย wallet ของฉันแทน"

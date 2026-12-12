@@ -1,14 +1,14 @@
 //! Tries the real AI services from the command line, with the same code the server uses.
 //!
 //!     beatmint-ai check                 which keys are set (names only), nothing is called
-//!     beatmint-ai smoke [prompt]        Claude, ElevenLabs Music and speech, one at a time, timed
+//!     beatmint-ai smoke [prompt]        Gemini, Claude, ElevenLabs Music and speech, one at a time, timed
 //!     beatmint-ai fallbacks [--force]   the backup levels for web/public/fallback/
 //!     beatmint-ai commentary [--force]  every line and voice of the announcer, into DATA_DIR
 //!
 //! Run through `just ai-smoke` / `just make-fallbacks`, which load `.env`. A missing key is
 //! not an error: the step that needs it is skipped and named.
 
-use beatmint_engine::{Difficulty, generate};
+use beatmint_engine::{Difficulty, generate, generate_boss};
 use beatmint_server::ai::{self, SongPlan};
 use beatmint_server::announcer::{Announcer, Slot, VARIANTS};
 use beatmint_server::providers::{Moment, Providers, SONG_MS};
@@ -46,11 +46,19 @@ struct Chart {
     bpm: f64,
     notes: usize,
     seconds: f64,
+    /// The boss's hit points and rage phase (start and end, in seconds), for a boss level.
+    hp: u32,
+    rage: Option<(f64, f64)>,
     beatmap: Value,
 }
 
 /// Decodes with ffmpeg, as the server's transcoder does, and lets the engine chart the song.
 fn chart(path: &Path, difficulty: Difficulty) -> Result<Chart, String> {
+    chart_as(path, difficulty, false)
+}
+
+/// The same; `with_boss` charts a boss level, with a rage phase.
+fn chart_as(path: &Path, difficulty: Difficulty, with_boss: bool) -> Result<Chart, String> {
     let ffmpeg = std::env::var("FFMPEG")
         .ok()
         .filter(|v| !v.trim().is_empty());
@@ -82,8 +90,20 @@ fn chart(path: &Path, difficulty: Difficulty) -> Result<Chart, String> {
         .iter()
         .map(|b| f32::from_le_bytes(*b))
         .collect();
-    let beatmap = generate(&pcm, SAMPLE_RATE, difficulty).map_err(|e| format!("engine: {e:?}"))?;
+    let made = if with_boss {
+        generate_boss(&pcm, SAMPLE_RATE, difficulty)
+    } else {
+        generate(&pcm, SAMPLE_RATE, difficulty)
+    };
+    let beatmap = made.map_err(|e| format!("engine: {e:?}"))?;
     Ok(Chart {
+        hp: beatmint_engine::boss::solo_hp(&beatmap),
+        rage: beatmap.rage.as_ref().map(|rage| {
+            (
+                f64::from(rage.start_ms) / 1000.0,
+                f64::from(rage.end_ms) / 1000.0,
+            )
+        }),
         bpm: beatmap.bpm_x100 as f64 / 100.0,
         notes: beatmap.notes.len(),
         seconds: pcm.len() as f64 / SAMPLE_RATE as f64,
@@ -102,8 +122,38 @@ fn say_missing(providers: &Providers) {
     }
 }
 
-/// The plan from Claude; without it (no key, no credit, an outage) the built-in rewrite of
-/// the prompt, as the server would use, and says so.
+/// Which keys are there. Only "set" or "not set": a value is never shown, nor its length.
+fn check(providers: &Providers) {
+    let missing = providers.missing();
+    for name in [
+        "GEMINI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ELEVENLABS_API_KEY",
+        "ELEVENLABS_VOICE_ID",
+    ] {
+        let state = if missing.contains(&name) {
+            "not set"
+        } else {
+            "set"
+        };
+        println!("  {name:<20} {state}");
+    }
+    println!("language model: {}", providers.llm_order());
+    println!(
+        "models: Gemini {} · Claude {} (announcer and boss: {}) · {} · {}",
+        providers.gemini_model,
+        providers.plan_model,
+        providers.commentary_model,
+        providers.music_model,
+        providers.speech_model
+    );
+    if !providers.can_plan() {
+        println!("no language model key: plans, bosses and lines will be the built-in ones");
+    }
+}
+
+/// The plan from a language model (Gemini, then Claude); without one (no key, no credit, an
+/// outage) the built-in rewrite of the prompt, as the server would use, and says so.
 async fn plan_for(providers: &Providers, prompt: &str) -> SongPlan {
     if !providers.can_plan() {
         return ai::fallback_plan(prompt);
@@ -111,19 +161,23 @@ async fn plan_for(providers: &Providers, prompt: &str) -> SongPlan {
     match providers.plan(prompt).await {
         Ok(plan) => plan,
         Err(e) => {
-            println!("    Claude failed ({e}); using the built-in rewrite of the prompt");
+            println!(
+                "    no language model answered ({e}); using the built-in rewrite of the prompt"
+            );
             ai::fallback_plan(prompt)
         }
     }
 }
 
-/// Tries each service in turn. One step failing does not stop the next: without Claude the
-/// built-in rewrite of the prompt and a built-in line go to ElevenLabs, as the server does.
+/// Tries each service in turn. One step failing does not stop the next: without a language
+/// model the built-in rewrite of the prompt and a built-in line go to ElevenLabs, as the
+/// server does.
 async fn smoke(
     providers: &Providers,
     prompt: &str,
     models: &[String],
     skip_claude: bool,
+    skip_gemini: bool,
     out: &Path,
 ) -> Result<(), String> {
     say_missing(providers);
@@ -133,20 +187,84 @@ async fn smoke(
     }
     std::fs::create_dir_all(out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
     let mut report = json!({ "prompt": prompt, "songMs": SONG_MS });
-    let use_claude = providers.can_plan() && !skip_claude;
+    let use_claude = providers.has_claude() && !skip_claude;
     let why_not = if skip_claude {
         "--skip-claude"
     } else {
         "ANTHROPIC_API_KEY is not set"
     };
+    let use_gemini = providers.has_gemini() && !skip_gemini;
+    // What is skipped here is skipped for the announcer's line further down as well.
+    let providers = &match (use_gemini, use_claude) {
+        (true, true) => providers.clone(),
+        (true, false) => providers.only_gemini(),
+        (false, true) => providers.only_claude(),
+        (false, false) => providers.only_gemini().only_claude(),
+    };
 
-    // ---- 1: the same prompts through each model, side by side, to choose one for the stage.
+    // ---- 1: Gemini, the first language model the server asks.
+    println!(
+        "1/5 Gemini ({}) rewrites the prompt",
+        providers.gemini_model
+    );
+    let mut gemini_plan: Option<SongPlan> = None;
+    let gemini = if use_gemini {
+        let alone = providers.only_gemini();
+        let started = Instant::now();
+        match alone.plan_traced(prompt).await {
+            Ok(made) => {
+                let took = seconds(started);
+                println!(
+                    "    {took} s · \"{}\" · {} BPM · {:?}",
+                    made.value.title, made.value.bpm, made.value.difficulty
+                );
+                println!("        {}", made.value.music_prompt);
+                report["gemini"] =
+                    json!({ "seconds": took, "model": made.model, "plan": made.value });
+                let mut result = format!("ok · {took} s");
+                // Slower than 4 s: the server would ask for less thinking from then on. Asked
+                // once more here, to see what that buys.
+                if alone.gemini_tuning().low_effort {
+                    let started = Instant::now();
+                    let again = alone.plan_traced(prompt).await;
+                    let took_low = seconds(started);
+                    let refused = alone.gemini_tuning().effort_refused;
+                    let low = match (&again, refused) {
+                        (_, true) => "the API refused reasoning_effort (400): it will not be sent"
+                            .to_string(),
+                        (Ok(_), false) => format!("{took_low} s with reasoning_effort low"),
+                        (Err(e), false) => format!("with reasoning_effort low it FAILED: {e}"),
+                    };
+                    println!("    slower than 4 s, so asked again: {low}");
+                    report["gemini"]["lowEffort"] = json!(low);
+                    result = format!("{result} · {low}");
+                }
+                gemini_plan = Some(made.value);
+                result
+            }
+            Err(e) => {
+                println!("    FAILED after {} s: {e}", seconds(started));
+                println!("    the server would ask Claude next, then use the built-in rewrite");
+                format!("FAILED · {e}")
+            }
+        }
+    } else {
+        let why = if skip_gemini {
+            "--skip-gemini"
+        } else {
+            "GEMINI_API_KEY is not set"
+        };
+        println!("    skipped ({why})");
+        format!("skipped · {why}")
+    };
+
+    // ---- 2: the same prompts through each Claude model, side by side.
     let prompts: Vec<&str> = std::iter::once(prompt)
         .chain(COMPARE_PROMPTS.into_iter().filter(|other| *other != prompt))
         .take(3)
         .collect();
     println!(
-        "1/4 Claude rewrites {} prompts with each of: {}",
+        "2/5 Claude rewrites {} prompts with each of: {}",
         prompts.len(),
         models.join(", ")
     );
@@ -202,22 +320,24 @@ async fn smoke(
         println!("    skipped ({why_not})");
         format!("skipped · {why_not}")
     };
-    let mut plan = plan.unwrap_or_else(|| {
+    // The song is composed from the plan the server would have used: Gemini's, else Claude's.
+    let mut plan = gemini_plan.or(plan).unwrap_or_else(|| {
         let plan = ai::fallback_plan(prompt);
         println!("    using the built-in rewrite instead, as the server would:");
         println!("        {}", plan.music_prompt);
         plan
     });
     report["claude"] = json!(claude);
+    report["geminiResult"] = json!(gemini);
     report["plan"] = json!(plan);
     write(
         &out.join("plan.json"),
         &serde_json::to_vec_pretty(&plan).unwrap(),
     )?;
 
-    // ---- 2 and 3: the music, and what the engine makes of it.
+    // ---- 3 and 4: the music, and what the engine makes of it.
     println!(
-        "2/4 ElevenLabs Music ({}) composes {} s",
+        "3/5 ElevenLabs Music ({}) composes {} s",
         providers.music_model,
         SONG_MS / 1000
     );
@@ -248,7 +368,7 @@ async fn smoke(
                 );
                 report["music"] =
                     json!({ "seconds": took, "bytes": song.len(), "model": providers.music_model });
-                println!("3/4 The engine charts the song");
+                println!("4/5 The engine charts the song");
                 engine = match chart(&path, plan.difficulty) {
                     Ok(chart) => {
                         write(
@@ -285,27 +405,24 @@ async fn smoke(
         "skipped · ELEVENLABS_API_KEY is not set".to_string()
     };
 
-    // ---- 4: the announcer.
+    // ---- 5: the announcer.
     println!(
-        "4/4 ElevenLabs speech ({}) reads a line in Thai",
+        "5/5 ElevenLabs speech ({}) reads a line in Thai",
         providers.speech_model
     );
     let speech = if providers.can_speak() {
         let mut line = ai::canned_line(Moment::Good, 0).to_string();
-        if use_claude {
+        if providers.can_plan() {
             let started = Instant::now();
             match providers.commentary_line(Moment::Good, &[]).await {
                 Ok(written) => {
                     let took = seconds(started);
-                    println!(
-                        "    {took} s · Claude ({}) wrote: {written}",
-                        providers.commentary_model
-                    );
-                    report["line"] = json!({ "seconds": took, "text": written, "model": providers.commentary_model });
+                    println!("    {took} s · a language model wrote: {written}");
+                    report["line"] = json!({ "seconds": took, "text": written });
                     line = written;
                 }
                 Err(e) => {
-                    println!("    Claude could not write the line ({e}); reading a built-in one")
+                    println!("    no language model wrote the line ({e}); reading a built-in one")
                 }
             }
         }
@@ -339,6 +456,7 @@ async fn smoke(
     };
 
     let steps = [
+        ("Gemini", &gemini),
         ("Claude", &claude),
         ("Music", &music),
         ("Engine", &engine),
@@ -359,12 +477,13 @@ async fn smoke(
         println!("  {name:<7} {result}");
     }
     println!("report: {}", out.join("report.json").display());
-    // Claude failing is reported above but is not the end: the server carries on without it.
+    // A language model failing is reported above but is not the end: the server carries on
+    // without it.
     if [&music, &engine, &speech]
         .iter()
         .any(|result| result.starts_with("FAILED"))
     {
-        return Err("a step after Claude failed: see RESULT above".into());
+        return Err("a step after the language models failed: see RESULT above".into());
     }
     Ok(())
 }
@@ -377,7 +496,7 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
     }
     if !providers.can_plan() {
         println!(
-            "without ANTHROPIC_API_KEY the music prompts are the built-in rewrite, not Claude's"
+            "without GEMINI_API_KEY or ANTHROPIC_API_KEY the music prompts are the built-in rewrite"
         );
     }
     std::fs::create_dir_all(out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
@@ -495,13 +614,7 @@ async fn main() -> ExitCode {
     };
     let result = match args.first().map(String::as_str) {
         Some("check") => {
-            let missing = providers.missing();
-            if missing.is_empty() {
-                println!("all three are set: ANTHROPIC_API_KEY, ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID");
-            } else {
-                say_missing(&providers);
-            }
-            println!("models: {} (announcer: {}) · {} · {}", providers.plan_model, providers.commentary_model, providers.music_model, providers.speech_model);
+            check(&providers);
             Ok(())
         }
         Some("smoke") => {
@@ -510,7 +623,7 @@ async fn main() -> ExitCode {
                 Some(prompt) => {
                     let models = args.iter().position(|a| a == "--models").and_then(|i| args.get(i + 1)).map_or(COMPARE_MODELS, String::as_str);
                     let models: Vec<String> = models.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
-                    smoke(&providers, &prompt, &models, flag("--skip-claude"), &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await
+                    smoke(&providers, &prompt, &models, flag("--skip-claude"), flag("--skip-gemini"), &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await
                 }
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
@@ -522,7 +635,7 @@ async fn main() -> ExitCode {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-claude] [--models a,b] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

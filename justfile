@@ -481,18 +481,22 @@ tunnel-timing url="https://beatmint.party":
 relayer-smoke:
     cd web && node e2e/relayer-smoke.mjs
 
-# Which AI keys are set in .env (names only). Calls nothing.
+# Which AI keys are set in .env: GEMINI_API_KEY, ANTHROPIC_API_KEY, ELEVENLABS_API_KEY and
+# ELEVENLABS_VOICE_ID, each as "set" or "not set" only, and the order the language models
+# are asked in. Calls nothing.
 ai-check:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- check
 
 # The real AI services, one at a time and timed, each step reported on its own:
-#   1 Claude rewrites three prompts with claude-opus-5-5 and claude-haiku-5-5, side by side
-#   2 ElevenLabs Music composes 45 s          3 the engine charts it (BPM, notes)
-#   4 Claude writes an announcer's line and ElevenLabs reads it
-# If Claude fails or is skipped, the built-in rewrite of the prompt and a built-in line go to
-# ElevenLabs instead, as on the server. Results go to fixtures/ai-smoke/ (not committed).
-# About $0.15 a run. A missing key skips its step.
-#   just ai-smoke                just ai-smoke "หมอลำ EDM งานวัด"         just ai-smoke --skip-claude
+#   1 Gemini rewrites the prompt (asked again with less thinking if it took over 4 s)
+#   2 Claude rewrites three prompts with claude-opus-5-5 and claude-haiku-5-5, side by side
+#   3 ElevenLabs Music composes 45 s          4 the engine charts it (BPM, notes)
+#   5 a language model writes an announcer's line and ElevenLabs reads it
+# If no language model answers or they are skipped, the built-in rewrite of the prompt and a
+# built-in line go to ElevenLabs instead, as on the server. Results go to fixtures/ai-smoke/
+# (not committed). About $0.15 a run. A missing key skips its step.
+#   just ai-smoke        just ai-smoke "หมอลำ EDM งานวัด"        just ai-smoke --skip-claude
+#   just ai-smoke --skip-gemini
 [positional-arguments]
 ai-smoke *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke "$@"
