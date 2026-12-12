@@ -1,3 +1,4 @@
+import type { BossData } from './boss'
 import type { Difficulty, Summary } from './engine'
 
 /** What the server decided about a song before making it. */
@@ -27,6 +28,8 @@ export interface GeneratedSong {
   plan: SongPlan
   audioUrl: string
   cached: boolean
+  /** The level's boss, when the server runs with boss mode on. */
+  boss?: BossData | null
 }
 
 export const MAX_PROMPT_CHARS = 300
@@ -82,10 +85,16 @@ export function statusText(status: SongStatus): string {
 }
 
 /** Asks the server for a song and reports each stage as the server reaches it. */
-export async function generateSong(prompt: string, onStatus: (status: SongStatus) => void, signal?: AbortSignal): Promise<GeneratedSong> {
-  const response = await fetch('/api/songs', {
+export async function generateSong(
+  prompt: string,
+  onStatus: (status: SongStatus) => void,
+  signal?: AbortSignal,
+  /** The host screen asks its own route, with the host's passcode. */
+  via: { url: string; headers: Record<string, string> } = { url: '/api/songs', headers: {} },
+): Promise<GeneratedSong> {
+  const response = await fetch(via.url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...via.headers },
     body: JSON.stringify({ prompt }),
     signal,
   })

@@ -39,6 +39,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(relayer) => println!("guest play is on · relayer {}", relayer.address()),
         None => println!("guest play is off: set RELAYER_PRIVATE_KEY to enable it"),
     }
+    // Levels made from the host screen are minted by the server, so the host needs no wallet
+    // in the browser. A key of its own if there is one, else the deployer's.
+    let set = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+    };
+    let minter_key = ["CREATOR_PRIVATE_KEY", "DEPLOYER_PRIVATE_KEY"]
+        .into_iter()
+        .find_map(|name| set(name).map(|key| (name, key)));
+    let minter = match (minter_key, &config.chain) {
+        (Some((name, key)), Some(chain)) => Some((
+            name,
+            Relayer::named(
+                name,
+                &key,
+                chain.clone(),
+                usize::MAX,
+                usize::MAX,
+                config.relayer_low_balance_wei,
+            )?,
+        )),
+        _ => None,
+    };
+    let host = beatmint_server::host::HostGate::new(std::env::var("HOST_PASSCODE").ok());
+    match (host.is_on(), &minter) {
+        (false, _) => {
+            println!("WARNING: the host screen is closed: set HOST_PASSCODE in .env to open /host")
+        }
+        (true, Some((name, minter))) => println!(
+            "host screen is on (passcode set) · levels are minted by {} ({name})",
+            minter.address()
+        ),
+        (true, None) => println!(
+            "host screen is on (passcode set) · no key to mint with: the host mints from a wallet"
+        ),
+    }
+    if host.is_short() {
+        println!("WARNING: HOST_PASSCODE is shorter than 8 characters");
+    }
+    // The same wallet sending from two places would trip over its own nonces.
+    let minter = match (minter, &relayer) {
+        (Some((name, minter)), Some(relayer)) if minter.address() == relayer.address() => {
+            println!(
+                "WARNING: {name} and RELAYER_PRIVATE_KEY are the same wallet: the server will not mint for the host"
+            );
+            None
+        }
+        (minter, _) => minter.map(|(_, minter)| minter),
+    };
     let providers = beatmint_server::providers::Providers::from_env();
     let providers = (providers.can_plan() && providers.can_compose()).then_some(providers);
     match (config.mock_ai, &providers) {
@@ -51,6 +101,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "song generation is off: set ANTHROPIC_API_KEY and ELEVENLABS_API_KEY, or MOCK_AI=1"
         ),
     }
+    if config.boss_mode {
+        println!("boss mode is on (BOSS_MODE=1)");
+    }
     let port = config.port;
     let state = Arc::new(AppState {
         store: Store::new(config.data_dir.clone()),
@@ -59,11 +112,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         relayer,
         providers,
         announcer: Default::default(),
+        raids: beatmint_server::raid::Raids::new(
+            beatmint_server::raid::party_size_from_env()?,
+            Some(config.data_dir.join("raids")),
+        ),
+        host,
+        minter,
+        minted: Default::default(),
         config,
         scoring: tokio::sync::Mutex::new(()),
     });
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!("beatmint-server listening on http://localhost:{port}");
-    axum::serve(listener, app(state)).await?;
+    let service = app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).await?;
     Ok(())
 }

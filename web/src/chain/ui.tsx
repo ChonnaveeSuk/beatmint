@@ -13,9 +13,17 @@ import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
 import { type RelayerStatus, guestApi, loadRelayerStatus, signPermit, signPlay } from './guest'
 import { formatCoin, joinUrl, playsInRound } from '../host'
 import { QrCode } from '../QrCode'
-import { resumeAudio } from '../audio'
-import { fetchLeaderLine } from '../songs'
-import { VOICE_BUDGET_MS, newLeader, speak } from '../voice'
+import { audioContext, encodeWav, renderDemoTrack, resumeAudio, toMono } from '../audio'
+import { type AiMode, MAX_PROMPT_CHARS, fetchLeaderLine, generateSong, loadAiMode } from '../songs'
+import { buildLevel, loadEngine } from '../engine'
+import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from '../fallback'
+import { loadFeatures } from '../features'
+import { type PasscodeAnswer, checkPasscode, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
+import { FORGE_STAGES, ForgeError, type ForgeSource, type ForgeStatus, forgeLevel, forgeText } from '../hostForge'
+import { VOICE_BUDGET_MS, type Voice, newLeader, speak } from '../voice'
+import { type BossLine, bossName, castBoss, formatHp } from '../boss'
+import { BossSprite } from '../BossSprite'
+import { type RaidFeed, type RaidView, raidCue, watchRaid } from '../raid'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
@@ -558,10 +566,276 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
 const HOST_POLL_MS = 2000
 
 /**
+ * The host's own way to make the next level without leaving the projector screen: a prompt
+ * becomes a song, a level with a boss and a minted NFT, and the screen then switches to it.
+ * When the song service is down, a backup song or a level that already exists does instead.
+ */
+function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
+  const { info, account, guest } = useWallet()
+  const tx = useTx()
+  const [prompt, setPrompt] = useState('')
+  const [status, setStatus] = useState<ForgeStatus | null>(null)
+  const [seconds, setSeconds] = useState(0)
+  const [error, setError] = useState<ForgeError | null>(null)
+  const [ai, setAi] = useState<AiMode | undefined>(undefined)
+  const [backups, setBackups] = useState<FallbackLevel[]>([])
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    void loadAiMode().then(setAi)
+    void loadFallbackLevels().then(setBackups)
+  }, [])
+  // The wait is counted on screen, so the room can see that something is happening.
+  const busy = status !== null
+  useEffect(() => {
+    if (!busy) return
+    const started = performance.now()
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 500)
+    return () => clearInterval(timer)
+  }, [busy])
+
+  // The server mints with its own key, so the host needs no wallet. A connected wallet can
+  // still be chosen: the level then belongs to that wallet instead of the server's.
+  const walletReady = !!account && !guest
+  const [ownWallet, setOwnWallet] = useState(false)
+  const serverMints = !!info.hostMinter && !(ownWallet && walletReady)
+  const canMint = !info.mintBlocked && (serverMints || walletReady)
+  const make = async (source: ForgeSource) => {
+    setError(null)
+    setSeconds(0)
+    setStatus({ stage: source.kind === 'prompt' ? 'planning' : 'analysing' })
+    // While a level is being made the box sits at the top of the screen (see .host-forge):
+    // bring it into view, so the room sees the wait without anyone scrolling.
+    requestAnimationFrame(() => box.current?.scrollIntoView({ block: 'start' }))
+    try {
+      const { levelId } = await forgeLevel(
+        source,
+        {
+          generate: (text, onStatus) => generateSong(text, onStatus, undefined, { url: '/api/host/songs', headers: hostHeaders() }),
+          fetchSong: async (url) => {
+            const response = await fetch(url)
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            return { bytes: await response.arrayBuffer(), type: response.headers.get('content-type') ?? 'audio/wav' }
+          },
+          analyse: async (song, difficulty) => {
+            await loadEngine()
+            // decodeAudioData takes ownership of the buffer it is given, so it gets a copy.
+            const buffer = await audioContext().decodeAudioData(song.bytes.slice(0))
+            // Let the status paint before the synchronous analysis runs.
+            await new Promise(requestAnimationFrame)
+            return buildLevel(toMono(buffer), buffer.sampleRate, difficulty, true)
+          },
+          upload: uploadLevel,
+          mint: async (tokenUri, hash) => {
+            if (serverMints) return mintOnServer(hash)
+            const receipt = await tx.send({ label: 'Mint ด่าน', address: info.levels, abi: levelsAbi, functionName: 'mint', args: [tokenUri, hash as `0x${string}`] })
+            if (!receipt) return null
+            const [minted] = parseEventLogs({ abi: levelsAbi, eventName: 'LevelMinted', logs: receipt.logs })
+            return minted ? Number(minted.args.levelId) : null
+          },
+        },
+        setStatus,
+      )
+      setStatus(null)
+      setPrompt('')
+      onReady(levelId)
+    } catch (reason) {
+      setStatus(null)
+      setError(reason instanceof ForgeError ? reason : new ForgeError('planning', reason))
+    }
+  }
+  const builtIn = (): ForgeSource => ({
+    kind: 'backup',
+    title: 'Demo Loop 124',
+    load: async () => {
+      const buffer = await renderDemoTrack()
+      return { bytes: encodeWav(toMono(buffer), buffer.sampleRate), type: 'audio/wav' }
+    },
+  })
+  // Backup songs are offered when the song service cannot be used: switched off, or just failed.
+  const offerBackups = ai === null || !!error?.songServiceDown
+
+  return (
+    <div ref={box} className="host-forge" data-testid="host-forge" data-stage={status?.stage ?? (error ? 'failed' : 'idle')}>
+      <form
+        className="host-forge-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!busy && canMint && prompt.trim()) void make({ kind: 'prompt', prompt })
+        }}
+      >
+        <label className="eyebrow" htmlFor="host-prompt">
+          สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง แล้ว AI จะแต่งเพลง สร้างบอส และ mint ให้
+        </label>
+        <div className="host-forge-row">
+          <input
+            id="host-prompt"
+            data-testid="host-prompt"
+            value={prompt}
+            maxLength={MAX_PROMPT_CHARS}
+            placeholder="เช่น หมอลำซิ่ง 150 BPM · synthwave night drive"
+            onChange={(event) => setPrompt(event.target.value)}
+            disabled={busy || ai === null}
+          />
+          <button type="submit" className="btn" data-testid="host-forge-go" disabled={busy || !canMint || !prompt.trim() || ai === null}>
+            สร้างด่าน + บอส
+          </button>
+        </div>
+      </form>
+      {info.hostMinter ? (
+        <p className="hint" data-testid="host-forge-minter" data-mint={serverMints ? 'server' : 'wallet'}>
+          {info.mintBlocked
+            ? 'ตอนนี้ server ปิดการ mint อยู่ จึงสร้างด่านใหม่จากหน้านี้ไม่ได้'
+            : serverMints
+              ? `server เป็นคน mint ให้ ไม่ต้องใช้ wallet · เจ้าของด่านคือ ${shortAddress(info.hostMinter)}`
+              : `mint ด้วย wallet ที่เชื่อมอยู่ · เจ้าของด่านคือ ${account ? shortAddress(account) : ''}`}
+          {walletReady && !info.mintBlocked && (
+            <label className="host-forge-own">
+              <input type="checkbox" data-testid="host-forge-own-wallet" checked={ownWallet} disabled={busy} onChange={(event) => setOwnWallet(event.target.checked)} /> mint ด้วย wallet ของฉันแทน (MetaMask)
+            </label>
+          )}
+        </p>
+      ) : (
+        !canMint && (
+          <p className="hint" data-testid="host-forge-wallet">
+            {info.mintBlocked ? 'ตอนนี้ server ปิดการ mint อยู่ จึงสร้างด่านใหม่จากหน้านี้ไม่ได้' : 'เชื่อม wallet ของผู้จัดก่อน (แถบด้านบน) จึงจะสร้างและ mint ด่านจากหน้านี้ได้'}
+          </p>
+        )
+      )}
+      {ai === null && <p className="hint">server นี้ไม่ได้เปิดบริการแต่งเพลง ใช้เพลงสำรองหรือด่านที่มีอยู่แล้วแทนได้</p>}
+      {status && (
+        <div className="host-forge-status" role="status" data-testid="host-forge-status">
+          <p className="host-forge-now">{forgeText(status)}</p>
+          <ol className="host-forge-steps" aria-hidden="true">
+            {FORGE_STAGES.map((stage, index) => (
+              <li key={stage} className={stage === status.stage ? 'now' : index < FORGE_STAGES.indexOf(status.stage) ? 'done' : ''} />
+            ))}
+          </ol>
+          <p className="host-forge-wait">
+            รอมาแล้ว <b>{seconds}</b> วินาที{status.bpm ? ` · ${status.bpm} BPM` : ''} · เพลงใหม่ใช้เวลาราวครึ่งนาทีถึงหนึ่งนาที
+          </p>
+        </div>
+      )}
+      {error && (
+        <div className="host-forge-failed" role="alert" data-testid="host-forge-error">
+          <p className="warn">
+            {error.songServiceDown ? 'บริการแต่งเพลงใช้ไม่ได้ตอนนี้' : 'สร้างด่านไม่สำเร็จ'} ({error.message})
+            {error.songServiceDown ? ' · เลือกเพลงสำรองหรือด่านที่มีอยู่แล้วด้านล่าง หรือลองใหม่อีกครั้ง' : ' · ลองใหม่อีกครั้ง หรือเลือกด่านที่มีอยู่แล้ว'}
+          </p>
+        </div>
+      )}
+      {offerBackups && !busy && (
+        <div className="host-forge-backups" data-testid="host-forge-backups">
+          <p className="eyebrow">เพลงสำรอง (ไม่ต้องใช้ AI)</p>
+          <div className="host-forge-row">
+            <button type="button" className="btn btn-small btn-ghost" data-testid="host-backup-demo" disabled={!canMint} onClick={() => void make(builtIn())}>
+              Demo Loop 124
+            </button>
+            {backups.map((entry) => (
+              <button
+                type="button"
+                key={entry.audio}
+                className="btn btn-small btn-ghost"
+                disabled={!canMint}
+                onClick={() => void make({ kind: 'backup', title: entry.title, load: async () => ({ bytes: await fetchFallbackAudio(entry), type: 'audio/mpeg' }) })}
+              >
+                {entry.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {(error || ai === null) && !busy && (
+        <div className="host-forge-old">
+          <p className="eyebrow">หรือเปิดด่านที่มีอยู่แล้ว</p>
+          <LevelList onOpen={onReady} />
+        </div>
+      )}
+      <TxStatus state={tx.state} explorerUrl={info.explorerUrl} />
+    </div>
+  )
+}
+
+/**
  * The projector screen for a room playing one level together: a QR code to join and the
  * round's leaderboard, re-read from the chain every two seconds.
  */
-export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: (levelId: number) => void }) {
+/**
+ * The host screen is only for whoever has the host's passcode. The passcode is asked for
+ * once per tab; players who scan the QR code go straight to the level and never come here.
+ */
+export function HostPage(props: { levelId: number | null; onPick: (levelId: number) => void }) {
+  const { info } = useWallet()
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [checking, setChecking] = useState(() => info.hostOpen && storedPasscode() !== null)
+  const [refused, setRefused] = useState<Exclude<PasscodeAnswer, { ok: true }> | null>(null)
+  const settle = (passcode: string, answer: PasscodeAnswer) => {
+    setChecking(false)
+    if (answer.ok) {
+      rememberPasscode(passcode)
+      setRefused(null)
+      setOpen(true)
+      return
+    }
+    // A passcode kept from before that no longer works is forgotten, not shown as a typo.
+    if (answer.reason !== 'unreachable') rememberPasscode(null)
+    setRefused(answer)
+  }
+  const attempt = async (passcode: string) => {
+    setChecking(true)
+    settle(passcode, await checkPasscode(passcode))
+  }
+  // A passcode kept by this tab is tried once, when the screen opens.
+  const hostOpen = info.hostOpen
+  useEffect(() => {
+    const kept = storedPasscode()
+    if (!hostOpen || kept === null) return
+    let current = true
+    void checkPasscode(kept).then((answer) => {
+      if (current) settle(kept, answer)
+    })
+    return () => {
+      current = false
+    }
+  }, [hostOpen])
+
+  if (open) return <HostScreen {...props} />
+  if (!info.hostOpen || refused?.reason === 'off') {
+    return (
+      <p className="warn panel" data-testid="host-closed">
+        หน้า host ปิดอยู่: server ยังไม่ได้ตั้ง HOST_PASSCODE ใน .env · ผู้เล่นยังสแกน QR และเล่นได้ตามปกติ
+      </p>
+    )
+  }
+  return (
+    <form
+      className="panel host-gate"
+      data-testid="host-gate"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (typed.trim() && !checking) void attempt(typed)
+      }}
+    >
+      <label className="eyebrow" htmlFor="host-passcode">
+        หน้านี้สำหรับผู้จัด · ใส่รหัส host
+      </label>
+      <div className="host-forge-row">
+        <input id="host-passcode" data-testid="host-passcode" type="password" autoComplete="off" autoFocus value={typed} onChange={(event) => setTyped(event.target.value)} disabled={checking} />
+        <button type="submit" className="btn" data-testid="host-passcode-go" disabled={checking || !typed.trim()}>
+          {checking ? 'กำลังตรวจ…' : 'เข้า'}
+        </button>
+      </div>
+      {refused && (
+        <p className="warn" role="alert" data-testid="host-passcode-error" data-reason={refused.reason}>
+          {refused.message}
+        </p>
+      )}
+      <p className="hint">ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล้วเล่นได้เลย</p>
+    </form>
+  )
+}
+
+function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (levelId: number) => void }) {
   const { config, info } = useWallet()
   const [level, setLevel] = useState<LevelState | null | undefined>(undefined)
   const [relayer, setRelayer] = useState<RelayerStatus | null>(null)
@@ -576,6 +850,48 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
   useEffect(() => {
     soundOn.current = sound
   }, [sound])
+  /** The level's shared boss fight; null when the server runs without boss mode. */
+  const [raid, setRaid] = useState<RaidView | null>(null)
+  const [feed, setFeed] = useState<RaidFeed>('off')
+  const [bossSaid, setBossSaid] = useState<{ line: BossLine; text: string } | null>(null)
+  /** Boss mode on the server: the host can make the next level from this screen. */
+  const [bossMode, setBossMode] = useState(false)
+  useEffect(() => {
+    void loadFeatures().then((features) => setBossMode(features.bossMode))
+  }, [])
+  const bossVoice = useRef<Voice | null>(null)
+  useEffect(() => {
+    if (levelId === null) return
+    let before: RaidView | null = null
+    let hide: ReturnType<typeof setTimeout> | undefined
+    const stop = watchRaid(
+      levelId,
+      (next) => {
+        setRaid(next)
+        const cue = next ? raidCue(before, next) : null
+        before = next
+        if (!next || !cue) return
+        // The boss speaks to the room: its line on screen, and its voice when it has one.
+        const cast = castBoss(next.boss, `/api/levels/${next.hash}`)
+        setBossSaid({ line: cue, text: cast.lines[cue] })
+        clearTimeout(hide)
+        hide = setTimeout(() => setBossSaid(null), 9000)
+        const url = cast.voice[cue]
+        if (url && soundOn.current) {
+          bossVoice.current?.stop()
+          bossVoice.current = speak(url, VOICE_BUDGET_MS)
+        }
+      },
+      setFeed,
+    )
+    return () => {
+      stop()
+      clearTimeout(hide)
+      bossVoice.current?.stop()
+      setRaid(null)
+      setBossSaid(null)
+    }
+  }, [levelId])
 
   useEffect(() => {
     if (levelId === null) return
@@ -592,7 +908,13 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
       setAnnouncement(line.text)
       clearTimeout(hide)
       hide = setTimeout(() => setAnnouncement(''), 8000)
-      if (line.audioUrl && soundOn.current) speak(line.audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
+      if (!line.audioUrl || !soundOn.current) return
+      // The boss has the floor when it is speaking; the announcer follows.
+      const boss = bossVoice.current
+      if (boss) {
+        await boss.done
+        if (current) speak(line.audioUrl, VOICE_BUDGET_MS)
+      } else speak(line.audioUrl, VOICE_BUDGET_MS - (performance.now() - askedAt))
     }
     const poll = async () => {
       // A hidden tab would only be throttled; skip the work until it is shown again.
@@ -625,6 +947,11 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
   if (levelId === null) {
     return (
       <>
+        {bossMode && (
+          <section className="host host-start">
+            <HostForge onReady={onPick} />
+          </section>
+        )}
         <p className="hint panel">เลือกด่านที่จะให้ทั้งห้องเล่นพร้อมกัน แล้วเปิดหน้านี้บนโปรเจกเตอร์</p>
         <LevelList onOpen={onPick} />
       </>
@@ -637,6 +964,49 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
   const plays = playsInRound(level.current.pool, level.fee)
   return (
     <section className="host" data-level={levelId}>
+      {raid && (
+        <div className={`host-raid ${raid.defeated ? 'host-raid-down' : ''}`} data-testid="host-raid" data-feed={feed} data-seq={raid.seq}>
+          <BossSprite seed={raid.hash} className="host-raid-sprite" />
+          <div className="host-raid-info">
+            <p className="eyebrow">BOSS RAID · ทุกคนในห้องช่วยกันตี</p>
+            <h2>
+              <span data-testid="host-raid-name">{raid.boss?.name || bossName(raid.hash)}</span>
+              {raid.defeated && <b className="host-raid-ko">K.O.</b>}
+            </h2>
+            {raid.boss?.personality && <p className="host-raid-personality">{raid.boss.personality}</p>}
+            <div className="host-raid-hp" role="progressbar" aria-label="พลังชีวิตของบอส" aria-valuemin={0} aria-valuemax={raid.maxHp} aria-valuenow={raid.hp}>
+              <i style={{ transform: `scaleX(${(raid.hp / raid.maxHp).toFixed(4)})` }} />
+            </div>
+            <p className="host-raid-numbers">
+              <span data-testid="host-raid-hp">
+                HP {formatHp(raid.hp)} / {formatHp(raid.maxHp)}
+              </span>
+              <span data-testid="host-raid-players">{raid.players} คนร่วมตี</span>
+            </p>
+            {bossSaid && (
+              <p className="host-raid-say" role="status" data-testid="host-raid-say" data-line={bossSaid.line}>
+                “{bossSaid.text}”
+              </p>
+            )}
+          </div>
+          <div className="host-raid-top">
+            <p className="eyebrow">TOP DAMAGE</p>
+            {raid.top.length === 0 ? (
+              <p className="host-empty">ยังไม่มีใครตีโดน</p>
+            ) : (
+              <ol data-testid="host-raid-top">
+                {raid.top.map((fighter, index) => (
+                  <li key={fighter.player}>
+                    <span className="board-rank">{index + 1}</span>
+                    <span className="mono">{shortAddress(fighter.player as Address)}</span>
+                    <b>{formatHp(fighter.damage)}</b>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </div>
+      )}
       <div className="host-join">
         <p className="eyebrow">สแกนเพื่อเล่น · ไม่ต้องมี wallet</p>
         <QrCode text={join.url} label={`QR code ไปยัง ${join.url}`} />
@@ -682,6 +1052,7 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
         <p className="host-foot" role="status">
           {stale ? 'ติดต่อ chain ไม่ได้ ข้อมูลอาจไม่ใช่ล่าสุด · ' : ''}
           อัปเดตทุก {HOST_POLL_MS / 1000} วินาที · แสดง 10 อันดับแรก
+          {raid ? ` · บอส: ${feed === 'stream' ? 'สด (stream)' : 'ถามทุก 1 วินาที'}` : ''}
         </p>
         <button
           type="button"
@@ -694,7 +1065,7 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
             setSound(!sound)
           }}
         >
-          {sound ? '🔊 เสียงประกาศอันดับ 1: เปิด' : '🔇 เสียงประกาศอันดับ 1: ปิด'}
+          {raid ? (sound ? '🔊 เสียงบอสและประกาศอันดับ 1: เปิด' : '🔇 เสียงบอสและประกาศอันดับ 1: ปิด') : sound ? '🔊 เสียงประกาศอันดับ 1: เปิด' : '🔇 เสียงประกาศอันดับ 1: ปิด'}
         </button>
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
@@ -703,6 +1074,7 @@ export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: 
           </p>
         )}
       </div>
+      {bossMode && <HostForge onReady={onPick} />}
     </section>
   )
 }

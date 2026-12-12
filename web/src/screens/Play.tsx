@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { audioContext } from '../audio'
-import { type Level, LiveJudge, type Summary } from '../engine'
+import { BossFight, type BossCast, type BossLine, type BossOutcome, type RageState, bossName, formatHp, rageState } from '../boss'
+import { type Voice, speak } from '../voice'
+import { BossSprite } from '../BossSprite'
+import { type Level, LiveJudge, type Summary, bossHp, hitDamage } from '../engine'
 import { OpeningMisses, formatAccuracy, shortAddress, songProgress } from '../game/hud'
 import { PauseGuard } from '../game/pause'
 import { SongClock } from '../game/clock'
@@ -28,7 +31,17 @@ export interface PlayResult {
   /** Set by the game itself from how the run was started; such runs are never sent for signing. */
   auto: boolean
   debug: boolean
+  /** How the fight with the level's boss ended; absent when boss mode is off. */
+  boss?: BossOutcome
 }
+
+/** The boss of the level being played. */
+export type BossInfo = BossCast
+
+/** A line of the boss stays on screen this long. */
+const BOSS_SAY_MS = 3600
+/** A voice that cannot start within this of its moment is dropped; the text stands alone. */
+const BOSS_VOICE_BUDGET_MS = 2500
 
 /** What the side panel says about the level, when known. */
 export interface LevelInfo {
@@ -52,11 +65,13 @@ interface Props {
   offsetMs: number
   /** Plays every note perfectly; for checking the pipeline and for attract mode. */
   auto: boolean
+  /** Set when boss mode is on: the level's boss is fought during the run. */
+  boss?: BossInfo
   onDone: (result: PlayResult) => void
   onQuit: () => void
 }
 
-export function Play({ title, info, buffer, level, settings, offsetMs, auto, onDone, onQuit }: Props) {
+export function Play({ title, info, buffer, level, settings, offsetMs, auto, boss, onDone, onQuit }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const progress = useRef<HTMLElement>(null)
@@ -71,6 +86,12 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
     good: null,
     miss: null,
   })
+  // The boss's bar and effects, written to directly for the same reason.
+  const bossUi = useRef<Record<'box' | 'sprite' | 'bar' | 'hp' | 'flash' | 'lost' | 'warning' | 'say', HTMLElement | null>>({ box: null, sprite: null, bar: null, hp: null, flash: null, lost: null, warning: null, say: null })
+  const fighting = !!boss
+  // Read when the run starts; a boss does not change during a run.
+  const bossCast = useRef(boss)
+  const bossTitle = boss ? (boss.name ?? bossName(level.hash)) : ''
   const [hint, setHint] = useState(false)
   const callbacks = useRef({ onDone, onQuit })
   useEffect(() => {
@@ -100,7 +121,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
       root.current?.classList.toggle('play-wide', geometry.wide)
       root.current?.style.setProperty('--field', `${geometry.fieldWidth}px`)
     }
-    Stage.create(element, level.beatmap, settings.travelMs, { keyLabels: !touch, motion, touch, onLayout })
+    Stage.create(element, level.beatmap, settings.travelMs, { keyLabels: !touch, motion, touch, onLayout, topInset: fighting ? 78 : 0 })
       .then((stage) => {
         if (disposed) {
           stage.destroy()
@@ -143,6 +164,83 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
           if (!mark) return
           stage.celebrate(mark, now)
           sfx.combo(mark)
+        }
+        const party = bossCast.current?.raid
+        const fight = fighting ? (party ? new BossFight(party.maxHp, party.damage) : new BossFight(bossHp(level.json))) : null
+        if (fight?.defeated) root.current?.classList.add('boss-down')
+        const bossParts = bossUi.current
+        const showHp = () => {
+          if (!fight) return
+          if (bossParts.bar) bossParts.bar.style.transform = `scaleX(${fight.share.toFixed(4)})`
+          if (bossParts.hp) bossParts.hp.textContent = `${formatHp(fight.hp)} / ${formatHp(fight.maxHp)}`
+        }
+        showHp()
+        let rage: RageState = 'calm'
+        // The boss bobs and the warning blinks as a function of the song time, like the notes.
+        const pulse = { bob: -1, blink: -1 }
+        const bossPulse = (now: number) => {
+          if (!fight || !motion) return
+          const bob = fight.defeated ? 0 : Math.floor(now / (rage === 'rage' ? 140 : 550)) & 1
+          if (bob !== pulse.bob && bossParts.sprite) {
+            pulse.bob = bob
+            bossParts.sprite.style.transform = bob ? 'translateY(-3px)' : ''
+          }
+          const blink = rage === 'warning' ? Math.floor(now / 190) & 1 : 0
+          if (blink !== pulse.blink && bossParts.warning) {
+            pulse.blink = blink
+            bossParts.warning.style.opacity = blink ? '0.4' : ''
+          }
+        }
+        /** A hit lands on the boss: the bar drops, the boss flinches, and it may fall. */
+        // What the boss says: text in a bubble under its bar, and its voice when it has one.
+        let saying: ReturnType<typeof setTimeout> | undefined
+        let bossVoice: Voice | null = null
+        let saidHalf = !!fight && fight.share <= 0.5
+        const bossSay = (line: BossLine) => {
+          const cast = bossCast.current
+          const bubble = bossParts.say
+          if (!fight || !cast || !bubble) return
+          bubble.textContent = cast.lines[line]
+          bubble.dataset.line = line
+          bubble.hidden = false
+          clearTimeout(saying)
+          saying = setTimeout(() => (bubble.hidden = true), BOSS_SAY_MS)
+          bossVoice?.stop()
+          const url = cast.voice[line]
+          bossVoice = url && settings.voice ? speak(url, BOSS_VOICE_BUDGET_MS) : null
+        }
+        const stopBossTalk = () => {
+          clearTimeout(saying)
+          bossVoice?.stop()
+        }
+        bossSay('opening')
+        const bossHit = (grade: number) => {
+          if (!fight) return
+          const felled = fight.hit(hitDamage(grade))
+          if (!saidHalf && !felled && fight.share <= 0.5) {
+            saidHalf = true
+            bossSay('half')
+          }
+          showHp()
+          if (motion && !fight.defeated) bossParts.sprite?.animate([{ transform: 'scale(0.86)' }, { transform: 'scale(1)' }], { duration: 110, easing: 'ease-out' })
+          if (felled) {
+            root.current?.classList.add('boss-down')
+            sfx.bossDown()
+          }
+        }
+        /** A miss is the boss's turn: the screen shakes and flashes red, and the combo is gone. */
+        const bossAttack = (now: number, comboLost: number) => {
+          if (!fight) return
+          sfx.bossAttack()
+          bossParts.flash?.animate([{ opacity: motion ? 0.55 : 0.28 }, { opacity: 0 }], { duration: 280, easing: 'ease-out' })
+          if (comboLost >= 2 && bossParts.lost) {
+            bossParts.lost.textContent = `COMBO ${comboLost} หาย!`
+            bossParts.lost.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 1, transform: 'translateY(-6px)', offset: 0.7 }, { opacity: 0, transform: 'translateY(-14px)' }], { duration: 900, easing: 'ease-out' })
+          }
+          if (!motion) return
+          stage.shake(now, 11)
+          bossParts.sprite?.animate([{ transform: 'translateY(0) scale(1)' }, { transform: 'translateY(18px) scale(1.35)', offset: 0.35 }, { transform: 'translateY(0) scale(1)' }], { duration: 260, easing: 'ease-out' })
+          bossParts.box?.animate([{ transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(0)' }], { duration: 180 })
         }
         const hits: HitRecord[] = []
         const inputLog: PlayResult['inputLog'] = []
@@ -193,6 +291,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
           hit.free()
           stage.hit(note, record.grade, tMs)
           sfx.grade(record.grade)
+          bossHit(record.grade)
           comboChanged(tMs)
           hits.push(record)
           if (opening.hit()) {
@@ -272,13 +371,25 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
             missed++
           }
           if (missed) {
-            sfx.grade(3)
+            // With a boss standing its attack is the sound of a miss: one tone either way.
+            if (fight && !fight.defeated) bossAttack(now, lastCombo)
+            else sfx.grade(3)
             lastCombo = judge.combo
             judgedChanged()
             if (!auto && opening.miss(missed)) {
               setHint(true)
               hintTimer = window.setTimeout(() => setHint(false), HINT_MS)
             }
+          }
+          if (fight) {
+            const next = rageState(now, level.beatmap.rage)
+            if (next !== rage) {
+              rage = next
+              if (root.current) root.current.dataset.rage = next
+              if (next === 'warning') sfx.rageWarning()
+              if (next === 'rage' && motion) stage.shake(now, 7)
+            }
+            bossPulse(now)
           }
           const digit = countdownDigit(now)
           if (digit !== lastDigit) {
@@ -307,7 +418,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
             finished = true
             judge.finish()
             const summary = JSON.parse(judge.summary()) as Summary
-            callbacks.current.onDone({ summary, hits, inputLog, auto, debug: settings.debug })
+            callbacks.current.onDone({ summary, hits, inputLog, auto, debug: settings.debug, boss: fight?.outcome(level.hash, bossTitle, bossCast.current) })
           }
         })
 
@@ -317,11 +428,17 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
           __beatmintInput?: () => unknown
           __beatmintNotes?: () => unknown
           __beatmintFrameCost?: (start: boolean) => number[] | null
+          __beatmintBoss?: () => unknown
+          __beatmintPress?: (lane: number, tMs: number) => void
         }
         if (import.meta.env.DEV) {
           hooks.__beatmintSongNow = () => songNow(performance.now())
           hooks.__beatmintInput = () => ({ delays, log: inputLog })
           hooks.__beatmintNotes = () => notes
+          // A press at a chosen song time: a test's stand-in player keeps its timing even
+          // when a headless browser draws at ten frames a second.
+          hooks.__beatmintPress = (lane, tMs) => press(lane, Math.round(tMs))
+          hooks.__beatmintBoss = () => (fight ? { hp: fight.hp, maxHp: fight.maxHp, damage: fight.damage, defeated: fight.defeated, rage, section: level.beatmap.rage ?? null } : null)
           // true starts collecting; false returns what was collected and stops.
           hooks.__beatmintFrameCost = (start) => {
             const collected = frameCost
@@ -344,10 +461,13 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
           context.removeEventListener('statechange', onAudioState)
           element.removeEventListener('pointerdown', onPointerDown)
           clock.stop()
+          stopBossTalk()
           delete hooks.__beatmintSongNow
           delete hooks.__beatmintInput
           delete hooks.__beatmintNotes
           delete hooks.__beatmintFrameCost
+          delete hooks.__beatmintBoss
+          delete hooks.__beatmintPress
           window.clearTimeout(hintTimer)
           analyser?.disconnect()
           for (const type of blocked) element.removeEventListener(type, block)
@@ -366,7 +486,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
       disposed = true
       cleanup()
     }
-  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.sfx, auto])
+  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.sfx, settings.voice, auto, fighting, bossTitle])
 
   const stats = timingStats(allDeltas)
 
@@ -390,6 +510,35 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, onD
         <i ref={progress} />
       </div>
       <div className="play-stage" ref={host} />
+      {boss && (
+        <>
+          <div className="boss" data-testid="boss" ref={(node) => void (bossUi.current.box = node)}>
+            <span className="boss-figure" ref={(node) => void (bossUi.current.sprite = node)}>
+              <BossSprite seed={level.hash} />
+            </span>
+            <div className="boss-info">
+              <p className="boss-name">
+                <span data-testid="boss-name">{bossTitle}</span>
+                {boss.raid && <b className="boss-raid-tag">RAID</b>}
+                <b className="boss-rage-tag">RAGE!</b>
+                <b className="boss-down-tag">K.O.</b>
+              </p>
+              <div className="boss-hp" role="progressbar" aria-label="พลังชีวิตของบอส">
+                <i ref={(node) => void (bossUi.current.bar = node)} />
+              </div>
+              <p className="boss-hp-text">
+                HP <span data-testid="boss-hp" ref={(node) => void (bossUi.current.hp = node)} />
+              </p>
+            </div>
+            <p className="boss-say" data-testid="boss-say" hidden ref={(node) => void (bossUi.current.say = node)} />
+          </div>
+          <div className="boss-flash" aria-hidden="true" ref={(node) => void (bossUi.current.flash = node)} />
+          <p className="boss-lost" aria-hidden="true" ref={(node) => void (bossUi.current.lost = node)} />
+          <p className="boss-warning" role="status" data-testid="boss-warning" ref={(node) => void (bossUi.current.warning = node)}>
+            ⚠ บอสกำลังคลั่ง! โน้ตจะถี่ขึ้น
+          </p>
+        </>
+      )}
       {/* Both panels exist only on wide screens (the stage decides; see .play-wide). */}
       <aside className="play-side play-side-left" aria-label="ข้อมูลด่าน">
         <p className="side-label">NOW PLAYING</p>

@@ -52,6 +52,7 @@ fn beatmap(seed: u64, notes: usize) -> Beatmap {
         offset_ms: 0,
         duration_ms: t + 3000,
         notes: out,
+        rage: None,
     };
     beatmap.validate().unwrap();
     beatmap

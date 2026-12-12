@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tower::ServiceExt;
 
 /// Anvil's first well-known test key. Public; never holds real funds.
+const HOST_PASSCODE: &str = "let-the-host-in";
 const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 /// Players, with keys made up for these tests.
 const ALICE: Address = address!("0x3942a6666Eb8B02566e067215506eF9de59a0bbF");
@@ -42,6 +43,7 @@ fn beatmap() -> Beatmap {
                 lane: (i % 4) as u8,
             })
             .collect(),
+        rage: None,
     };
     beatmap.validate().unwrap();
     beatmap
@@ -89,6 +91,7 @@ fn play(player: Address, hash: B256) -> PlayInfo {
         player,
         level_id: 1,
         scored: false,
+        round: 1,
         round_open: true,
         beatmap_hash: hash,
         chain_time: CHAIN_TIME,
@@ -101,6 +104,10 @@ impl Harness {
     }
 
     fn build(with_chain: bool, mock_ai: bool) -> Harness {
+        Harness::with_flags(with_chain, mock_ai, false)
+    }
+
+    fn with_flags(with_chain: bool, mock_ai: bool, boss_mode: bool) -> Harness {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "api-{}-{}",
@@ -132,7 +139,16 @@ impl Harness {
                 ..play(ALICE, hash)
             },
         );
-        plays.insert(5, play(ALICE, B256::repeat_byte(7)));
+        // A level whose beatmap this server does not hold. It is a level of its own: on a
+        // real chain one level has one beatmap hash, and the fixed chain reads a level's hash
+        // from its plays.
+        plays.insert(
+            5,
+            PlayInfo {
+                level_id: 5,
+                ..play(ALICE, B256::repeat_byte(7))
+            },
+        );
         plays.insert(6, play(ALICE, hash));
         let chain = ChainConfig {
             rpc_url: "http://unused".into(),
@@ -155,6 +171,7 @@ impl Harness {
                 public_base_url: "http://test.local".into(),
                 score_ttl_seconds: 600,
                 mock_ai,
+                boss_mode,
                 relayer_max_tx_per_minute: 8,
                 relayer_max_tx_per_minute_total: 600,
                 relayer_low_balance_wei: alloy_primitives::U256::ZERO,
@@ -168,6 +185,10 @@ impl Harness {
             relayer: None,
             providers: None,
             announcer: Default::default(),
+            raids: Default::default(),
+            host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+            minter: None,
+            minted: Default::default(),
             scoring: tokio::sync::Mutex::new(()),
         });
         Harness {
@@ -544,7 +565,12 @@ async fn plays_that_cannot_be_scored_are_refused_with_a_reason() {
         (5, ALICE, StatusCode::NOT_FOUND, "unknown_level"),
     ];
     for (play_id, player, expected, code) in cases {
-        let (status, body) = h.score(play_id, player, log(), json!({})).await;
+        // Play 5 is a play of level 5, whose beatmap this server never received.
+        let level_id = if play_id == 5 { 5 } else { 1 };
+        let key = if player == ALICE { ALICE_KEY } else { BOB_KEY };
+        let (status, body) = h
+            .score_signed_by(key, play_id, level_id, player, log(), json!({}))
+            .await;
         assert_eq!(
             (status, body["error"].as_str()),
             (expected, Some(code)),
@@ -599,6 +625,47 @@ async fn without_contracts_the_server_says_so() {
         serde_json::from_slice::<Value>(&bytes).unwrap()["chain"],
         Value::Null
     );
+}
+
+#[tokio::test]
+async fn boss_mode_is_off_unless_the_server_was_started_with_it() {
+    let (_, bytes) = Harness::new(true).get("/api/config").await;
+    let config: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(config["bossMode"], false);
+
+    let (_, bytes) = Harness::with_flags(true, true, true)
+        .get("/api/config")
+        .await;
+    let config: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(config["bossMode"], true);
+}
+
+#[tokio::test]
+async fn a_boss_level_with_a_rage_phase_is_stored_under_its_own_hash() {
+    let h = Harness::new(true);
+    let mut level = beatmap();
+    level.rage = Some(beatmint_engine::Section {
+        start_ms: 8000,
+        end_ms: 16_000,
+    });
+    let hash = level.hash_hex();
+    assert_ne!(hash, h.hash, "the rage phase is part of the hash");
+    let body = json!({"title": "Boss level", "beatmap": level});
+    let (status, _) = h
+        .json("PUT", &format!("/api/levels/{hash}/beatmap"), body.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // Under the hash of the same notes without the rage phase it is refused.
+    let (status, _) = h
+        .json("PUT", &format!("/api/levels/{}/beatmap", h.hash), body)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, bytes) = h.get(&format!("/api/levels/{hash}/beatmap.json")).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored: Beatmap = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stored, level);
+    assert_eq!(stored.hash_hex(), hash);
 }
 
 #[tokio::test]
@@ -726,13 +793,28 @@ async fn fake_services(music_status: u16) -> String {
 /// `music_status` 422 is a music service that refuses any brief quoting the player's words
 /// and accepts the rest; any other status is its answer to everything.
 async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
+    fake_services_counted(claude_status, music_status, Arc::default()).await
+}
+
+/// The same, counting in `paid` every request that writes a boss or records a voice.
+async fn fake_services_counted(
+    claude_status: u16,
+    music_status: u16,
+    paid: Arc<AtomicU32>,
+) -> String {
     use axum::routing::post;
+    let (boss_paid, voice_paid) = (paid.clone(), paid);
     let plan = json!({ "music_prompt": "Instrumental synthwave, 150 BPM, punchy drums", "title": "Night Drive", "bpm": 150, "difficulty": "normal" });
     let messages = move |axum::Json(body): axum::Json<Value>| async move {
         let wants_a_line =
             body["output_config"]["format"]["schema"]["properties"]["line"].is_object();
+        let wants_a_boss =
+            body["output_config"]["format"]["schema"]["properties"]["opening"].is_object();
         let text = if wants_a_line {
             json!({ "line": "นิ้วไวมาก อีกนิดเดียวขึ้นแท่น" }).to_string()
+        } else if wants_a_boss {
+            boss_paid.fetch_add(1, Ordering::Relaxed);
+            json!({ "name": "ดีเจนีออนตาเดียว", "personality": "ดีเจจอมโอ้อวดแห่งถนนกลางคืน", "opening": "ขึ้นรถมาเลย ดูซิว่าจะตามจังหวะข้าทันไหม", "half": "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว", "victory": "ข้าเข้าเส้นชัยก่อน ไว้มาแข่งใหม่นะ", "defeat": "ยอมแล้ว นิ้วพวกเจ้าเร็วกว่ารถข้าอีก" }).to_string()
         } else {
             plan.to_string()
         };
@@ -754,7 +836,8 @@ async fn fake_services_with(claude_status: u16, music_status: u16) -> String {
         .route("/v1/messages", post(messages))
         .route(
             "/v1/text-to-speech/{voice}",
-            post(|| async {
+            post(move || async move {
+                voice_paid.fetch_add(1, Ordering::Relaxed);
                 // Slow enough that the request for the audio arrives while it is being made.
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 let mut mp3 = b"ID3voice".to_vec();
@@ -930,6 +1013,164 @@ async fn a_failing_music_service_ends_the_stream_with_failed_and_caches_nothing(
     assert_eq!(again.last().unwrap().0, "failed", "a failure is not cached");
 }
 
+/// A request to a host route from `ip` (as a tunnel reports it), with or without a passcode.
+async fn host_request(
+    h: &Harness,
+    path: &str,
+    ip: &str,
+    passcode: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/json")
+        .header("cf-connecting-ip", ip);
+    if let Some(passcode) = passcode {
+        request = request.header("x-host-passcode", passcode);
+    }
+    let (status, bytes) = h
+        .send(request.body(Body::from(body.to_string())).unwrap())
+        .await;
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn host_routes_need_the_passcode_and_players_do_not() {
+    let h = Harness::new(true);
+    h.upload_level().await;
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["host"], true);
+    assert!(!config.to_string().contains(HOST_PASSCODE));
+
+    let song = json!({ "prompt": "synthwave" });
+    let mint = json!({ "hash": h.hash });
+    for (path, body) in [
+        ("/api/host/session", json!({})),
+        ("/api/host/songs", song.clone()),
+        ("/api/host/mint", mint.clone()),
+    ] {
+        for (ip, wrong) in [
+            ("198.51.100.1", None),
+            ("198.51.100.2", Some("let-the-host-inn")),
+        ] {
+            let (status, reply) = host_request(&h, path, ip, wrong, body.clone()).await;
+            assert_eq!(
+                (status, reply["error"].as_str()),
+                (StatusCode::UNAUTHORIZED, Some("wrong_passcode")),
+                "{path} {wrong:?}"
+            );
+            assert!(!reply.to_string().contains(HOST_PASSCODE));
+        }
+    }
+    let ok = Some(HOST_PASSCODE);
+    let (status, _) = host_request(&h, "/api/host/session", "198.51.100.3", ok, json!({})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = host_request(&h, "/api/host/songs", "198.51.100.3", ok, song).await;
+    assert_eq!(status, StatusCode::OK);
+    // This server has no key to mint with: the passcode is accepted, the mint is not on.
+    let (status, reply) = host_request(&h, "/api/host/mint", "198.51.100.3", ok, mint).await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("host_mint_off"))
+    );
+
+    // What a player who scanned the QR code uses carries no passcode.
+    assert_eq!(
+        h.get("/api/raid/1").await.0,
+        StatusCode::NOT_FOUND,
+        "boss mode is off here"
+    );
+    assert_eq!(
+        h.get(&format!("/api/levels/{}/beatmap.json", h.hash))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, _) = h.score(1, ALICE, human_log(&beatmap()), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = make_song(&h, "anyone may still make a song from the home screen").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn six_wrong_passcodes_in_a_row_shut_that_address_out_and_nobody_else() {
+    let h = Harness::new(true);
+    let guesser = "198.51.100.9";
+    for guess in 0..5 {
+        let (status, _) =
+            host_request(&h, "/api/host/session", guesser, Some("guess"), json!({})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "guess {guess}");
+    }
+    let (status, reply) =
+        host_request(&h, "/api/host/session", guesser, Some("guess"), json!({})).await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("passcode_blocked"))
+    );
+    // Shut out on every host route, even with the right passcode.
+    for path in ["/api/host/session", "/api/host/mint", "/api/host/songs"] {
+        let (status, _) = host_request(
+            &h,
+            path,
+            guesser,
+            Some(HOST_PASSCODE),
+            json!({ "hash": h.hash }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
+    }
+    let (status, _) = host_request(
+        &h,
+        "/api/host/session",
+        "198.51.100.10",
+        Some(HOST_PASSCODE),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn without_a_passcode_on_the_server_the_host_screen_is_closed() {
+    let mut h = Harness::new(true);
+    Arc::get_mut(&mut h.state).unwrap().host = beatmint_server::host::HostGate::new(None);
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["host"], false);
+    for path in ["/api/host/session", "/api/host/songs", "/api/host/mint"] {
+        for passcode in [None, Some(""), Some(HOST_PASSCODE)] {
+            let body = json!({ "hash": h.hash, "prompt": "x" });
+            let (status, reply) = host_request(&h, path, "198.51.100.4", passcode, body).await;
+            assert_eq!(
+                (status, reply["error"].as_str()),
+                (StatusCode::SERVICE_UNAVAILABLE, Some("host_off")),
+                "{path} {passcode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_forwarding_header_is_believed_only_from_this_machine() {
+    use beatmint_server::client_ip;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cf-connecting-ip", "198.51.100.7".parse().unwrap());
+    let visitor: std::net::IpAddr = "198.51.100.7".parse().unwrap();
+    let tunnel: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let stranger: std::net::SocketAddr = "203.0.113.50:5000".parse().unwrap();
+    assert_eq!(client_ip(&headers, Some(tunnel)), visitor);
+    assert_eq!(client_ip(&headers, None), visitor);
+    // Sent straight to the server, the header could be anything: the connection's address counts.
+    assert_eq!(client_ip(&headers, Some(stranger)), stranger.ip());
+    assert_eq!(
+        client_ip(&axum::http::HeaderMap::new(), Some(tunnel)),
+        tunnel.ip()
+    );
+}
+
 #[tokio::test]
 async fn with_keys_the_announcer_writes_a_line_and_the_voice_follows() {
     let mut h = Harness::build(false, false);
@@ -1080,6 +1321,10 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         relayer: None,
         providers: None,
         announcer: Default::default(),
+        raids: Default::default(),
+        host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+        minter: None,
+        minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
 
@@ -1228,6 +1473,10 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         relayer: None,
         providers: None,
         announcer: Default::default(),
+        raids: Default::default(),
+        host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+        minter: None,
+        minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h
@@ -1368,6 +1617,10 @@ async fn without_an_opus_copy_the_original_is_served() {
         relayer: None,
         providers: None,
         announcer: Default::default(),
+        raids: Default::default(),
+        host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+        minter: None,
+        minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h.upload_level().await;
@@ -1411,4 +1664,360 @@ async fn without_an_opus_copy_the_original_is_served() {
     assert_eq!(on.send(request).await.0, StatusCode::NO_CONTENT);
     let (_, body) = on.get(&format!("{path}?format=opus")).await;
     assert_eq!(body, playlist, "ffmpeg refused it, so no copy was made");
+}
+
+/// A level uploaded with the prompt its song was made from.
+async fn upload_with_prompt(h: &Harness, prompt: Option<&str>) {
+    let body = json!({ "title": "Night Drive", "prompt": prompt, "beatmap": beatmap() });
+    let (status, _) = h
+        .json("PUT", &format!("/api/levels/{}/beatmap", h.hash), body)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn in_boss_mode_the_boss_is_written_and_voiced_once_and_kept_with_the_level() {
+    let mut h = Harness::with_flags(false, false, true);
+    let paid = Arc::new(AtomicU32::new(0));
+    let services = fake_services_counted(200, 200, paid.clone()).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    let boss = stream.last().unwrap().1["boss"].clone();
+    assert_eq!(boss["name"], "ดีเจนีออนตาเดียว");
+    assert_eq!(boss["lines"]["half"], "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว");
+    assert_eq!(boss["fallback"], false);
+    assert_eq!(
+        boss["voiced"],
+        json!(["opening", "half", "victory", "defeat"])
+    );
+    assert_eq!(paid.load(Ordering::Relaxed), 5, "one boss and four voices");
+    let id = stream.last().unwrap().1["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, voice) = h.get(&format!("/api/songs/{id}/boss-opening.mp3")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&voice[..8], b"ID3voice");
+    let (status, _) = h.get(&format!("/api/songs/{id}/boss-nothing.mp3")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Asking again costs nothing: the same boss comes back.
+    let (_, again) = make_song(&h, "Synthwave night drive").await;
+    assert_eq!(again[0].1["cached"], true);
+    assert_eq!(again[0].1["boss"], boss);
+    assert_eq!(paid.load(Ordering::Relaxed), 5);
+
+    // The level made from that prompt keeps the boss and its own copy of the voices.
+    upload_with_prompt(&h, Some("synthwave night drive")).await;
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"], boss);
+    let request = Request::builder()
+        .uri(format!("/api/levels/{}/boss-defeat.mp3", h.hash))
+        .body(Body::empty())
+        .unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "audio/mpeg");
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..8], b"ID3voice");
+    assert_eq!(
+        paid.load(Ordering::Relaxed),
+        5,
+        "minting pays for nothing more"
+    );
+}
+
+#[tokio::test]
+async fn without_claude_the_boss_is_the_built_in_one_for_the_music_and_still_gets_a_voice() {
+    let mut h = Harness::with_flags(false, false, true);
+    let services = fake_services_with(400, 200).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    let boss = &stream.last().unwrap().1["boss"];
+    let built_in = beatmint_server::boss::fallback("synthwave night drive", "");
+    assert_eq!(boss["fallback"], true);
+    assert_eq!(boss["personality"], built_in.personality.as_str());
+    assert_eq!(boss["lines"]["opening"], built_in.lines.opening.as_str());
+    assert_eq!(boss["voiced"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn with_mock_ai_the_boss_is_built_in_and_silent_and_any_level_gets_one() {
+    let h = Harness::with_flags(false, true, true);
+    let (_, stream) = make_song(&h, "heavy metal guitar").await;
+    let boss = &stream.last().unwrap().1["boss"];
+    assert_eq!(boss["fallback"], true);
+    assert_eq!(boss["voiced"], json!([]));
+    assert_eq!(
+        boss["personality"],
+        beatmint_server::boss::fallback("heavy metal guitar", "")
+            .personality
+            .as_str()
+    );
+
+    // A level from an uploaded file has no prompt and no song: it still has a boss.
+    upload_with_prompt(&h, None).await;
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"]["fallback"], true);
+    assert!(
+        metadata["boss"]["lines"]["victory"]
+            .as_str()
+            .is_some_and(|line| !line.is_empty())
+    );
+    let (status, _) = h
+        .get(&format!("/api/levels/{}/boss-opening.mp3", h.hash))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn with_boss_mode_off_no_boss_is_made_or_stored() {
+    let mut h = Harness::build(false, false);
+    let paid = Arc::new(AtomicU32::new(0));
+    let services = fake_services_counted(200, 200, paid.clone()).await;
+    Arc::get_mut(&mut h.state).unwrap().providers =
+        Some(beatmint_server::providers::Providers::at(&services));
+    let (_, stream) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(stream.last().unwrap().1["boss"], Value::Null);
+    assert_eq!(paid.load(Ordering::Relaxed), 0);
+    upload_with_prompt(&h, Some("synthwave night drive")).await;
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"], Value::Null);
+}
+
+/// What the engine says a log does to a boss.
+fn damage_of(log: &[Value]) -> u64 {
+    let events: Vec<beatmint_engine::InputEvent> =
+        serde_json::from_value(Value::Array(log.to_vec())).unwrap();
+    let replay = beatmint_engine::replay_log(&beatmap(), &events).unwrap();
+    u64::from(beatmint_engine::boss::damage(&replay.summary))
+}
+
+#[tokio::test]
+async fn without_boss_mode_there_is_no_raid() {
+    let h = Harness::new(true);
+    h.upload_level().await;
+    let (status, body) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "boss_mode_off");
+    let (status, _) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 1 }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A score is still signed exactly as before.
+    let (status, _) = h.score(1, ALICE, human_log(&beatmap()), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn raid_damage_is_what_the_server_replayed_once_per_paid_play() {
+    let h = Harness::with_flags(true, true, true);
+    h.upload_level().await;
+    let solo = u64::from(beatmint_engine::boss::solo_hp(&beatmap()));
+
+    let (status, fresh) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fresh["round"], 1);
+    assert_eq!(fresh["maxHp"], solo * 4);
+    assert_eq!(fresh["hp"], solo * 4);
+    assert_eq!(fresh["players"], 0);
+    assert_eq!(fresh["hash"], h.hash.as_str());
+    assert_eq!(fresh["title"], "Test Level");
+    assert!(
+        fresh["boss"]["lines"]["opening"]
+            .as_str()
+            .is_some_and(|line| !line.is_empty())
+    );
+
+    // Joining counts the player at once; their damage comes later.
+    let (status, joined) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 1 }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (joined["players"].as_u64(), joined["damage"].as_u64()),
+        (Some(1), Some(0))
+    );
+
+    let first = human_log(&beatmap());
+    let (status, _) = h.score(1, ALICE, first.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    // Asking again for the same play adds nothing.
+    let (status, _) = h.score(1, ALICE, first.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after_one) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(after_one["damage"], damage_of(&first));
+    assert_eq!(after_one["plays"], 1);
+
+    // A run the server refuses does no damage: AUTO PLAY, and a play of a closed round.
+    let (status, _) = h.score(6, ALICE, auto_log(&beatmap()), json!({})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = h.score(3, ALICE, first.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, unchanged) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(unchanged["damage"], after_one["damage"]);
+
+    // A second paid play by the same player adds to the same fight.
+    let second: Vec<Value> = first.iter().skip(10).cloned().collect();
+    let (status, _) = h.score(6, ALICE, second.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after_two) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(after_two["damage"], damage_of(&first) + damage_of(&second));
+    assert_eq!(
+        (after_two["players"].as_u64(), after_two["plays"].as_u64()),
+        (Some(1), Some(2))
+    );
+    assert_eq!(after_two["top"][0]["player"], format!("{ALICE:#x}"));
+    assert_eq!(after_two["top"][0]["plays"], 2);
+    assert!(after_two["seq"].as_u64() > after_one["seq"].as_u64());
+
+    let (status, _) = h.json("GET", "/api/raid/99", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 404 }))
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("unknown_play"))
+    );
+    let (status, body) = h
+        .json("POST", "/api/raid/join", json!({ "playId": 3 }))
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::CONFLICT, Some("round_over"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fifty_players_at_once_add_up_exactly_and_the_stream_reports_it() {
+    const PLAYERS: u64 = 50;
+    let mut h = Harness::with_flags(true, true, true);
+    let hash = B256::from(beatmap().hash());
+    let signers: Vec<PrivateKeySigner> = (0..PLAYERS).map(|_| PrivateKeySigner::random()).collect();
+    let plays: HashMap<u64, PlayInfo> = signers
+        .iter()
+        .enumerate()
+        .map(|(i, signer)| (100 + i as u64, play(signer.address(), hash)))
+        .collect();
+    {
+        let state = Arc::get_mut(&mut h.state).unwrap();
+        state.chain = Some(Chain::Fixed(plays));
+        // Enough hit points that nothing is cut off at zero: every point must be counted.
+        state.raids = beatmint_server::raid::Raids::new(1000, None);
+    }
+    h.upload_level().await;
+    let h = Arc::new(h);
+
+    // The host screen's stream, open before anyone plays.
+    let request = Request::builder()
+        .uri("/api/raid/1/events")
+        .body(Body::empty())
+        .unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let mut body = response.into_body();
+
+    // Everyone plays a different run and sends it at the same moment.
+    let logs: Vec<Vec<Value>> = (0..PLAYERS as usize)
+        .map(|i| human_log(&beatmap()).into_iter().skip(i % 13).collect())
+        .collect();
+    let expected: u64 = logs.iter().map(|log| damage_of(log)).sum();
+    let started = std::time::Instant::now();
+    let sending: Vec<_> = signers
+        .iter()
+        .zip(&logs)
+        .enumerate()
+        .map(|(i, (signer, log))| {
+            let (h, log, player) = (h.clone(), log.clone(), signer.address());
+            let key = alloy_primitives::hex::encode_prefixed(signer.to_bytes());
+            tokio::spawn(async move {
+                let play_id = 100 + i as u64;
+                let (status, _) = h
+                    .json("POST", "/api/raid/join", json!({ "playId": play_id }))
+                    .await;
+                assert_eq!(status, StatusCode::OK);
+                let (status, body) = h
+                    .score_signed_by(&key, play_id, 1, player, log, json!({}))
+                    .await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+            })
+        })
+        .collect();
+    for task in sending {
+        task.await.unwrap();
+    }
+    let took = started.elapsed();
+
+    let (_, raid) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(
+        raid["damage"], expected,
+        "every replayed point is in the shared total"
+    );
+    assert_eq!(
+        (raid["players"].as_u64(), raid["plays"].as_u64()),
+        (Some(PLAYERS), Some(PLAYERS))
+    );
+    let best = logs.iter().map(|log| damage_of(log)).max().unwrap();
+    assert_eq!(raid["top"][0]["damage"], best);
+    assert_eq!(raid["top"].as_array().unwrap().len(), 5);
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "50 runs took {took:?}"
+    );
+
+    // The stream saw the fight go from untouched to its final state, never backwards.
+    let mut seen: Vec<Value> = Vec::new();
+    let mut text = String::new();
+    let reading = async {
+        while let Some(frame) = body.frame().await {
+            if let Some(data) = frame.unwrap().data_ref() {
+                text.push_str(std::str::from_utf8(data).unwrap());
+            }
+            seen = events(text.as_bytes())
+                .into_iter()
+                .map(|(_, data)| data)
+                .collect();
+            if seen.last().is_some_and(|last| last["plays"] == PLAYERS) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), reading)
+        .await
+        .expect("the stream reaches the final state");
+    assert_eq!(seen[0]["damage"], 0);
+    assert_eq!(seen.last().unwrap()["damage"], expected);
+    assert!(seen.windows(2).all(
+        |pair| pair[0]["damage"].as_u64() <= pair[1]["damage"].as_u64()
+            && pair[0]["seq"].as_u64() < pair[1]["seq"].as_u64()
+    ));
 }

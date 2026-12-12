@@ -30,6 +30,8 @@ export interface StageOptions {
   /** Touch screen: the lane guide says "tap" instead of naming keys. */
   touch: boolean
   onLayout?: (geometry: StageGeometry) => void
+  /** Pixels at the top of the field taken by something drawn over it (the boss box). */
+  topInset?: number
 }
 
 // Note states: 0 = waiting to be judged.
@@ -58,6 +60,7 @@ export class Stage {
   /** Size of everything in the playfield relative to the 120 px lane it was drawn for. */
   private unit = 1
   private readonly onLayout?: (geometry: StageGeometry) => void
+  private readonly topInset: number
   private readonly notes = new Graphics()
   private readonly effects = new Graphics()
   private readonly keyLabels: Text[]
@@ -93,6 +96,7 @@ export class Stage {
     const { keyLabels, motion, touch } = options
     this.motion = motion
     this.onLayout = options.onLayout
+    this.topInset = options.topInset ?? 0
     this.app = app
     this.beatmap = beatmap
     this.travelMs = travelMs
@@ -237,7 +241,7 @@ export class Stage {
     }
     g.rect(left, hitY - 1, right - left, 2).fill({ color: 0xffffff, alpha: 0.45 })
 
-    this.scoreText.position.set(width / 2, 30)
+    this.scoreText.position.set(width / 2, 30 + this.topInset)
     this.comboText.position.set(width / 2, height * 0.24)
     this.comboLabel.position.set(width / 2, height * 0.24 + 40)
     this.judgeText.position.set(width / 2, hitY - Math.min(190, height * 0.3))

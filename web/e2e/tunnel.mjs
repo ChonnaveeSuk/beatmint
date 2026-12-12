@@ -23,7 +23,7 @@ const rpcVia = async (base, method) => {
   return { status: response.status, body: await response.json().catch(() => ({})) }
 }
 
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const pageErrors = []
 
 try {
@@ -54,6 +54,8 @@ try {
 
   // ---- host screen opened as localhost still points phones at the public address
   await creator.goto(`${LOCAL}/#/host/${level}`)
+  await creator.locator('[data-testid=host-passcode]').fill(process.env.HOST_PASSCODE ?? '')
+  await creator.locator('[data-testid=host-passcode-go]').click()
   await creator.locator('.host .qr path').waitFor({ timeout: 15_000 })
   const joinUrl = await creator.locator('.host-url').textContent()
   check('the host QR code uses the public address, not localhost', joinUrl === `${PUBLIC.replace('https://', '')}/#/level/${level}`, joinUrl)

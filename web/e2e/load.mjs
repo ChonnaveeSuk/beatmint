@@ -99,6 +99,34 @@ try {
   })
   if (new Set(plays.map((play) => play.playId)).size !== PLAYERS) throw new Error('two guests were given the same play id')
 
+  // With BOSS_MODE=1 these plays are a raid: watch its stream the way the host screen does.
+  const bossMode = (await (await fetch(`${SERVER}/api/config`)).json()).bossMode === true
+  let raidBefore = null
+  const raidEvents = []
+  const raidStream = new AbortController()
+  if (bossMode) {
+    raidBefore = await (await fetch(`${SERVER}/api/raid/${LEVEL}`)).json()
+    const response = await fetch(`${WEB}/api/raid/${LEVEL}/events`, { signal: raidStream.signal })
+    if (!response.ok) throw new Error(`raid stream: HTTP ${response.status}`)
+    void (async () => {
+      let pending = ''
+      try {
+        for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+          pending += chunk
+          const blocks = pending.split('\n\n')
+          pending = blocks.pop()
+          for (const block of blocks) {
+            const data = block.split('\n').find((line) => line.startsWith('data:'))
+            if (data) raidEvents.push({ at: performance.now(), raid: JSON.parse(data.slice(5)) })
+          }
+        }
+      } catch {
+        // Aborted at the end of the test.
+      }
+    })()
+    await all('raid join', guests, (guest, index) => post('/api/raid/join', { playId: plays[index].playId }))
+  }
+
   // Each guest plays with their own skill: a timing spread and a share of skipped notes.
   const signed = await all('score check + signature', guests, async (guest, index) => {
     let seed = 1000 + index * 7919
@@ -150,6 +178,20 @@ try {
     if (!reply.ok) throw new Error(`HTTP ${reply.status}`)
     await client.readContract({ ...vault, functionName: 'leaderboard', args: [BigInt(LEVEL), round] })
   })
+
+  if (bossMode) {
+    const raidAfter = await (await fetch(`${SERVER}/api/raid/${LEVEL}`)).json()
+    if (raidAfter.plays - raidBefore.plays !== PLAYERS) throw new Error(`the raid counted ${raidAfter.plays - raidBefore.plays} runs, expected ${PLAYERS}`)
+    if (raidAfter.players - raidBefore.players !== PLAYERS) throw new Error(`the raid counted ${raidAfter.players - raidBefore.players} new players, expected ${PLAYERS}`)
+    if (!(raidAfter.damage > raidBefore.damage || raidBefore.defeated)) throw new Error(`the raid's damage did not go up: ${raidBefore.damage} → ${raidAfter.damage}`)
+    // The stream must reach the same final state, and soon.
+    for (let waited = 0; waited < 3000 && raidEvents.at(-1)?.raid.seq !== raidAfter.seq; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
+    const last = raidEvents.at(-1)
+    if (last?.raid.seq !== raidAfter.seq) throw new Error(`the raid stream stopped at seq ${last?.raid.seq}, the raid is at ${raidAfter.seq}`)
+    if (!raidEvents.every((event, index) => index === 0 || raidEvents[index - 1].raid.damage <= event.raid.damage)) throw new Error('the raid stream went backwards')
+    console.log(`  raid: ${PLAYERS} players joined and ${PLAYERS} runs counted · damage ${raidBefore.damage} → ${raidAfter.damage} of ${raidAfter.maxHp}${raidAfter.defeated ? ' (boss down)' : ''} · the stream sent ${raidEvents.length} events and ended on the same state`)
+  }
+  raidStream.abort()
 
   // What the chain ended up with.
   const board = await client.readContract({ ...vault, functionName: 'leaderboard', args: [BigInt(LEVEL), round] })

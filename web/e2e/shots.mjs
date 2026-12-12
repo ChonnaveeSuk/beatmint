@@ -15,7 +15,7 @@ const sizes = [
   { name: '1920x1080', context: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 } },
   { name: '390x844', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } },
 ]
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const report = {}
 const button = (page, text) => page.locator('button', { hasText: text }).first()
 

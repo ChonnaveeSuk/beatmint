@@ -48,6 +48,19 @@ doctor:
     check ffmpeg      optional "ffmpeg -version"       "for smaller song downloads on the server: sudo apt install ffmpeg"
     check docker      optional "docker version --format 'server {{{{.Server.Version}}'" "for the Dockerfile: start Docker Desktop and turn on Settings > Resources > WSL integration for this distro"
     if [ -f .env ]; then echo "  ok       .env         present (not read here)"; else echo "  absent   .env         copy .env.example to .env and fill it in"; fi
+    # Only whether the names are there: the values are never read or shown.
+    if grep -q '^HOST_PASSCODE=.' .env 2>/dev/null; then
+        echo "  ok       HOST_PASSCODE set: /host asks for it"
+    else
+        echo "  WARNING  HOST_PASSCODE is not set in .env: the server keeps /host closed (players can still join and play)"
+    fi
+    if grep -q '^CREATOR_PRIVATE_KEY=.' .env 2>/dev/null; then
+        echo "  ok       /host mints with CREATOR_PRIVATE_KEY"
+    elif grep -q '^DEPLOYER_PRIVATE_KEY=.' .env 2>/dev/null; then
+        echo "  ok       /host mints with DEPLOYER_PRIVATE_KEY (no CREATOR_PRIVATE_KEY)"
+    else
+        echo "  WARNING  no CREATOR_PRIVATE_KEY or DEPLOYER_PRIVATE_KEY in .env: /host can only mint from a browser wallet"
+    fi
     [ "$missing" = 0 ] && echo "all required tools are installed" || { echo "install what is MISSING above, then run just doctor again"; exit 1; }
 
 # tKUB held by the deployer, score signer and relayer wallets on KUB testnet. The addresses
@@ -103,6 +116,11 @@ dev-local: build-wasm
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
     # Anvil account 8 pays gas for guests.
     export RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
+    # Anvil account 7 mints the levels made from /host. Set here so that a testnet key from
+    # .env is never used on the local chain.
+    export CREATOR_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 7)"
+    # /host stays closed without a passcode: HOST_PASSCODE from .env, or one for this run.
+    [ -n "${HOST_PASSCODE:-}" ] || echo "HOST_PASSCODE is not set: /host is closed. Try: HOST_PASSCODE=local-host-1234 just dev-local"
     export DATA_DIR=./data/anvil PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-http://localhost:$web_port}"
     export TX_TYPE="${TX_TYPE:-auto}"
     # Browsers reach anvil through the web server, so phones on the Wi-Fi can use it too.
@@ -124,6 +142,8 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     mkdir -p target/tmp
     export DEV_SERVER_PORT="${DEV_SERVER_PORT:-8787}" DEV_WEB_PORT="${DEV_WEB_PORT:-5173}"
     export E2E_WEB_URL="http://localhost:$DEV_WEB_PORT" E2E_SERVER_URL="http://localhost:$DEV_SERVER_PORT"
+    # The tests use a passcode of their own, never the one in .env.
+    export HOST_PASSCODE=e2e-host-passcode
     for port in 8545 "$DEV_SERVER_PORT" "$DEV_WEB_PORT"; do
         if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
             echo "port $port is in use; stop whatever is running there first"; exit 1
@@ -163,6 +183,11 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     done
     echo "e2e output kept in $logs"
 
+# `just e2e` with BOSS_MODE on, plus the boss fight itself at projector and phone size (win
+# and lose, rage phase, result screen). Writes docs/screenshots/boss-*.png.
+e2e-boss:
+    BOSS_MODE=1 just e2e flow.mjs mobile.mjs boss.mjs host-forge.mjs
+
 # A local chain, the server (MOCK_AI) on :8797 and the web app on :5183, then `command` in web/.
 # Runs beside `just preview`, but not beside `just e2e` or `just dev-local`: one anvil on :8545.
 _with-stack +command: build-wasm
@@ -190,6 +215,8 @@ _with-stack +command: build-wasm
     fi
     export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
     export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)" RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
+    # Account 7 mints for /host; the passcode is this run's own, never the one in .env.
+    export CREATOR_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 7)" HOST_PASSCODE=e2e-host-passcode
     export DATA_DIR=./data/anvil PUBLIC_BASE_URL=http://localhost:5183 E2E_WEB_URL=http://localhost:5183
     setsid cargo run -q -p beatmint-server > target/tmp/shots-server.log 2>&1 &
     pids+=($!)
@@ -214,6 +241,10 @@ record-demo: (_with-stack "node e2e/record-demo.mjs")
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
 load: (e2e "flow.mjs" "load.mjs")
+
+# The same load test as a raid: BOSS_MODE on, 50 guests fighting one shared boss.
+load-boss:
+    BOSS_MODE=1 just load
 
 # Party mode on the local chain: like dev-local, but reachable from phones on the same Wi-Fi.
 # Open the printed address plus /#/host on this machine, and scan the QR code with a phone.
@@ -294,6 +325,7 @@ tunnel mode="env": build-release
         export MOCK_USDT_ADDRESS={{anvil_usdt}} LEVEL_NFT_ADDRESS={{anvil_levels}} ARCADE_VAULT_ADDRESS={{anvil_vault}}
         export SCORE_SIGNER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 9)"
         export RELAYER_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 8)"
+        export CREATOR_PRIVATE_KEY="$(cast wallet private-key "{{anvil_mnemonic}}" 7)"
         export TX_TYPE="${TX_TYPE:-auto}" MOCK_AI="${MOCK_AI:-1}"
     fi
     export PORT=8787 WEB_DIR=web/dist PUBLIC_BASE_URL="$url"

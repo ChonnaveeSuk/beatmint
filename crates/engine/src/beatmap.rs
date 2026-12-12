@@ -47,6 +47,25 @@ pub struct Beatmap {
     pub offset_ms: u32,
     pub duration_ms: u32,
     pub notes: Vec<Note>,
+    /// The boss's rage phase: the loudest stretch of the song, charted more densely. Only
+    /// levels made with BOSS_MODE have one. A beatmap without it reads, writes and hashes
+    /// exactly as it did before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rage: Option<Section>,
+}
+
+/// A stretch of the song, from `start_ms` up to but not including `end_ms`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Section {
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+impl Section {
+    pub fn contains(&self, t_ms: i64) -> bool {
+        t_ms >= i64::from(self.start_ms) && t_ms < i64::from(self.end_ms)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,6 +75,7 @@ pub enum BeatmapError {
     BadLane { index: usize },
     NotSorted { index: usize },
     PastEnd { index: usize },
+    BadRage,
 }
 
 impl std::fmt::Display for BeatmapError {
@@ -66,6 +86,10 @@ impl std::fmt::Display for BeatmapError {
             Self::BadLane { index } => write!(f, "note {index} has a lane outside 0..=3"),
             Self::NotSorted { index } => write!(f, "note {index} is out of order or duplicated"),
             Self::PastEnd { index } => write!(f, "note {index} is after the end of the song"),
+            Self::BadRage => write!(
+                f,
+                "the rage phase is empty or runs past the end of the song"
+            ),
         }
     }
 }
@@ -93,6 +117,11 @@ impl Beatmap {
                 return Err(BeatmapError::NotSorted { index });
             }
         }
+        if let Some(rage) = self.rage
+            && (rage.start_ms >= rage.end_ms || rage.end_ms > self.duration_ms)
+        {
+            return Err(BeatmapError::BadRage);
+        }
         Ok(())
     }
 
@@ -109,6 +138,12 @@ impl Beatmap {
         for note in &self.notes {
             h.update(note.t_ms.to_be_bytes());
             h.update([note.lane]);
+        }
+        // Appended only when present, so levels made before the rage phase keep their hash.
+        if let Some(rage) = self.rage {
+            h.update(b"RAGE");
+            h.update(rage.start_ms.to_be_bytes());
+            h.update(rage.end_ms.to_be_bytes());
         }
         h.finalize().into()
     }
@@ -148,6 +183,7 @@ mod tests {
                     lane: 1,
                 },
             ],
+            rage: None,
         }
     }
 
@@ -190,5 +226,45 @@ mod tests {
         let mut relaned = sample();
         relaned.notes[2].lane = 3;
         assert_ne!(b.hash(), relaned.hash());
+    }
+
+    #[test]
+    fn a_beatmap_without_a_rage_phase_keeps_the_hash_and_json_it_always_had() {
+        // The hash of `sample()` as computed before the rage field existed.
+        assert_eq!(
+            sample().hash_hex(),
+            "0x9fca8d8dea8d733d3dab631a2661721f2ddce6d7ad0bed8674044136a6bad6d3"
+        );
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(!json.contains("rage"), "{json}");
+        // JSON written by an older build has no such key and still reads.
+        let old: Beatmap = serde_json::from_str(&json).unwrap();
+        assert_eq!(old, sample());
+    }
+
+    #[test]
+    fn the_rage_phase_is_part_of_the_hash_and_is_validated() {
+        let mut b = sample();
+        b.rage = Some(Section {
+            start_ms: 2000,
+            end_ms: 6000,
+        });
+        assert_eq!(b.validate(), Ok(()));
+        assert_ne!(b.hash(), sample().hash());
+        let back: Beatmap = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(back.rage, b.rage);
+        assert_eq!(back.hash(), b.hash());
+
+        let mut moved = b.clone();
+        moved.rage = Some(Section {
+            start_ms: 2001,
+            end_ms: 6000,
+        });
+        assert_ne!(moved.hash(), b.hash());
+
+        for (start_ms, end_ms) in [(6000, 6000), (7000, 6000), (2000, 10_001)] {
+            b.rage = Some(Section { start_ms, end_ms });
+            assert_eq!(b.validate(), Err(BeatmapError::BadRage));
+        }
     }
 }

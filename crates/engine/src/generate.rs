@@ -1,6 +1,7 @@
 //! Turns detected onsets into a playable 4-lane chart.
 
-use crate::beatmap::{Beatmap, Difficulty, FORMAT, LANES, Note};
+use crate::beatmap::{Beatmap, Difficulty, FORMAT, LANES, Note, Section};
+use crate::boss::loudest_section;
 use crate::onset::{BANDS, Onset, pick_onsets, spectral_flux};
 use crate::tempo::{Tempo, estimate};
 
@@ -45,6 +46,48 @@ impl Difficulty {
                 max_nps: 7.0,
                 chord_share: 0.15,
             },
+        }
+    }
+}
+
+impl Difficulty {
+    /// The looser limits inside a boss's rage phase: a finer grid, shorter gaps, more
+    /// notes per second.
+    pub fn rage_profile(self) -> Profile {
+        match self {
+            Difficulty::Easy => Profile {
+                subdivisions: 2,
+                min_gap_ms: 200.0,
+                jack_gap_ms: 280.0,
+                max_nps: 3.5,
+                chord_share: 0.0,
+            },
+            Difficulty::Normal => Profile {
+                subdivisions: 4,
+                min_gap_ms: 100.0,
+                jack_gap_ms: 200.0,
+                max_nps: 6.0,
+                chord_share: 0.08,
+            },
+            Difficulty::Hard => Profile {
+                subdivisions: 4,
+                min_gap_ms: 85.0,
+                jack_gap_ms: 160.0,
+                max_nps: 9.5,
+                chord_share: 0.15,
+            },
+        }
+    }
+
+    /// Whether the rage phase puts a note on this 16th of a beat (`position` 0..=3) even
+    /// when nothing was detected there, so the phase is dense in every song with a steady
+    /// tempo: Easy plays the beats and every other off-beat, Normal a gallop (1, &, a),
+    /// Hard every 16th. The usual gap and density limits still apply afterwards.
+    fn rage_fills(self, beat: i64, position: i64) -> bool {
+        match self {
+            Difficulty::Easy => position == 0 || (position == 2 && beat.rem_euclid(2) == 1),
+            Difficulty::Normal => position != 1,
+            Difficulty::Hard => true,
         }
     }
 }
@@ -280,7 +323,12 @@ fn mark_chords(notes: &[Candidate], profile: &Profile) -> Vec<bool> {
 
 /// Assigns lanes. The loudest frequency band suggests a lane, fast runs walk across the
 /// lanes like a staircase, and no lane repeats faster than the jack gap.
-fn assign_lanes(notes: &[Candidate], chords: &[bool], profile: &Profile) -> Vec<Note> {
+fn assign_lanes(
+    notes: &[Candidate],
+    chords: &[bool],
+    profile: &Profile,
+    jack_gap_at: &dyn Fn(f64) -> f64,
+) -> Vec<Note> {
     let lanes = LANES as usize;
     let mut band_mean = [1e-9f32; BANDS];
     for note in notes {
@@ -341,7 +389,7 @@ fn assign_lanes(notes: &[Candidate], chords: &[bool], profile: &Profile) -> Vec<
             t_ms,
             lane: lane as u8,
         });
-        lane_free_at[lane] = note.t_ms + profile.jack_gap_ms;
+        lane_free_at[lane] = note.t_ms + jack_gap_at(note.t_ms);
 
         if chords[i]
             && let Some(second) = pick(&lane_free_at, (lane + 2) % lanes, Some(lane))
@@ -350,7 +398,7 @@ fn assign_lanes(notes: &[Candidate], chords: &[bool], profile: &Profile) -> Vec<
                 t_ms,
                 lane: second as u8,
             });
-            lane_free_at[second] = note.t_ms + profile.jack_gap_ms;
+            lane_free_at[second] = note.t_ms + jack_gap_at(note.t_ms);
         }
         last = Some((note.t_ms, lane));
     }
@@ -412,11 +460,132 @@ impl std::fmt::Display for GenerateError {
 
 impl std::error::Error for GenerateError {}
 
+/// The rage phase of a boss level: where it is, and the denser notes charted inside it.
+struct Rage {
+    start_ms: f64,
+    end_ms: f64,
+    notes: Vec<Candidate>,
+}
+
+/// Nominal length of the rage phase; with a tempo it is a whole number of beats near this.
+const RAGE_MS: f64 = 8000.0;
+/// The rage phase starts at least this long after the intro, and ends this long before
+/// the last note may fall.
+const RAGE_MARGIN_MS: f64 = 2000.0;
+
+/// Finds the loudest stretch of the song (the chorus, in most music) and charts it with
+/// the difficulty's rage limits. `base` is the chart without a rage phase. None when the
+/// song is too short for one, or when the stretch would come out no denser than it was.
+#[allow(clippy::too_many_arguments)]
+fn rage_phase(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: Difficulty,
+    onsets: &[Onset],
+    tempo: Option<Tempo>,
+    base: &[Candidate],
+    intro_end_ms: f64,
+    duration_ms: f64,
+) -> Option<Rage> {
+    let profile = difficulty.profile();
+    let rage_profile = difficulty.rage_profile();
+    let (length_ms, step_ms, origin_ms) = match tempo {
+        Some(tempo) => {
+            let beats = (RAGE_MS / tempo.period_ms).round().max(4.0);
+            (beats * tempo.period_ms, tempo.period_ms, tempo.offset_ms)
+        }
+        None => (RAGE_MS, 500.0, 0.0),
+    };
+    let (start_ms, end_ms) = loudest_section(
+        pcm,
+        sample_rate,
+        length_ms,
+        step_ms,
+        origin_ms,
+        intro_end_ms + RAGE_MARGIN_MS,
+        duration_ms - LEAD_OUT_MS - RAGE_MARGIN_MS,
+    )?;
+    let inside = |t_ms: f64| t_ms >= start_ms - 0.5 && t_ms < end_ms - 0.5;
+
+    let mut dense = place_on_grid(onsets, tempo, rage_profile.subdivisions);
+    dense.retain(|c| inside(c.t_ms));
+    // Where the song keeps its tempo through the phase, every beat (and half beat) gets a
+    // note even when nothing was detected there. Detected onsets are stronger, so they win
+    // wherever the limits force a choice.
+    if let Some(tempo) = tempo {
+        let section: Vec<Onset> = onsets.iter().filter(|o| inside(o.t_ms)).copied().collect();
+        if grid_fit(&section, &tempo) >= MIN_GRID_FIT {
+            let step = tempo.period_ms / 4.0;
+            let mut slot = ((start_ms - tempo.offset_ms) / step).ceil() as i64;
+            loop {
+                let t_ms = tempo.offset_ms + slot as f64 * step;
+                if t_ms >= end_ms - 0.5 {
+                    break;
+                }
+                let (beat, position) = (slot.div_euclid(4), slot.rem_euclid(4));
+                if inside(t_ms)
+                    && difficulty.rage_fills(beat, position)
+                    && dense.iter().all(|c| (c.t_ms - t_ms).abs() > 1.0)
+                {
+                    dense.push(Candidate {
+                        t_ms,
+                        // Far below any detected onset; among themselves the beat comes
+                        // first, then the off-beat, then the 16ths.
+                        strength: match position {
+                            0 => 3e-6,
+                            2 => 2e-6,
+                            _ => 1e-6,
+                        },
+                        bands: [0.0; BANDS],
+                        beat,
+                        on_beat: position == 0,
+                    });
+                }
+                slot += 1;
+            }
+        }
+    }
+    let mut notes = thin(dense, &rage_profile, duration_ms);
+    // Keep the ordinary gap to the notes just outside the phase.
+    notes.retain(|c| {
+        base.iter()
+            .filter(|b| !inside(b.t_ms))
+            .all(|b| (b.t_ms - c.t_ms).abs() >= profile.min_gap_ms - 0.5)
+    });
+    let before = base.iter().filter(|b| inside(b.t_ms)).count();
+    (notes.len() > before).then_some(Rage {
+        start_ms,
+        end_ms,
+        notes,
+    })
+}
+
 /// Builds a beatmap from mono PCM samples.
 pub fn generate(
     pcm: &[f32],
     sample_rate: u32,
     difficulty: Difficulty,
+) -> Result<Beatmap, GenerateError> {
+    build(pcm, sample_rate, difficulty, false)
+}
+
+/// Builds the beatmap of a boss level: the same chart as [`generate`], except that the
+/// loudest stretch of the song becomes the boss's rage phase, charted more densely and
+/// recorded in [`Beatmap::rage`]. A song too short for one gets exactly the chart
+/// `generate` gives.
+pub fn generate_boss(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: Difficulty,
+) -> Result<Beatmap, GenerateError> {
+    build(pcm, sample_rate, difficulty, true)
+}
+
+fn build(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: Difficulty,
+    boss: bool,
 ) -> Result<Beatmap, GenerateError> {
     if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
         return Err(GenerateError::SampleRate(sample_rate));
@@ -436,17 +605,52 @@ pub fn generate(
         return Err(GenerateError::NotFinite);
     }
     let profile = difficulty.profile();
+    let profile_jack_gap_ms = profile.jack_gap_ms;
 
     let onsets = pick_onsets(&spectral_flux(pcm, sample_rate));
     let tempo = estimate(&onsets).filter(Tempo::is_steady);
     let candidates = place_on_grid(&onsets, tempo, profile.subdivisions);
-    let (selected, intro_end_ms) = intro_ramp(thin(candidates, &profile, duration_ms));
+    let (mut selected, intro_end_ms) = intro_ramp(thin(candidates, &profile, duration_ms));
+    let rage = if boss && !selected.is_empty() {
+        rage_phase(
+            pcm,
+            sample_rate,
+            difficulty,
+            &onsets,
+            tempo,
+            &selected,
+            intro_end_ms,
+            duration_ms,
+        )
+    } else {
+        None
+    };
+    let mut rage_section = None;
+    let mut rage_window = (f64::MAX, f64::MAX);
+    if let Some(rage) = rage {
+        rage_window = (rage.start_ms - 0.5, rage.end_ms - 0.5);
+        selected.retain(|c| c.t_ms < rage_window.0 || c.t_ms >= rage_window.1);
+        selected.extend(rage.notes);
+        selected.sort_by(|a, b| a.t_ms.total_cmp(&b.t_ms));
+        rage_section = Some(Section {
+            start_ms: rage.start_ms.round() as u32,
+            end_ms: (rage.end_ms.round() as u32).min(duration_ms.round() as u32),
+        });
+    }
+    let rage_jack_gap_ms = difficulty.rage_profile().jack_gap_ms;
+    let jack_gap_at = move |t_ms: f64| {
+        if t_ms >= rage_window.0 && t_ms < rage_window.1 {
+            rage_jack_gap_ms
+        } else {
+            profile_jack_gap_ms
+        }
+    };
     let mut chords = mark_chords(&selected, &profile);
     // The intro is one key at a time.
     for (chord, note) in chords.iter_mut().zip(&selected) {
         *chord &= note.t_ms >= intro_end_ms;
     }
-    let notes = assign_lanes(&selected, &chords, &profile);
+    let notes = assign_lanes(&selected, &chords, &profile, &jack_gap_at);
     if notes.is_empty() {
         return Err(GenerateError::NoBeats);
     }
@@ -458,5 +662,6 @@ pub fn generate(
         offset_ms: tempo.map_or(0, |t| t.offset_ms.round() as u32),
         duration_ms: duration_ms.round() as u32,
         notes,
+        rage: rage_section,
     })
 }

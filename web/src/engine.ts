@@ -1,4 +1,4 @@
-import init, { beatmapHash, engineVersion, generateBeatmap, LiveJudge } from './engine-wasm/beatmint_engine'
+import init, { beatmapHash, bossHp, engineVersion, generateBeatmap, generateBossBeatmap, hitDamage, LiveJudge } from './engine-wasm/beatmint_engine'
 
 export type Difficulty = 'easy' | 'normal' | 'hard'
 export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard']
@@ -15,6 +15,8 @@ export interface Beatmap {
   offsetMs: number
   durationMs: number
   notes: Note[]
+  /** The boss's rage phase; only levels made in boss mode have one. */
+  rage?: { startMs: number; endMs: number }
 }
 
 export interface Summary {
@@ -44,9 +46,10 @@ export function loadEngine(): Promise<unknown> {
   return ready
 }
 
-export function buildLevel(pcm: Float32Array, sampleRate: number, difficulty: Difficulty): Level {
-  const json = generateBeatmap(pcm, sampleRate, DIFFICULTIES.indexOf(difficulty))
+/** `boss`: chart the loudest stretch of the song as the boss's rage phase. */
+export function buildLevel(pcm: Float32Array, sampleRate: number, difficulty: Difficulty, boss = false): Level {
+  const json = (boss ? generateBossBeatmap : generateBeatmap)(pcm, sampleRate, DIFFICULTIES.indexOf(difficulty))
   return { beatmap: JSON.parse(json) as Beatmap, json, hash: beatmapHash(json) }
 }
 
-export { engineVersion, LiveJudge }
+export { bossHp, engineVersion, hitDamage, LiveJudge }

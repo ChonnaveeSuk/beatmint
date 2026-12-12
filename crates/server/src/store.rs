@@ -1,6 +1,7 @@
 //! Levels and issued scores on the filesystem, under `DATA_DIR`.
 
 use crate::ai::SongPlan;
+use crate::boss::{Boss, Line};
 use beatmint_engine::Beatmap;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -14,6 +15,9 @@ pub struct LevelMeta {
     /// The prompt the song was made from, when the creator's browser sent one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// The level's boss; only levels made with boss mode on have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boss: Option<Boss>,
 }
 
 /// The one score the server agreed to sign for a paid play.
@@ -83,10 +87,31 @@ impl Store {
         title: &str,
         prompt: Option<&str>,
         beatmap: &Beatmap,
+        boss: Option<(&Boss, Option<&str>)>,
     ) -> std::io::Result<()> {
         if self.meta(hash).await?.is_some() {
             return Ok(());
         }
+        // The boss's voice was recorded with the song; the level keeps its own copy. A line
+        // whose recording cannot be copied is simply not voiced in this level.
+        let boss = match boss {
+            Some((boss, song)) => {
+                let mut boss = boss.clone();
+                let mut voiced = Vec::new();
+                for line in std::mem::take(&mut boss.voiced) {
+                    let Some(song) = song else { break };
+                    let from = self.song(song).join(line.file());
+                    let to = self.level(hash).join(line.file());
+                    tokio::fs::create_dir_all(self.level(hash)).await?;
+                    if tokio::fs::copy(from, to).await.is_ok() {
+                        voiced.push(line);
+                    }
+                }
+                boss.voiced = voiced;
+                Some(boss)
+            }
+            None => None,
+        };
         let dir = self.level(hash);
         Self::write(
             dir.join("beatmap.json"),
@@ -97,6 +122,7 @@ impl Store {
             title: title.to_string(),
             audio_type: None,
             prompt: prompt.map(str::to_string),
+            boss,
         };
         Self::write(
             dir.join("meta.json"),
@@ -199,6 +225,46 @@ impl Store {
             }
         }
         Ok(None)
+    }
+
+    /// The boss made with a song, if one was.
+    pub async fn song_boss(&self, id: &str) -> std::io::Result<Option<Boss>> {
+        Self::read_json(self.song(id).join("boss.json")).await
+    }
+
+    /// Written after its voices, so a boss on disk is complete.
+    pub async fn save_song_boss(&self, id: &str, boss: &Boss) -> std::io::Result<()> {
+        let json = serde_json::to_vec(boss).map_err(std::io::Error::other)?;
+        Self::write(self.song(id).join("boss.json"), &json).await
+    }
+
+    pub async fn save_song_boss_voice(
+        &self,
+        id: &str,
+        line: Line,
+        audio: &[u8],
+    ) -> std::io::Result<()> {
+        Self::write(self.song(id).join(line.file()), audio).await
+    }
+
+    pub async fn song_boss_voice(&self, id: &str, line: Line) -> std::io::Result<Option<Vec<u8>>> {
+        Self::read_bytes(self.song(id).join(line.file())).await
+    }
+
+    pub async fn level_boss_voice(
+        &self,
+        hash: &str,
+        line: Line,
+    ) -> std::io::Result<Option<Vec<u8>>> {
+        Self::read_bytes(self.level(hash).join(line.file())).await
+    }
+
+    async fn read_bytes(path: PathBuf) -> std::io::Result<Option<Vec<u8>>> {
+        match tokio::fs::read(path).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// `name` comes from `announcer::Slot::name`, never from a request as it stands.

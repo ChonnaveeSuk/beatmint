@@ -1,3 +1,4 @@
+import type { BossData } from '../boss'
 import type { Beatmap, Summary } from '../engine'
 
 /** What `/api/config` reports about the deployment. */
@@ -17,6 +18,10 @@ export interface ChainInfo {
   txType: 'auto' | 'legacy'
   /** Set when the server refuses to mint: `temporary_public_url` means its address will not last. */
   mintBlocked: string | null
+  /** The wallet the server mints with for the host screen; null when it has no key for that. */
+  hostMinter: `0x${string}` | null
+  /** False when the server has no HOST_PASSCODE: the host screen is then closed. */
+  hostOpen: boolean
 }
 
 /** Null when the server is unreachable or has no contracts configured: the game then runs without chain features. */
@@ -24,10 +29,10 @@ export async function loadChainInfo(): Promise<ChainInfo | null> {
   try {
     const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
     if (!response.ok) return null
-    const body = (await response.json()) as { chain?: ChainInfo | null; publicBaseUrl?: string; mintBlocked?: string | null }
+    const body = (await response.json()) as { chain?: ChainInfo | null; publicBaseUrl?: string; mintBlocked?: string | null; host?: boolean }
     if (!body.chain) return null
     // The server may hand out a path (`/rpc`) that this web server proxies to the chain.
-    return { ...body.chain, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null, mintBlocked: body.mintBlocked ?? null }
+    return { ...body.chain, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null, mintBlocked: body.mintBlocked ?? null, hostMinter: body.chain.hostMinter ?? null, hostOpen: body.host === true }
   } catch {
     return null
   }
@@ -66,6 +71,8 @@ export interface LevelMetadata {
   /** The prompt the song was made from, when the creator's browser recorded one. */
   prompt?: string | null
   attributes?: { trait_type: string; value: string | number }[]
+  /** The level's boss, when it has one. */
+  boss?: BossData | null
 }
 
 export async function fetchMetadata(hash: string): Promise<LevelMetadata | null> {

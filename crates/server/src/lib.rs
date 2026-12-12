@@ -2,9 +2,12 @@
 
 pub mod ai;
 pub mod announcer;
+pub mod boss;
 pub mod chain;
 pub mod config;
+pub mod host;
 pub mod providers;
+pub mod raid;
 pub mod relayer;
 pub mod signer;
 pub mod store;
@@ -41,6 +44,8 @@ const MAX_TITLE_CHARS: usize = 80;
 const LEVEL_AUDIO_CACHE: &str = "public, max-age=31536000, immutable";
 /// How long making a level waits for Claude before using the built-in rewrite of the prompt.
 const PLAN_WAIT: Duration = Duration::from_secs(20);
+/// A boss line's voice that is not back by now is left out; the line is still shown as text.
+const BOSS_VOICE_WAIT: Duration = Duration::from_secs(20);
 
 pub struct AppState {
     pub config: Config,
@@ -53,6 +58,16 @@ pub struct AppState {
     pub providers: Option<providers::Providers>,
     /// Lines and voices of the announcer being made right now.
     pub announcer: Announcer,
+    /// The shared boss fights of boss mode.
+    pub raids: raid::Raids,
+    /// The host's passcode. Without one the host screen and its routes are closed.
+    pub host: host::HostGate,
+    /// Mints the levels made from the host screen, as their creator. None when no key for
+    /// it is set: the host then mints from a wallet in the browser.
+    pub minter: Option<Relayer>,
+    /// Levels the minter has minted in this run, by beatmap hash: asking twice (a second
+    /// click, a retry after a lost reply) gives the same level, not a second NFT.
+    pub minted: tokio::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// One score request at a time, so two requests for one play cannot both be signed.
     pub scoring: tokio::sync::Mutex<()>,
 }
@@ -98,8 +113,15 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/guest/play", post(guest_play))
         .route("/api/guest/score", post(guest_score))
         .route("/api/guest/claim", post(guest_claim))
+        .route("/api/host/session", post(host_session))
+        .route("/api/host/songs", post(host_song))
+        .route("/api/host/mint", post(host_mint))
+        .route("/api/raid/join", post(raid_join))
+        .route("/api/raid/{level}", get(get_raid))
+        .route("/api/raid/{level}/events", get(raid_events))
         .route("/api/songs", post(post_song))
         .route("/api/songs/{id}/audio", get(get_song_audio))
+        .route("/api/songs/{id}/{file}", get(get_song_boss_voice))
         .route("/api/commentary", post(post_commentary))
         .route("/api/commentary/{name}/audio", get(get_commentary_audio))
         .route("/api/{*rest}", any(no_such_api))
@@ -244,6 +266,158 @@ async fn health() -> String {
     format!("ok engine={}", beatmint_engine::ENGINE_VERSION)
 }
 
+/// Who is asking, for counting wrong passcodes. Behind a tunnel or a proxy on this machine
+/// every connection comes from this machine, so there the forwarding header is believed;
+/// a header sent straight to the server by someone else is not.
+struct Peer(Option<std::net::SocketAddr>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>();
+        Ok(Peer(peer.map(|info| info.0)))
+    }
+}
+
+pub fn client_ip(headers: &HeaderMap, peer: Option<std::net::SocketAddr>) -> std::net::IpAddr {
+    let peer = peer.map(|address| address.ip());
+    if peer.is_none_or(|ip| ip.is_loopback()) {
+        for name in ["cf-connecting-ip", "x-forwarded-for"] {
+            let forwarded = headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(',').next())
+                .and_then(|first| first.trim().parse().ok());
+            if let Some(ip) = forwarded {
+                return ip;
+            }
+        }
+    }
+    peer.unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+}
+
+/// Lets the request through only with the host's passcode, sent as `x-host-passcode`.
+/// The passcode itself is never logged and never echoed.
+fn host_only(state: &AppState, headers: &HeaderMap, peer: &Peer) -> Result<(), ApiError> {
+    // Bytes, not `to_str`: a passcode with Thai letters arrives as UTF-8.
+    let given = headers
+        .get("x-host-passcode")
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
+        .map(str::trim);
+    let from = client_ip(headers, peer.0);
+    match state.host.check(from, given, std::time::Instant::now()) {
+        Ok(()) => Ok(()),
+        Err(host::Refusal::Off) => Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_off",
+            "the host screen is closed: HOST_PASSCODE is not set on the server".into(),
+        )),
+        Err(host::Refusal::Wrong) => Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "wrong_passcode",
+            "that is not the host passcode".into(),
+        )),
+        Err(host::Refusal::Blocked(seconds)) => {
+            eprintln!(
+                "host passcode: {from} is shut out for {seconds} s after too many wrong tries"
+            );
+            Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "passcode_blocked",
+                format!("too many wrong passcodes; try again in {seconds} seconds"),
+            ))
+        }
+    }
+}
+
+/// `POST /api/host/session`: 204 when the passcode is right. The host screen asks this
+/// before it shows anything.
+async fn host_session(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+) -> Result<StatusCode, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/host/songs`: a song for the room, made at the server's cost.
+async fn host_song(
+    state: State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    // The passcode is looked at before the body, so a stranger learns nothing from either.
+    host_only(&state, &headers, &peer)?;
+    let request = serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send a prompt"))?;
+    post_song(state, Json(request)).await
+}
+
+#[derive(Deserialize)]
+struct HostMint {
+    hash: String,
+}
+
+/// `POST /api/host/mint`: the server mints a level it holds, with its own key, so the host
+/// needs no wallet in the browser. The minter is the level's creator on chain.
+async fn host_mint(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    let request: HostMint =
+        serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send the level's hash"))?;
+    let hash = checked_hash(&request.hash)?;
+    let (Some(minter), Some(chain)) = (&state.minter, &state.config.chain) else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_mint_off",
+            "the server has no key to mint with: set CREATOR_PRIVATE_KEY or DEPLOYER_PRIVATE_KEY, or mint from a wallet".into(),
+        ));
+    };
+    if state.config.mint_blocker().is_some() {
+        return Err(temporary_address(&state));
+    }
+    // Only a level this server holds whole: its token URI must lead somewhere.
+    let stored = state.store.meta(hash).await.map_err(internal)?;
+    if stored.is_none_or(|meta| meta.audio_type.is_none()) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_level",
+            "upload the level's beatmap and song first".into(),
+        ));
+    }
+    let mut minted = state.minted.lock().await;
+    let reply = |level_id: u64, tx: Option<&str>| {
+        Json(json!({ "levelId": level_id, "txHash": tx, "creator": minter.address() }))
+    };
+    if let Some(level_id) = minted.get(hash) {
+        return Ok(reply(*level_id, None));
+    }
+    let call = RelayCall::MintLevel {
+        token_uri: format!(
+            "{}/api/levels/{hash}/metadata.json",
+            state.config.public_base_url
+        ),
+        beatmap_hash: hash.parse().map_err(|_| bad("bad_hash", "not a hash"))?,
+    };
+    let receipt = minter.send(call).await.map_err(relay_error)?;
+    let level_id = receipt
+        .level_id(chain.levels)
+        .ok_or_else(|| internal("the mint was mined but reported no level id"))?;
+    minted.insert(hash.to_string(), level_id);
+    Ok(reply(level_id, Some(&receipt.tx_hash)))
+}
+
 /// What the browser needs to talk to the chain. Nothing here is secret.
 async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let chain = state.config.chain.as_ref().map(|chain| {
@@ -257,6 +431,8 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "vault": chain.vault,
             "scoreSigner": state.signer.as_ref().map(ScoreSigner::address),
             "relayer": state.relayer.as_ref().map(Relayer::address),
+            // The wallet that mints, and so owns, levels made from the host screen.
+            "hostMinter": state.minter.as_ref().map(Relayer::address),
         })
     });
     let ai = if state.config.mock_ai {
@@ -267,8 +443,11 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
     Json(json!({
         "publicBaseUrl": state.config.public_base_url,
         "mintBlocked": state.config.mint_blocker(),
+        // True when a passcode is set: the host screen can be opened (with it).
+        "host": state.host.is_on(),
         "chain": chain,
         "ai": ai,
+        "bossMode": state.config.boss_mode,
     }))
 }
 
@@ -292,6 +471,17 @@ struct LevelUpload {
     beatmap: Beatmap,
 }
 
+fn temporary_address(state: &AppState) -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "temporary_public_url",
+        format!(
+            "PUBLIC_BASE_URL ({}) is a temporary address; a level minted now would point at it for good. Use a permanent address, or set ALLOW_TEMPORARY_TOKEN_URI=1 for a throwaway test mint",
+            state.config.public_base_url
+        ),
+    )
+}
+
 async fn put_beatmap(
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
@@ -299,14 +489,7 @@ async fn put_beatmap(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let hash = checked_hash(&hash)?;
     if state.config.mint_blocker().is_some() {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "temporary_public_url",
-            format!(
-                "PUBLIC_BASE_URL ({}) is a temporary address; a level minted now would point at it for good. Use a permanent address, or set ALLOW_TEMPORARY_TOKEN_URI=1 for a throwaway test mint",
-                state.config.public_base_url
-            ),
-        ));
+        return Err(temporary_address(&state));
     }
     upload
         .beatmap
@@ -339,9 +522,36 @@ async fn put_beatmap(
                 .collect::<String>()
         })
         .filter(|p| !p.is_empty());
+    // The boss made with the level's song, found by the prompt; a level whose song has none
+    // (an uploaded file, a song made before boss mode) gets the built-in boss for its music.
+    let boss = if state.config.boss_mode {
+        let song = prompt
+            .as_deref()
+            .and_then(ai::clean_prompt)
+            .map(|prompt| ai::song_id(&prompt));
+        let made = match &song {
+            Some(id) => state.store.song_boss(id).await.ok().flatten(),
+            None => None,
+        };
+        Some(match made {
+            Some(boss) => (boss, song),
+            None => (
+                boss::fallback(prompt.as_deref().unwrap_or_default(), &title),
+                None,
+            ),
+        })
+    } else {
+        None
+    };
     state
         .store
-        .save_level(hash, &title, prompt.as_deref(), &upload.beatmap)
+        .save_level(
+            hash,
+            &title,
+            prompt.as_deref(),
+            &upload.beatmap,
+            boss.as_ref().map(|(boss, song)| (boss, song.as_deref())),
+        )
         .await
         .map_err(internal)?;
     Ok(Json(
@@ -496,6 +706,11 @@ async fn get_level_file(
                     None => "A BeatMint rhythm level.".to_string(),
                 },
                 "prompt": meta.prompt,
+                // A level minted before boss mode has no boss of its own: it gets the
+                // built-in one for its music, without a voice.
+                "boss": meta.boss.clone().or_else(|| state.config.boss_mode.then(|| {
+                    boss::fallback(meta.prompt.as_deref().unwrap_or_default(), &meta.title)
+                })),
                 "beatmap_hash": hash,
                 "beatmap": format!("{base}/beatmap.json"),
                 "animation_url": meta.audio_type.as_ref().map(|_| format!("{base}/audio")),
@@ -527,8 +742,105 @@ async fn get_level_file(
             )
                 .into_response())
         }
+        voice if boss::Line::from_file(voice).is_some() => {
+            let line = boss::Line::from_file(voice).expect("checked above");
+            let bytes = state
+                .store
+                .level_boss_voice(hash, line)
+                .await
+                .map_err(internal)?
+                .ok_or_else(missing)?;
+            Ok((
+                [
+                    (header::CONTENT_TYPE, "audio/mpeg"),
+                    (header::CACHE_CONTROL, LEVEL_AUDIO_CACHE),
+                ],
+                bytes,
+            )
+                .into_response())
+        }
         _ => Err(missing()),
     }
+}
+
+/// The boss of a song: the stored one, or made now and stored. Claude writes it and
+/// ElevenLabs voices its four lines, once; without them it is the built-in boss for the
+/// kind of music, with no voice. Never fails: a level always has a boss.
+async fn boss_for_song(state: &AppState, plan: &ai::SongPlan, prompt: &str) -> boss::Boss {
+    if let Ok(Some(boss)) = state.store.song_boss(&plan.id).await {
+        return boss;
+    }
+    let live = (!state.config.mock_ai)
+        .then_some(state.providers.as_ref())
+        .flatten();
+    let written = match live.filter(|providers| providers.can_plan()) {
+        Some(providers) => providers.boss(prompt, &plan.title).await,
+        None => Err("no language model".to_string()),
+    };
+    let mut boss = written.unwrap_or_else(|e| {
+        if live.is_some() {
+            eprintln!("FALLBACK: built-in boss: {e}");
+        }
+        boss::fallback(prompt, &plan.title)
+    });
+    if let Some(providers) = live.filter(|providers| providers.can_speak()) {
+        let speak = |line: boss::Line| {
+            let text = boss.line(line).to_string();
+            async move {
+                let spoken = tokio::time::timeout(BOSS_VOICE_WAIT, providers.speak(&text)).await;
+                (
+                    line,
+                    spoken.unwrap_or_else(|_| Err("ElevenLabs speech: no voice in time".into())),
+                )
+            }
+        };
+        let [opening, half, victory, defeat] = boss::Line::ALL;
+        let spoken = tokio::join!(speak(opening), speak(half), speak(victory), speak(defeat));
+        let mut voiced = Vec::new();
+        for (line, audio) in [spoken.0, spoken.1, spoken.2, spoken.3] {
+            let saved = match audio {
+                Ok(audio) => state
+                    .store
+                    .save_song_boss_voice(&plan.id, line, &audio)
+                    .await
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            };
+            match saved {
+                Ok(()) => voiced.push(line),
+                Err(e) => eprintln!("the boss's {} line has no voice: {e}", line.slug()),
+            }
+        }
+        boss.voiced = voiced;
+    }
+    if let Err(e) = state.store.save_song_boss(&plan.id, &boss).await {
+        eprintln!("the boss could not be stored: {e}");
+    }
+    boss
+}
+
+async fn get_song_boss_voice(
+    State(state): State<Arc<AppState>>,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let unknown = || {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_song",
+            "no such song file".into(),
+        )
+    };
+    if !ai::is_song_id(&id) {
+        return Err(bad("bad_song_id", "not a song id"));
+    }
+    let line = boss::Line::from_file(&file).ok_or_else(unknown)?;
+    let bytes = state
+        .store
+        .song_boss_voice(&id, line)
+        .await
+        .map_err(internal)?
+        .ok_or_else(unknown)?;
+    Ok(([(header::CONTENT_TYPE, "audio/mpeg")], bytes).into_response())
 }
 
 #[derive(Deserialize)]
@@ -700,6 +1012,22 @@ async fn post_score(
             .map_err(internal)?,
     }
 
+    // The raid's damage comes from this replay and nothing else, once per paid play.
+    if state.config.boss_mode {
+        let key = raid::RaidKey {
+            scope: scope.clone(),
+            level_id: play.level_id,
+            round: play.round,
+        };
+        state.raids.credit(
+            &key,
+            u64::from(beatmint_engine::boss::solo_hp(&beatmap)),
+            &format!("{:#x}", request.player),
+            request.play_id,
+            u64::from(beatmint_engine::boss::damage(&replay.summary)),
+        );
+    }
+
     let wall_clock = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -723,6 +1051,192 @@ async fn post_score(
         signature: alloy_primitives::hex::encode_prefixed(signature),
         summary: replay.summary,
     }))
+}
+
+/// The fight going on at a level right now, and what describing it needs.
+struct RaidNow {
+    key: raid::RaidKey,
+    solo_hp: u64,
+    hash: String,
+}
+
+fn raid_off() -> ApiError {
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "boss_mode_off",
+        "this server runs without boss mode (BOSS_MODE=1)".into(),
+    )
+}
+
+fn raid_scope(state: &AppState) -> Result<(&Chain, String), ApiError> {
+    if !state.config.boss_mode {
+        return Err(raid_off());
+    }
+    match (&state.chain, &state.config.chain) {
+        (Some(chain), Some(config)) => {
+            Ok((chain, format!("{}-{:#x}", config.chain_id, config.vault)))
+        }
+        _ => Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "chain_not_configured",
+            "a raid needs the contracts: this server has none configured".into(),
+        )),
+    }
+}
+
+async fn raid_of(state: &AppState, level_id: u64, round: Option<u64>) -> Result<RaidNow, ApiError> {
+    let (chain, scope) = raid_scope(state)?;
+    let unknown = || {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_level",
+            "no such level on this server".into(),
+        )
+    };
+    let level = chain
+        .level(level_id)
+        .await
+        .map_err(chain_error)?
+        .ok_or_else(unknown)?;
+    let hash = format!("{:#x}", level.beatmap_hash);
+    let beatmap = state
+        .store
+        .beatmap(&hash)
+        .await
+        .map_err(internal)?
+        .ok_or_else(unknown)?;
+    Ok(RaidNow {
+        key: raid::RaidKey {
+            scope,
+            level_id,
+            round: round.unwrap_or(level.round),
+        },
+        solo_hp: u64::from(beatmint_engine::boss::solo_hp(&beatmap)),
+        hash,
+    })
+}
+
+/// The state of the fight as the host screen shows it: the shared hit points, who is in it,
+/// and the level's boss.
+async fn raid_view(state: &AppState, level_id: u64) -> Result<serde_json::Value, ApiError> {
+    let now = raid_of(state, level_id, None).await?;
+    let meta = state.store.meta(&now.hash).await.map_err(internal)?;
+    let (title, prompt, boss) = match meta {
+        Some(meta) => (meta.title, meta.prompt, meta.boss),
+        None => (String::new(), None, None),
+    };
+    let boss =
+        boss.unwrap_or_else(|| boss::fallback(prompt.as_deref().unwrap_or_default(), &title));
+    let mut view =
+        serde_json::to_value(state.raids.snapshot(&now.key, now.solo_hp)).map_err(internal)?;
+    view["hash"] = json!(now.hash);
+    view["title"] = json!(title);
+    view["boss"] = json!(boss);
+    Ok(view)
+}
+
+async fn get_raid(
+    State(state): State<Arc<AppState>>,
+    Path(level_id): Path<u64>,
+) -> Result<Response, ApiError> {
+    let view = raid_view(&state, level_id).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+/// How often a stream looks at the chain on its own, to notice a round that was closed.
+const RAID_ROUND_CHECK: Duration = Duration::from_secs(4);
+
+/// The same state as a stream: one `raid` event now and one after every change. A screen
+/// that cannot keep a stream open asks `GET /api/raid/{level}` once a second instead.
+async fn raid_events(
+    State(state): State<Arc<AppState>>,
+    Path(level_id): Path<u64>,
+) -> Result<Response, ApiError> {
+    let first = raid_view(&state, level_id).await?;
+    let mut changes = state.raids.subscribe();
+    let (events, stream) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(async move {
+        let mut last = first.clone();
+        if events.send(song_event("raid", first)).await.is_err() {
+            return;
+        }
+        loop {
+            // Wait for a change to this level's fight, or for the next look at the chain.
+            let wake = tokio::time::sleep(RAID_ROUND_CHECK);
+            tokio::pin!(wake);
+            loop {
+                tokio::select! {
+                    change = changes.recv() => match change {
+                        Ok(key) if key.level_id == level_id => break,
+                        Ok(_) => {}
+                        // Fell behind or the sender is gone: look for ourselves.
+                        Err(_) => break,
+                    },
+                    () = &mut wake => break,
+                    () = events.closed() => return,
+                }
+            }
+            match raid_view(&state, level_id).await {
+                Ok(view) if view != last => {
+                    last = view.clone();
+                    if events.send(song_event("raid", view)).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+                Err(ApiError(_, code, message)) => eprintln!("raid stream: {code}: {message}"),
+            }
+        }
+    });
+    let mut response = Sse::new(ReceiverStream::new(stream))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response();
+    // Proxies must pass each event on as it comes, not collect them.
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store, no-transform".parse().expect("static"),
+    );
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", "no".parse().expect("static"));
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RaidJoin {
+    play_id: u64,
+}
+
+/// A player who has paid for a play is about to fight: they count as in the raid from now,
+/// before their run is finished. Only a real paid play of an open round counts.
+async fn raid_join(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<RaidJoin>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (chain, _) = raid_scope(&state)?;
+    let play = chain.play(request.play_id).await.map_err(chain_error)?;
+    if play.player == Address::ZERO {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_play",
+            "this play id has not been paid for".into(),
+        ));
+    }
+    if !play.round_open {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "round_over",
+            "the round this play belongs to has been closed".into(),
+        ));
+    }
+    let now = raid_of(&state, play.level_id, Some(play.round)).await?;
+    state
+        .raids
+        .join(&now.key, now.solo_hp, &format!("{:#x}", play.player));
+    Ok(Json(
+        serde_json::to_value(state.raids.snapshot(&now.key, now.solo_hp)).map_err(internal)?,
+    ))
 }
 
 fn ai_off() -> ApiError {
@@ -764,18 +1278,22 @@ async fn post_song(
     let (events, stream) = tokio::sync::mpsc::channel(8);
     tokio::spawn(async move {
         let id = ai::song_id(&prompt);
-        let done = |plan: &ai::SongPlan| {
+        let done = |plan: &ai::SongPlan, boss: Option<boss::Boss>| {
             song_event(
                 "done",
-                json!({ "plan": plan, "audioUrl": format!("/api/songs/{}/audio", plan.id), "cached": false }),
+                json!({ "plan": plan, "audioUrl": format!("/api/songs/{}/audio", plan.id), "cached": false, "boss": boss }),
             )
         };
         match state.store.song_plan(&id).await {
             Ok(Some(plan)) => {
+                let boss = match state.config.boss_mode {
+                    true => Some(boss_for_song(&state, &plan, &prompt).await),
+                    false => None,
+                };
                 let _ = events
                     .send(song_event(
                         "done",
-                        json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true }),
+                        json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true, "boss": boss }),
                     ))
                     .await;
                 return;
@@ -821,6 +1339,11 @@ async fn post_song(
         if events.send(song_event("status", composing)).await.is_err() {
             return;
         }
+        // The boss is written and voiced while the song is composed, which takes longer.
+        let boss = state.config.boss_mode.then(|| {
+            let (state, plan, prompt) = (state.clone(), plan.clone(), prompt.clone());
+            tokio::spawn(async move { boss_for_song(&state, &plan, &prompt).await })
+        });
         let song = match live {
             Some(providers) => providers.compose_for(&mut plan, &prompt).await,
             None => {
@@ -840,8 +1363,12 @@ async fn post_song(
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e),
         };
+        let boss = match boss {
+            Some(making) => making.await.ok(),
+            None => None,
+        };
         let last = match saved {
-            Ok(()) => done(&plan),
+            Ok(()) => done(&plan, boss),
             Err(e) => failed("composing", e),
         };
         let _ = events.send(last).await;
