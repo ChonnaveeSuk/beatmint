@@ -138,7 +138,16 @@ impl Harness {
                 ..play(ALICE, hash)
             },
         );
-        plays.insert(5, play(ALICE, B256::repeat_byte(7)));
+        // A level whose beatmap this server does not hold. It is a level of its own: on a
+        // real chain one level has one beatmap hash, and the fixed chain reads a level's hash
+        // from its plays.
+        plays.insert(
+            5,
+            PlayInfo {
+                level_id: 5,
+                ..play(ALICE, B256::repeat_byte(7))
+            },
+        );
         plays.insert(6, play(ALICE, hash));
         let chain = ChainConfig {
             rpc_url: "http://unused".into(),
@@ -552,7 +561,12 @@ async fn plays_that_cannot_be_scored_are_refused_with_a_reason() {
         (5, ALICE, StatusCode::NOT_FOUND, "unknown_level"),
     ];
     for (play_id, player, expected, code) in cases {
-        let (status, body) = h.score(play_id, player, log(), json!({})).await;
+        // Play 5 is a play of level 5, whose beatmap this server never received.
+        let level_id = if play_id == 5 { 5 } else { 1 };
+        let key = if player == ALICE { ALICE_KEY } else { BOB_KEY };
+        let (status, body) = h
+            .score_signed_by(key, play_id, level_id, player, log(), json!({}))
+            .await;
         assert_eq!(
             (status, body["error"].as_str()),
             (expected, Some(code)),

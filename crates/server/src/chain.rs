@@ -134,13 +134,15 @@ impl Chain {
     /// The level's current round and beatmap. None when there is no such level.
     pub async fn level(&self, level_id: u64) -> Result<Option<LevelNow>, String> {
         let (http, config) = match self {
-            // The fixed chain knows a level by the open plays it holds for it.
+            // The fixed chain knows a level by the open plays it holds for it. Among plays of
+            // the same round the lowest play id speaks for the level, so the answer never
+            // depends on the order a HashMap happens to hand its entries out in.
             Chain::Fixed(plays) => {
                 return Ok(plays
-                    .values()
-                    .filter(|play| play.level_id == level_id && play.round_open)
-                    .max_by_key(|play| play.round)
-                    .map(|play| LevelNow {
+                    .iter()
+                    .filter(|(_, play)| play.level_id == level_id && play.round_open)
+                    .max_by_key(|(id, play)| (play.round, std::cmp::Reverse(**id)))
+                    .map(|(_, play)| LevelNow {
                         round: play.round,
                         beatmap_hash: play.beatmap_hash,
                     }));
