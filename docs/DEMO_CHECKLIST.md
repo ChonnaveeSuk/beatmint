@@ -203,6 +203,7 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 - ถ้าตอบช้ากว่า 4 วินาที คำขอถัดไปจะขอ `reasoning_effort: low` เอง (log: `Gemini took … s`)
 - `just ai-check` บอกว่ามี `GEMINI_API_KEY` หรือไม่ (set / not set เท่านั้น) และลำดับที่จะใช้
 - `just ai-smoke` ขั้นที่ 1 ทดสอบ Gemini และจับเวลา · `just ai-smoke --skip-claude` ถ้ายังไม่มีเครดิต Claude
+- `just boss-smoke` สร้างบอส 1 ตัวครบขั้นตอนด้วยของจริง (แผนเพลง, บอส, เพลง, ด่านพร้อม rage phase, เสียงบอส 4 ประโยค) พิมพ์เวลาแต่ละขั้น ไม่แตะ chain ผลอยู่ใน `fixtures/boss-smoke/` ใช้เครดิต ElevenLabs มากกว่า `ai-smoke` เล็กน้อย
 
 ### ถ้า Claude ใช้ไม่ได้ (ไม่มีเครดิต / ล่ม / ช้าเกิน 20 วินาที)
 

@@ -25,6 +25,7 @@ fixtures/dtx/
 
 # results of `just ai-smoke` and `just record-demo`
 fixtures/ai-smoke/
+fixtures/boss-smoke/
 fixtures/demo-video/
 
 # browser test artifacts

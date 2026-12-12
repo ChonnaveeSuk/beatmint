@@ -2,6 +2,7 @@
 //!
 //!     beatmint-ai check                 which keys are set (names only), nothing is called
 //!     beatmint-ai smoke [prompt]        Gemini, Claude, ElevenLabs Music and speech, one at a time, timed
+//!     beatmint-ai boss [prompt]         one whole boss level with the real services, each step timed
 //!     beatmint-ai fallbacks [--force]   the backup levels for web/public/fallback/
 //!     beatmint-ai commentary [--force]  every line and voice of the announcer, into DATA_DIR
 //!
@@ -11,6 +12,7 @@
 use beatmint_engine::{Difficulty, generate, generate_boss};
 use beatmint_server::ai::{self, SongPlan};
 use beatmint_server::announcer::{Announcer, Slot, VARIANTS};
+use beatmint_server::boss;
 use beatmint_server::providers::{Moment, Providers, SONG_MS};
 use beatmint_server::store::Store;
 use serde_json::{Value, json};
@@ -19,6 +21,7 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 const SMOKE_PROMPT: &str = "synthwave ขับรถกลางคืน เร็ว มันส์";
+const BOSS_PROMPT: &str = "หมอลำซิ่ง 150 BPM งานวัด";
 /// Run through every model being compared, after the prompt given on the command line.
 const COMPARE_PROMPTS: [&str; 3] = [
     "synthwave ขับรถกลางคืน เร็ว มันส์",
@@ -488,6 +491,246 @@ async fn smoke(
     Ok(())
 }
 
+/// One whole boss level made by the real services, the way the server makes one, with the
+/// time each step took. Nothing here knows about a chain: no RPC, no wallet, no transaction.
+async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(), String> {
+    say_missing(providers);
+    if !providers.can_compose() {
+        println!("a boss level needs a song: set ELEVENLABS_API_KEY in .env and run this again");
+        return Ok(());
+    }
+    std::fs::create_dir_all(out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
+    println!("prompt: {prompt}");
+    println!("language model: {}", providers.llm_order());
+    let whole = Instant::now();
+    let mut rows: Vec<(&str, f64, String)> = Vec::new();
+    let mut report = json!({ "prompt": prompt });
+
+    // ---- 1: the song's plan.
+    println!("1/5 A language model rewrites the prompt into a brief for the music");
+    let started = Instant::now();
+    let mut plan = match providers.plan_traced(prompt).await {
+        Ok(made) => {
+            for skipped in &made.skipped {
+                println!("    skipped: {skipped}");
+            }
+            println!(
+                "    {} ({}) · \"{}\" · {} BPM · {:?}",
+                made.by, made.model, made.value.title, made.value.bpm, made.value.difficulty
+            );
+            rows.push((
+                "Plan",
+                seconds(started),
+                format!("ok · {} {}", made.by, made.model),
+            ));
+            made.value
+        }
+        Err(e) => {
+            println!("    no language model answered ({e})");
+            println!("    using the built-in rewrite, as the server would");
+            rows.push((
+                "Plan",
+                seconds(started),
+                "BUILT-IN · no language model answered".into(),
+            ));
+            ai::fallback_plan(prompt)
+        }
+    };
+    println!("        {}", plan.music_prompt);
+
+    // ---- 2: the boss.
+    println!("2/5 A language model invents the boss");
+    let started = Instant::now();
+    let mut made_boss = match providers.boss_traced(prompt, &plan.title).await {
+        Ok(made) => {
+            for skipped in &made.skipped {
+                println!("    skipped: {skipped}");
+            }
+            rows.push((
+                "Boss",
+                seconds(started),
+                format!("ok · {} {}", made.by, made.model),
+            ));
+            made.value
+        }
+        Err(e) => {
+            println!("    no language model answered ({e})");
+            println!("    using the built-in boss for this kind of music, as the server would");
+            rows.push((
+                "Boss",
+                seconds(started),
+                "BUILT-IN · no language model answered".into(),
+            ));
+            boss::fallback(prompt, &plan.title)
+        }
+    };
+    println!("    {} · {}", made_boss.name, made_boss.personality);
+    for line in boss::Line::ALL {
+        println!("      {:<8} {}", line.slug(), made_boss.line(line));
+    }
+
+    // ---- 3: the song.
+    println!(
+        "3/5 ElevenLabs Music ({}) composes {} s",
+        providers.music_model,
+        SONG_MS / 1000
+    );
+    let started = Instant::now();
+    let song_path = out.join("song.mp3");
+    let composed = providers.compose_for(&mut plan, prompt).await;
+    let have_song = match &composed {
+        Ok(song) => {
+            write(&song_path, song)?;
+            println!("    {} kB · {}", song.len() / 1000, song_path.display());
+            rows.push((
+                "Music",
+                seconds(started),
+                format!("ok · {} kB", song.len() / 1000),
+            ));
+            true
+        }
+        Err(e) => {
+            println!("    FAILED: {e}");
+            rows.push(("Music", seconds(started), format!("FAILED · {e}")));
+            false
+        }
+    };
+
+    // ---- 4: the level, with the boss's rage phase.
+    println!("4/5 The engine charts the boss level");
+    let started = Instant::now();
+    if have_song {
+        match chart_as(&song_path, plan.difficulty, true) {
+            Ok(chart) => {
+                write(
+                    &out.join("beatmap.json"),
+                    &serde_json::to_vec(&chart.beatmap).unwrap(),
+                )?;
+                let rage = match chart.rage {
+                    Some((from, to)) => format!("rage phase {from:.1}-{to:.1} s"),
+                    None => "no rage phase".to_string(),
+                };
+                let thin = if chart.notes < FEW_NOTES {
+                    " · WARNING: few notes, a thin level"
+                } else {
+                    ""
+                };
+                let result = format!(
+                    "ok · {:.1} BPM (asked for {}) · {} notes · boss HP {} · {rage}{thin}",
+                    chart.bpm, plan.bpm, chart.notes, chart.hp
+                );
+                println!("    {result}");
+                report["engine"] = json!({ "bpm": chart.bpm, "askedBpm": plan.bpm, "notes": chart.notes, "hp": chart.hp, "rage": chart.rage, "audioSeconds": chart.seconds });
+                rows.push(("Engine", seconds(started), result));
+            }
+            Err(e) => {
+                println!("    FAILED: {e}");
+                rows.push(("Engine", seconds(started), format!("FAILED · {e}")));
+            }
+        }
+    } else {
+        println!("    skipped (there is no song to chart)");
+        rows.push(("Engine", 0.0, "skipped · there is no song to chart".into()));
+    }
+
+    // ---- 5: the boss's four lines, voiced at the same time as on the server.
+    println!(
+        "5/5 ElevenLabs speech ({}) voices the boss's four lines at once",
+        providers.speech_model
+    );
+    let started = Instant::now();
+    if providers.can_speak() {
+        let speak = |line: boss::Line| {
+            let text = made_boss.line(line).to_string();
+            async move {
+                let started = Instant::now();
+                (line, providers.speak(&text).await, seconds(started))
+            }
+        };
+        let [opening, half, victory, defeat] = boss::Line::ALL;
+        let spoken = tokio::join!(speak(opening), speak(half), speak(victory), speak(defeat));
+        let mut voiced = Vec::new();
+        let mut characters = 0;
+        let mut failures = Vec::new();
+        for (line, audio, took) in [spoken.0, spoken.1, spoken.2, spoken.3] {
+            match audio {
+                Ok(audio) => {
+                    let path = out.join(format!("boss-{}.mp3", line.slug()));
+                    write(&path, &audio)?;
+                    println!(
+                        "    {:<8} {took} s · {} kB · {}",
+                        line.slug(),
+                        audio.len() / 1000,
+                        path.display()
+                    );
+                    characters += made_boss.line(line).chars().count();
+                    voiced.push(line);
+                }
+                Err(e) => {
+                    println!("    {:<8} FAILED after {took} s: {e}", line.slug());
+                    failures.push(format!("{}: {e}", line.slug()));
+                }
+            }
+        }
+        let result = if failures.is_empty() {
+            format!("ok · 4 lines · {characters} characters")
+        } else {
+            format!(
+                "FAILED · {} of 4 voiced · {}",
+                voiced.len(),
+                failures.join(" · ")
+            )
+        };
+        made_boss.voiced = voiced;
+        rows.push(("Voices", seconds(started), result));
+    } else {
+        println!("    skipped (ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are needed)");
+        rows.push(("Voices", 0.0, "skipped · no voice id".into()));
+    }
+
+    report["plan"] = json!(plan);
+    report["boss"] = json!(made_boss);
+    report["gemini"] = json!({ "lowEffort": providers.gemini_tuning().low_effort, "effortRefused": providers.gemini_tuning().effort_refused });
+    report["steps"] = json!(
+        rows.iter()
+            .map(|(step, took, result)| json!({ "step": step, "seconds": took, "result": result }))
+            .collect::<Vec<_>>()
+    );
+    report["totalSeconds"] = json!(seconds(whole));
+    write(
+        &out.join("boss.json"),
+        &serde_json::to_vec_pretty(&made_boss).unwrap(),
+    )?;
+    write(
+        &out.join("report.json"),
+        &serde_json::to_vec_pretty(&report).unwrap(),
+    )?;
+
+    println!("\nRESULT");
+    for (step, took, result) in &rows {
+        println!("  {step:<7} {took:>5.1} s  {result}");
+    }
+    println!(
+        "  {:<7} {:>5.1} s  from prompt to a boss level ready to play",
+        "TOTAL",
+        seconds(whole)
+    );
+    println!(
+        "  (on the server the boss is made while the song is composed, so the wait is shorter)"
+    );
+    println!(
+        "report: {} · no chain was touched",
+        out.join("report.json").display()
+    );
+    if rows
+        .iter()
+        .any(|(_, _, result)| result.starts_with("FAILED"))
+    {
+        return Err("a step failed: see RESULT above".into());
+    }
+    Ok(())
+}
+
 async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(), String> {
     say_missing(providers);
     if !providers.can_compose() {
@@ -628,6 +871,13 @@ async fn main() -> ExitCode {
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
         }
+        Some("boss") => {
+            let prompt = args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str).unwrap_or(BOSS_PROMPT);
+            match ai::clean_prompt(prompt) {
+                Some(prompt) => boss_smoke(&providers, &prompt, &option("--out").unwrap_or_else(|| "fixtures/boss-smoke".into())).await,
+                None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
+            }
+        }
         Some("fallbacks") => {
             fallbacks(&providers, &option("--out").unwrap_or_else(|| "web/public/fallback".into()), flag("--force")).await
         }
@@ -635,7 +885,7 @@ async fn main() -> ExitCode {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

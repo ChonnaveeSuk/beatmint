@@ -501,6 +501,18 @@ ai-check:
 ai-smoke *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke "$@"
 
+# One whole boss level with the real services, the way the server makes one, each step timed:
+#   1 a language model (Gemini, then Claude) writes the song's brief     2 and the boss
+#   3 ElevenLabs Music composes 45 s     4 the engine charts it with a rage phase
+#   5 ElevenLabs voices the boss's four lines
+# Never touches a chain: no RPC, no wallet, nothing minted. Costs ElevenLabs credits (one
+# song and four short lines, a little more than `just ai-smoke`). Results go to
+# fixtures/boss-smoke/ (not committed).
+#   just boss-smoke        just boss-smoke "lo-fi ฝนตก ชิลๆ"
+[positional-arguments]
+boss-smoke *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- boss "$@"
+
 # Every line and voice of the announcer (6 kinds of moment x 3), made ahead of time into
 # DATA_DIR so nothing is written or voiced on stage: about $0.20 once. Run it with the same
 # DATA_DIR the server will use. `--force` throws the old ones away first.
