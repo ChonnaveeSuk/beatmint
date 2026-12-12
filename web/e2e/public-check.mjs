@@ -30,16 +30,22 @@ try {
   })
   check('the service worker is active and holds the game for offline use', !!worker && worker.files > 10, worker ? `${worker.names.join(',')} · ${worker.files} files` : 'no worker after 30 s')
 
+  // The host screen is behind the host's passcode, which this check neither has nor needs.
   await page.goto(`${URL_}/#/host`)
+  const gate = await page.locator('[data-testid=host-gate], [data-testid=host-closed]').first().waitFor({ timeout: 45_000 }).then(() => true, () => false)
+  const closed = (await page.locator('[data-testid=host-closed]').count()) > 0
+  check('the host screen is not shown without the passcode', gate && (await page.locator('.host').count()) === 0, closed ? 'CLOSED: the server has no HOST_PASSCODE' : 'asks for the passcode')
+  const refused = await page.evaluate(async () => (await fetch('/api/host/session', { method: 'POST' })).status)
+  check('the host routes refuse a request without the passcode', refused === 401 || refused === 503 || refused === 429, `HTTP ${refused}`)
+
+  await page.goto(`${URL_}/#/levels`)
   const rows = page.locator('.level-row')
   const anyLevel = await rows.first().waitFor({ timeout: 45_000 }).then(() => true, () => false)
   check('the level list is read from the chain', anyLevel, anyLevel ? `${await rows.count()} levels` : 'no level listed: none minted on these contracts, or the RPC did not answer')
   if (anyLevel) {
     await rows.first().click()
-    const board = await page.locator('.host-board h2').waitFor({ timeout: 45_000 }).then(() => true, () => false)
-    check('a host screen shows the level, its pool and its leaderboard', board, board ? `${await page.locator('.host-ranks li').count()} scores · ${(await page.locator('[data-testid=host-pool]').textContent())?.trim()}` : '')
-    const join = (await page.locator('.host-url').textContent().catch(() => '')) ?? ''
-    check('the QR code points at this address', join.startsWith(URL_.replace(/^https?:\/\//, '')), join)
+    const level = await page.locator('.level-page').waitFor({ timeout: 45_000 }).then(() => true, () => false)
+    check('a level page opens for a player, with no passcode', level)
   }
 
   const song = await page.evaluate(async () => {

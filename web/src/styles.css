@@ -2502,3 +2502,17 @@ html.playing body {
 .boss-lost-fight .boss-verdict {
   color: var(--pink);
 }
+
+/* The host's passcode, asked for before the host screen shows anything. */
+.host-gate {
+  max-width: 560px;
+  margin: 48px auto;
+}
+
+.host-forge-own {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+  cursor: pointer;
+}

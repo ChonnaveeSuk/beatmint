@@ -14,6 +14,8 @@ const info = {
   relayer: null,
   publicBaseUrl: null,
   mintBlocked: null,
+  hostMinter: null,
+  hostOpen: true,
   txType: 'legacy',
 } satisfies ChainInfo
 

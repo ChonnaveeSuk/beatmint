@@ -22,12 +22,14 @@ sol! {
     function payToPlayFor(address player, uint256 levelId, uint256 deadline, bytes signature) external returns (uint256);
     function submitScoreFor(uint256 playId, uint256 score, uint256 deadline, bytes signature) external;
     function claimPrizeFor(uint256 levelId, uint256 round) external;
+    function mint(string uri, bytes32 beatmapHash) external returns (uint256 levelId);
 
     function balanceOf(address account) external view returns (uint256);
     function allowance(address owner, address spender) external view returns (uint256);
     function nextFaucetAt(address account) external view returns (uint256);
     function playFee() external view returns (uint256);
 
+    event LevelMinted(uint256 indexed levelId, address indexed creator, bytes32 indexed beatmapHash, string uri);
     event Played(uint256 indexed playId, uint256 indexed levelId, address indexed player, uint256 round, uint256 creatorShare, uint256 poolShare);
 
     error BadSignature();
@@ -76,6 +78,12 @@ pub enum RelayCall {
         level_id: u64,
         round: u64,
     },
+    /// Mints a level; whoever sends it is the level's creator. Only the host's minter sends
+    /// this, never the guests' relayer.
+    MintLevel {
+        token_uri: String,
+        beatmap_hash: B256,
+    },
 }
 
 impl RelayCall {
@@ -88,6 +96,8 @@ impl RelayCall {
     pub fn gas_limit(&self, estimate: u64) -> u64 {
         let extra = match self {
             RelayCall::SubmitScoreFor { .. } => 400_000,
+            // A mint stores the token URI: its cost grows with the address's length.
+            RelayCall::MintLevel { .. } => 120_000,
             // The first play of a round or for a creator writes fresh storage slots.
             RelayCall::PayToPlayFor { .. } => 80_000,
             _ => 20_000,
@@ -98,6 +108,17 @@ impl RelayCall {
     /// The contract to call and the calldata. The target is always the deployment's USDT or vault.
     pub fn encode(&self, config: &ChainConfig) -> (Address, Vec<u8>) {
         match self {
+            RelayCall::MintLevel {
+                token_uri,
+                beatmap_hash,
+            } => (
+                config.levels,
+                mintCall {
+                    uri: token_uri.clone(),
+                    beatmapHash: *beatmap_hash,
+                }
+                .abi_encode(),
+            ),
             RelayCall::FaucetTo { to } => (config.usdt, faucetToCall { to: *to }.abi_encode()),
             RelayCall::Permit {
                 owner,
@@ -239,6 +260,25 @@ pub struct Receipt {
 }
 
 impl Receipt {
+    /// The level id from the level contract's `LevelMinted` event, if this transaction minted one.
+    pub fn level_id(&self, levels: Address) -> Option<u64> {
+        let topic0 = format!("{:#x}", LevelMinted::SIGNATURE_HASH);
+        self.logs.iter().find_map(|log| {
+            let from_levels = log["address"]
+                .as_str()?
+                .parse::<Address>()
+                .is_ok_and(|address| address == levels);
+            let topics = log["topics"].as_array()?;
+            if !from_levels || topics.first()?.as_str()? != topic0 {
+                return None;
+            }
+            let id = topics.get(1)?.as_str()?.trim_start_matches("0x");
+            u64::from_str_radix(id.trim_start_matches('0'), 16)
+                .ok()
+                .or_else(|| id.chars().all(|c| c == '0').then_some(0))
+        })
+    }
+
     /// The play id from the vault's `Played` event, if this transaction paid for a play.
     pub fn play_id(&self, vault: Address) -> Option<u64> {
         let topic0 = format!("{:#x}", Played::SIGNATURE_HASH);
@@ -350,10 +390,29 @@ impl Relayer {
         total_per_minute: usize,
         low_balance_wei: U256,
     ) -> Result<Relayer, String> {
+        Relayer::named(
+            "RELAYER_PRIVATE_KEY",
+            key,
+            config,
+            per_player_per_minute,
+            total_per_minute,
+            low_balance_wei,
+        )
+    }
+
+    /// The same for a key read from another variable; `name` is what an error calls it.
+    pub fn named(
+        name: &str,
+        key: &str,
+        config: ChainConfig,
+        per_player_per_minute: usize,
+        total_per_minute: usize,
+        low_balance_wei: U256,
+    ) -> Result<Relayer, String> {
         let key = key
             .trim()
             .parse::<PrivateKeySigner>()
-            .map_err(|_| "RELAYER_PRIVATE_KEY is not a valid private key".to_string())?;
+            .map_err(|_| format!("{name} is not a valid private key"))?;
         Ok(Relayer {
             key,
             http: reqwest::Client::new(),

@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tower::ServiceExt;
 
 /// Anvil's first well-known test key. Public; never holds real funds.
+const HOST_PASSCODE: &str = "let-the-host-in";
 const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 /// Players, with keys made up for these tests.
 const ALICE: Address = address!("0x3942a6666Eb8B02566e067215506eF9de59a0bbF");
@@ -185,6 +186,9 @@ impl Harness {
             providers: None,
             announcer: Default::default(),
             raids: Default::default(),
+            host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+            minter: None,
+            minted: Default::default(),
             scoring: tokio::sync::Mutex::new(()),
         });
         Harness {
@@ -1009,6 +1013,164 @@ async fn a_failing_music_service_ends_the_stream_with_failed_and_caches_nothing(
     assert_eq!(again.last().unwrap().0, "failed", "a failure is not cached");
 }
 
+/// A request to a host route from `ip` (as a tunnel reports it), with or without a passcode.
+async fn host_request(
+    h: &Harness,
+    path: &str,
+    ip: &str,
+    passcode: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/json")
+        .header("cf-connecting-ip", ip);
+    if let Some(passcode) = passcode {
+        request = request.header("x-host-passcode", passcode);
+    }
+    let (status, bytes) = h
+        .send(request.body(Body::from(body.to_string())).unwrap())
+        .await;
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn host_routes_need_the_passcode_and_players_do_not() {
+    let h = Harness::new(true);
+    h.upload_level().await;
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["host"], true);
+    assert!(!config.to_string().contains(HOST_PASSCODE));
+
+    let song = json!({ "prompt": "synthwave" });
+    let mint = json!({ "hash": h.hash });
+    for (path, body) in [
+        ("/api/host/session", json!({})),
+        ("/api/host/songs", song.clone()),
+        ("/api/host/mint", mint.clone()),
+    ] {
+        for (ip, wrong) in [
+            ("198.51.100.1", None),
+            ("198.51.100.2", Some("let-the-host-inn")),
+        ] {
+            let (status, reply) = host_request(&h, path, ip, wrong, body.clone()).await;
+            assert_eq!(
+                (status, reply["error"].as_str()),
+                (StatusCode::UNAUTHORIZED, Some("wrong_passcode")),
+                "{path} {wrong:?}"
+            );
+            assert!(!reply.to_string().contains(HOST_PASSCODE));
+        }
+    }
+    let ok = Some(HOST_PASSCODE);
+    let (status, _) = host_request(&h, "/api/host/session", "198.51.100.3", ok, json!({})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = host_request(&h, "/api/host/songs", "198.51.100.3", ok, song).await;
+    assert_eq!(status, StatusCode::OK);
+    // This server has no key to mint with: the passcode is accepted, the mint is not on.
+    let (status, reply) = host_request(&h, "/api/host/mint", "198.51.100.3", ok, mint).await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("host_mint_off"))
+    );
+
+    // What a player who scanned the QR code uses carries no passcode.
+    assert_eq!(
+        h.get("/api/raid/1").await.0,
+        StatusCode::NOT_FOUND,
+        "boss mode is off here"
+    );
+    assert_eq!(
+        h.get(&format!("/api/levels/{}/beatmap.json", h.hash))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, _) = h.score(1, ALICE, human_log(&beatmap()), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = make_song(&h, "anyone may still make a song from the home screen").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn six_wrong_passcodes_in_a_row_shut_that_address_out_and_nobody_else() {
+    let h = Harness::new(true);
+    let guesser = "198.51.100.9";
+    for guess in 0..5 {
+        let (status, _) =
+            host_request(&h, "/api/host/session", guesser, Some("guess"), json!({})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "guess {guess}");
+    }
+    let (status, reply) =
+        host_request(&h, "/api/host/session", guesser, Some("guess"), json!({})).await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("passcode_blocked"))
+    );
+    // Shut out on every host route, even with the right passcode.
+    for path in ["/api/host/session", "/api/host/mint", "/api/host/songs"] {
+        let (status, _) = host_request(
+            &h,
+            path,
+            guesser,
+            Some(HOST_PASSCODE),
+            json!({ "hash": h.hash }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
+    }
+    let (status, _) = host_request(
+        &h,
+        "/api/host/session",
+        "198.51.100.10",
+        Some(HOST_PASSCODE),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn without_a_passcode_on_the_server_the_host_screen_is_closed() {
+    let mut h = Harness::new(true);
+    Arc::get_mut(&mut h.state).unwrap().host = beatmint_server::host::HostGate::new(None);
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["host"], false);
+    for path in ["/api/host/session", "/api/host/songs", "/api/host/mint"] {
+        for passcode in [None, Some(""), Some(HOST_PASSCODE)] {
+            let body = json!({ "hash": h.hash, "prompt": "x" });
+            let (status, reply) = host_request(&h, path, "198.51.100.4", passcode, body).await;
+            assert_eq!(
+                (status, reply["error"].as_str()),
+                (StatusCode::SERVICE_UNAVAILABLE, Some("host_off")),
+                "{path} {passcode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_forwarding_header_is_believed_only_from_this_machine() {
+    use beatmint_server::client_ip;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cf-connecting-ip", "198.51.100.7".parse().unwrap());
+    let visitor: std::net::IpAddr = "198.51.100.7".parse().unwrap();
+    let tunnel: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let stranger: std::net::SocketAddr = "203.0.113.50:5000".parse().unwrap();
+    assert_eq!(client_ip(&headers, Some(tunnel)), visitor);
+    assert_eq!(client_ip(&headers, None), visitor);
+    // Sent straight to the server, the header could be anything: the connection's address counts.
+    assert_eq!(client_ip(&headers, Some(stranger)), stranger.ip());
+    assert_eq!(
+        client_ip(&axum::http::HeaderMap::new(), Some(tunnel)),
+        tunnel.ip()
+    );
+}
+
 #[tokio::test]
 async fn with_keys_the_announcer_writes_a_line_and_the_voice_follows() {
     let mut h = Harness::build(false, false);
@@ -1160,6 +1322,9 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         providers: None,
         announcer: Default::default(),
         raids: Default::default(),
+        host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+        minter: None,
+        minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
 
@@ -1309,6 +1474,9 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         providers: None,
         announcer: Default::default(),
         raids: Default::default(),
+        host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+        minter: None,
+        minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h
@@ -1450,6 +1618,9 @@ async fn without_an_opus_copy_the_original_is_served() {
         providers: None,
         announcer: Default::default(),
         raids: Default::default(),
+        host: beatmint_server::host::HostGate::new(Some(HOST_PASSCODE.into())),
+        minter: None,
+        minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
     });
     h.upload_level().await;

@@ -117,7 +117,9 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 วันงาน:
 1. ต่อเน็ต แล้ว `just tunnel-named` (build, เปิด server ด้วยค่าใน `.env` และ `PUBLIC_BASE_URL=https://beatmint.party`, เปิด tunnel) รอจนขึ้น QR และบรรทัด `minting blocked: no`
 2. อีก terminal: `just tunnel-timing` ทุกบรรทัดต้องเป็น `200` ไฟล์ใน `/assets/` และเพลงของด่านรอบที่สองควรเป็น `cache=HIT`
-3. จอโปรเจกเตอร์เปิด `https://beatmint.party/#/host` เลือกด่าน กดปุ่ม "เสียงประกาศอันดับ 1" หนึ่งครั้ง
+3. จอโปรเจกเตอร์เปิด `https://beatmint.party/#/host` ใส่รหัส host (`HOST_PASSCODE` ใน `.env`; ถ้าไม่ได้ตั้ง หน้า `/host` จะปิด และ `just doctor` เตือน) เลือกด่านหรือพิมพ์ prompt สร้างด่านใหม่ แล้วกดปุ่มเสียงหนึ่งครั้ง
+   - ด่านที่สร้างจาก `/host` server เป็นคน mint ด้วย `DEPLOYER_PRIVATE_KEY` (หรือ `CREATOR_PRIVATE_KEY` ถ้ามี) ไม่ต้องใช้ MetaMask wallet นั้นต้องมี tKUB (`just balances`) ถ้าอยากให้ wallet ตัวเองเป็นเจ้าของด่าน เชื่อม wallet แล้วติ๊ก "mint ด้วย wallet ของฉันแทน"
+   - ใส่รหัสผิดเกิน 5 ครั้งใน 1 นาที เครื่องนั้นถูกบล็อก 60 วินาที ผู้เล่นที่สแกน QR ไม่ต้องใช้รหัส
 4. สแกน QR ด้วยมือถือตัวเองหนึ่งเครื่องก่อนเปิดให้ทั้งห้อง
 5. อย่าปิด terminal ของ `just tunnel-named` และอย่าให้โน้ตบุ๊กหลับ (เสียบไฟ ปิด sleep) ถ้าหลุด รันคำสั่งเดิมอีกครั้ง ที่อยู่เดิมกลับมาเมื่อ tunnel ต่อเสร็จ
 

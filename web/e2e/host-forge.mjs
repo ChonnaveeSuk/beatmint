@@ -35,19 +35,46 @@ try {
   }
   const hostLevel = () => Number(/#\/host\/(\d+)$/.exec(page.url())?.[1] ?? 0)
 
+  check('the server mints for the host with a key of its own', /^0x[0-9a-fA-F]{40}$/.test(config.chain.hostMinter ?? '') && config.host === true, JSON.stringify(config.chain.hostMinter))
+  const creatorOf = async (id) => {
+    // creatorOf(uint256) read straight from the chain, through the server's /rpc.
+    const data = `0x${'589a1743'}${id.toString(16).padStart(64, '0')}`
+    const reply = await (await fetch(`${WEB}/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: config.chain.levels, data }, 'latest'] }) })).json()
+    return `0x${String(reply.result).slice(-40)}`.toLowerCase()
+  }
+
+  // ---- the passcode
+  const refusedSong = await fetch(`${WEB}/api/host/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'x' }) })
+  const refusedMint = await fetch(`${WEB}/api/host/mint`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-host-passcode': 'not-the-passcode' }, body: JSON.stringify({ hash: `0x${'11'.repeat(32)}` }) })
+  check('the host routes refuse a request without the passcode', refusedSong.status === 401 && refusedMint.status === 401, `${refusedSong.status} ${refusedMint.status}`)
   await page.goto(`${WEB}/#/host`)
+  const passcode = page.locator('[data-testid=host-passcode]')
+  await passcode.waitFor({ timeout: 20_000 })
+  check('the host screen shows nothing before the passcode', (await page.locator('[data-testid=host-forge]').count()) === 0 && (await page.locator('.level-row').count()) === 0)
+  await passcode.fill('not-the-passcode')
+  await page.locator('[data-testid=host-passcode-go]').click()
+  const wrong = page.locator('[data-testid=host-passcode-error]')
+  await wrong.waitFor({ timeout: 10_000 })
+  check('a wrong passcode is refused and said so', (await wrong.getAttribute('data-reason')) === 'wrong' && (await page.locator('[data-testid=host-forge]').count()) === 0)
+  await shots('passcode')
+  await passcode.fill(process.env.HOST_PASSCODE ?? '')
+  await page.locator('[data-testid=host-passcode-go]').click()
   const forge = page.locator('[data-testid=host-forge]')
   await forge.waitFor({ timeout: 20_000 })
+  check('the right passcode opens the host screen', true)
+  await page.reload()
+  await forge.waitFor({ timeout: 20_000 })
+  check('a reload of the same tab does not ask again', (await passcode.count()) === 0)
+
   const go = page.locator('[data-testid=host-forge-go]')
   await page.locator('[data-testid=host-prompt]').fill('หมอลำซิ่ง 150 bpm')
-  check('without a wallet the host is told to connect one, and cannot start', (await go.isDisabled()) && (await page.locator('[data-testid=host-forge-wallet]').isVisible()))
-  await page.locator('button', { hasText: 'ใช้ wallet ทดสอบ' }).first().click()
+  const minter = page.locator('[data-testid=host-forge-minter]')
   await page.waitForFunction(() => !document.querySelector('[data-testid=host-forge-go]')?.disabled, null, { timeout: 15_000 })
-  check('with a wallet the prompt can be sent', true)
+  check('with no wallet connected the host can start: the server mints', (await minter.getAttribute('data-mint')) === 'server' && (await page.locator('[data-testid=host-forge-own-wallet]').count()) === 0, await minter.textContent())
   const before = await page.locator('.level-row').count()
 
   // ---- a prompt becomes a level; the song service is slowed so the wait can be seen
-  await page.route('**/api/songs', async (route) => {
+  await page.route('**/api/host/songs', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 6000))
     await route.continue()
   })
@@ -61,9 +88,10 @@ try {
   check('the prompt box is locked while the level is being made', (await page.locator('[data-testid=host-prompt]').isDisabled()) && (await go.isDisabled()))
   await shots('waiting')
   await page.waitForURL(/#\/host\/\d+$/, { timeout: 90_000 })
-  await page.unroute('**/api/songs')
+  await page.unroute('**/api/host/songs')
   const made = hostLevel()
   check('the host screen switched to the new level by itself', made > 0, page.url())
+  check("the level was minted by the server's wallet, with no wallet in the browser", (await creatorOf(made)) === config.chain.hostMinter.toLowerCase(), await creatorOf(made))
   await page.locator('.host .qr path').waitFor({ timeout: 20_000 })
   const join = await page.locator('.host-url').textContent()
   check('the QR code is for the new level', join.endsWith(`/#/level/${made}`), join)
@@ -78,7 +106,7 @@ try {
   await shots('ready')
 
   // ---- the song service is down: a backup song still makes a level
-  await page.route('**/api/songs', (route) => route.abort())
+  await page.route('**/api/host/songs', (route) => route.abort())
   await page.locator('[data-testid=host-prompt]').fill('synthwave night drive')
   await page.locator('[data-testid=host-forge-go]').click()
   const failed = page.locator('[data-testid=host-forge-error]')
@@ -92,6 +120,14 @@ try {
   await old.first().waitFor({ timeout: 15_000 })
   check('so are the levels that already exist', (await old.count()) >= before + 1, `${await old.count()} levels`)
   await shots('service-down')
+  // ---- the wallet in the browser is still there for a host who wants to own the level
+  await page.locator('button', { hasText: 'ใช้ wallet ทดสอบ' }).first().click()
+  const own = page.locator('[data-testid=host-forge-own-wallet]')
+  await own.waitFor({ timeout: 15_000 })
+  check('with a wallet connected the server still mints unless the host says otherwise', (await minter.getAttribute('data-mint')) === 'server' && !(await own.isChecked()))
+  await own.check()
+  check('the host can choose to mint with the connected wallet', (await minter.getAttribute('data-mint')) === 'wallet')
+  const wallet = (await page.locator('select[aria-label=account]').inputValue()).toLowerCase()
   await page.locator('[data-testid=host-backup-demo]').click()
   await page.locator('[data-testid=host-forge-status]').waitFor({ timeout: 5000 })
   const waiting = await page.locator('[data-testid=host-forge-status]').boundingBox()
@@ -100,6 +136,7 @@ try {
   const backup = hostLevel()
   await raid.waitFor({ timeout: 15_000 })
   check('a backup song became a new level with a boss, and the screen switched to it', backup > made && (await page.locator('[data-testid=host-raid-name]').textContent()).trim().length >= 4, page.url())
+  check('that level was minted by the wallet in the browser', (await creatorOf(backup)) === wallet && wallet !== config.chain.hostMinter.toLowerCase(), `${await creatorOf(backup)} vs ${wallet}`)
 
   // ---- or an existing level is picked
   await page.locator('[data-testid=host-prompt]').fill('anything')

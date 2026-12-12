@@ -17,6 +17,16 @@ const stats = (values) => {
   return { n: sorted.length, median: sorted[sorted.length >> 1] ?? 0, max: sorted[sorted.length - 1] ?? 0 }
 }
 
+
+/** The host screen asks for the host's passcode once per tab; this run's is in HOST_PASSCODE. */
+async function enterHost(page) {
+  const gate = page.locator('[data-testid=host-passcode]')
+  await gate.waitFor({ timeout: 20_000 })
+  await gate.fill(process.env.HOST_PASSCODE ?? '')
+  await page.locator('[data-testid=host-passcode-go]').click()
+  await gate.waitFor({ state: 'detached', timeout: 15_000 })
+}
+
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] })
 const pageErrors = []
 
@@ -25,6 +35,8 @@ try {
   const hostPage = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage()
   hostPage.on('pageerror', (error) => pageErrors.push(`host: ${error}`))
   await hostPage.goto(`${WEB}/#/host/${LEVEL}`)
+  check('the host screen asks for a passcode before it shows anything', (await hostPage.locator('[data-testid=host-passcode]').waitFor({ timeout: 20_000 }).then(() => true)) && (await hostPage.locator('.host').count()) === 0)
+  await enterHost(hostPage)
   await hostPage.locator('.host .qr path').waitFor({ timeout: 15_000 })
   const url = await hostPage.locator('.host-url').textContent()
   check('host screen shows a QR code for the level', url.endsWith(`/#/level/${LEVEL}`), url)

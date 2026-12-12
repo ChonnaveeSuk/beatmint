@@ -5,6 +5,7 @@ pub mod announcer;
 pub mod boss;
 pub mod chain;
 pub mod config;
+pub mod host;
 pub mod providers;
 pub mod raid;
 pub mod relayer;
@@ -59,6 +60,14 @@ pub struct AppState {
     pub announcer: Announcer,
     /// The shared boss fights of boss mode.
     pub raids: raid::Raids,
+    /// The host's passcode. Without one the host screen and its routes are closed.
+    pub host: host::HostGate,
+    /// Mints the levels made from the host screen, as their creator. None when no key for
+    /// it is set: the host then mints from a wallet in the browser.
+    pub minter: Option<Relayer>,
+    /// Levels the minter has minted in this run, by beatmap hash: asking twice (a second
+    /// click, a retry after a lost reply) gives the same level, not a second NFT.
+    pub minted: tokio::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// One score request at a time, so two requests for one play cannot both be signed.
     pub scoring: tokio::sync::Mutex<()>,
 }
@@ -104,6 +113,9 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/guest/play", post(guest_play))
         .route("/api/guest/score", post(guest_score))
         .route("/api/guest/claim", post(guest_claim))
+        .route("/api/host/session", post(host_session))
+        .route("/api/host/songs", post(host_song))
+        .route("/api/host/mint", post(host_mint))
         .route("/api/raid/join", post(raid_join))
         .route("/api/raid/{level}", get(get_raid))
         .route("/api/raid/{level}/events", get(raid_events))
@@ -254,6 +266,158 @@ async fn health() -> String {
     format!("ok engine={}", beatmint_engine::ENGINE_VERSION)
 }
 
+/// Who is asking, for counting wrong passcodes. Behind a tunnel or a proxy on this machine
+/// every connection comes from this machine, so there the forwarding header is believed;
+/// a header sent straight to the server by someone else is not.
+struct Peer(Option<std::net::SocketAddr>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>();
+        Ok(Peer(peer.map(|info| info.0)))
+    }
+}
+
+pub fn client_ip(headers: &HeaderMap, peer: Option<std::net::SocketAddr>) -> std::net::IpAddr {
+    let peer = peer.map(|address| address.ip());
+    if peer.is_none_or(|ip| ip.is_loopback()) {
+        for name in ["cf-connecting-ip", "x-forwarded-for"] {
+            let forwarded = headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(',').next())
+                .and_then(|first| first.trim().parse().ok());
+            if let Some(ip) = forwarded {
+                return ip;
+            }
+        }
+    }
+    peer.unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+}
+
+/// Lets the request through only with the host's passcode, sent as `x-host-passcode`.
+/// The passcode itself is never logged and never echoed.
+fn host_only(state: &AppState, headers: &HeaderMap, peer: &Peer) -> Result<(), ApiError> {
+    // Bytes, not `to_str`: a passcode with Thai letters arrives as UTF-8.
+    let given = headers
+        .get("x-host-passcode")
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
+        .map(str::trim);
+    let from = client_ip(headers, peer.0);
+    match state.host.check(from, given, std::time::Instant::now()) {
+        Ok(()) => Ok(()),
+        Err(host::Refusal::Off) => Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_off",
+            "the host screen is closed: HOST_PASSCODE is not set on the server".into(),
+        )),
+        Err(host::Refusal::Wrong) => Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "wrong_passcode",
+            "that is not the host passcode".into(),
+        )),
+        Err(host::Refusal::Blocked(seconds)) => {
+            eprintln!(
+                "host passcode: {from} is shut out for {seconds} s after too many wrong tries"
+            );
+            Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "passcode_blocked",
+                format!("too many wrong passcodes; try again in {seconds} seconds"),
+            ))
+        }
+    }
+}
+
+/// `POST /api/host/session`: 204 when the passcode is right. The host screen asks this
+/// before it shows anything.
+async fn host_session(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+) -> Result<StatusCode, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/host/songs`: a song for the room, made at the server's cost.
+async fn host_song(
+    state: State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    // The passcode is looked at before the body, so a stranger learns nothing from either.
+    host_only(&state, &headers, &peer)?;
+    let request = serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send a prompt"))?;
+    post_song(state, Json(request)).await
+}
+
+#[derive(Deserialize)]
+struct HostMint {
+    hash: String,
+}
+
+/// `POST /api/host/mint`: the server mints a level it holds, with its own key, so the host
+/// needs no wallet in the browser. The minter is the level's creator on chain.
+async fn host_mint(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    let request: HostMint =
+        serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send the level's hash"))?;
+    let hash = checked_hash(&request.hash)?;
+    let (Some(minter), Some(chain)) = (&state.minter, &state.config.chain) else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_mint_off",
+            "the server has no key to mint with: set CREATOR_PRIVATE_KEY or DEPLOYER_PRIVATE_KEY, or mint from a wallet".into(),
+        ));
+    };
+    if state.config.mint_blocker().is_some() {
+        return Err(temporary_address(&state));
+    }
+    // Only a level this server holds whole: its token URI must lead somewhere.
+    let stored = state.store.meta(hash).await.map_err(internal)?;
+    if stored.is_none_or(|meta| meta.audio_type.is_none()) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_level",
+            "upload the level's beatmap and song first".into(),
+        ));
+    }
+    let mut minted = state.minted.lock().await;
+    let reply = |level_id: u64, tx: Option<&str>| {
+        Json(json!({ "levelId": level_id, "txHash": tx, "creator": minter.address() }))
+    };
+    if let Some(level_id) = minted.get(hash) {
+        return Ok(reply(*level_id, None));
+    }
+    let call = RelayCall::MintLevel {
+        token_uri: format!(
+            "{}/api/levels/{hash}/metadata.json",
+            state.config.public_base_url
+        ),
+        beatmap_hash: hash.parse().map_err(|_| bad("bad_hash", "not a hash"))?,
+    };
+    let receipt = minter.send(call).await.map_err(relay_error)?;
+    let level_id = receipt
+        .level_id(chain.levels)
+        .ok_or_else(|| internal("the mint was mined but reported no level id"))?;
+    minted.insert(hash.to_string(), level_id);
+    Ok(reply(level_id, Some(&receipt.tx_hash)))
+}
+
 /// What the browser needs to talk to the chain. Nothing here is secret.
 async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let chain = state.config.chain.as_ref().map(|chain| {
@@ -267,6 +431,8 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "vault": chain.vault,
             "scoreSigner": state.signer.as_ref().map(ScoreSigner::address),
             "relayer": state.relayer.as_ref().map(Relayer::address),
+            // The wallet that mints, and so owns, levels made from the host screen.
+            "hostMinter": state.minter.as_ref().map(Relayer::address),
         })
     });
     let ai = if state.config.mock_ai {
@@ -277,6 +443,8 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
     Json(json!({
         "publicBaseUrl": state.config.public_base_url,
         "mintBlocked": state.config.mint_blocker(),
+        // True when a passcode is set: the host screen can be opened (with it).
+        "host": state.host.is_on(),
         "chain": chain,
         "ai": ai,
         "bossMode": state.config.boss_mode,
@@ -303,6 +471,17 @@ struct LevelUpload {
     beatmap: Beatmap,
 }
 
+fn temporary_address(state: &AppState) -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "temporary_public_url",
+        format!(
+            "PUBLIC_BASE_URL ({}) is a temporary address; a level minted now would point at it for good. Use a permanent address, or set ALLOW_TEMPORARY_TOKEN_URI=1 for a throwaway test mint",
+            state.config.public_base_url
+        ),
+    )
+}
+
 async fn put_beatmap(
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
@@ -310,14 +489,7 @@ async fn put_beatmap(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let hash = checked_hash(&hash)?;
     if state.config.mint_blocker().is_some() {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "temporary_public_url",
-            format!(
-                "PUBLIC_BASE_URL ({}) is a temporary address; a level minted now would point at it for good. Use a permanent address, or set ALLOW_TEMPORARY_TOKEN_URI=1 for a throwaway test mint",
-                state.config.public_base_url
-            ),
-        ));
+        return Err(temporary_address(&state));
     }
     upload
         .beatmap

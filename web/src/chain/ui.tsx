@@ -18,6 +18,7 @@ import { type AiMode, MAX_PROMPT_CHARS, fetchLeaderLine, generateSong, loadAiMod
 import { buildLevel, loadEngine } from '../engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from '../fallback'
 import { loadFeatures } from '../features'
+import { type PasscodeAnswer, checkPasscode, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
 import { FORGE_STAGES, ForgeError, type ForgeSource, type ForgeStatus, forgeLevel, forgeText } from '../hostForge'
 import { VOICE_BUDGET_MS, type Voice, newLeader, speak } from '../voice'
 import { type BossLine, bossName, castBoss, formatHp } from '../boss'
@@ -592,7 +593,12 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
     return () => clearInterval(timer)
   }, [busy])
 
-  const canMint = !!account && !guest && !info.mintBlocked
+  // The server mints with its own key, so the host needs no wallet. A connected wallet can
+  // still be chosen: the level then belongs to that wallet instead of the server's.
+  const walletReady = !!account && !guest
+  const [ownWallet, setOwnWallet] = useState(false)
+  const serverMints = !!info.hostMinter && !(ownWallet && walletReady)
+  const canMint = !info.mintBlocked && (serverMints || walletReady)
   const make = async (source: ForgeSource) => {
     setError(null)
     setSeconds(0)
@@ -604,7 +610,7 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
       const { levelId } = await forgeLevel(
         source,
         {
-          generate: generateSong,
+          generate: (text, onStatus) => generateSong(text, onStatus, undefined, { url: '/api/host/songs', headers: hostHeaders() }),
           fetchSong: async (url) => {
             const response = await fetch(url)
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -620,6 +626,7 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
           },
           upload: uploadLevel,
           mint: async (tokenUri, hash) => {
+            if (serverMints) return mintOnServer(hash)
             const receipt = await tx.send({ label: 'Mint ด่าน', address: info.levels, abi: levelsAbi, functionName: 'mint', args: [tokenUri, hash as `0x${string}`] })
             if (!receipt) return null
             const [minted] = parseEventLogs({ abi: levelsAbi, eventName: 'LevelMinted', logs: receipt.logs })
@@ -674,10 +681,25 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
           </button>
         </div>
       </form>
-      {!canMint && (
-        <p className="hint" data-testid="host-forge-wallet">
-          {info.mintBlocked ? 'ตอนนี้ server ปิดการ mint อยู่ จึงสร้างด่านใหม่จากหน้านี้ไม่ได้' : 'เชื่อม wallet ของผู้จัดก่อน (แถบด้านบน) จึงจะสร้างและ mint ด่านจากหน้านี้ได้'}
+      {info.hostMinter ? (
+        <p className="hint" data-testid="host-forge-minter" data-mint={serverMints ? 'server' : 'wallet'}>
+          {info.mintBlocked
+            ? 'ตอนนี้ server ปิดการ mint อยู่ จึงสร้างด่านใหม่จากหน้านี้ไม่ได้'
+            : serverMints
+              ? `server เป็นคน mint ให้ ไม่ต้องใช้ wallet · เจ้าของด่านคือ ${shortAddress(info.hostMinter)}`
+              : `mint ด้วย wallet ที่เชื่อมอยู่ · เจ้าของด่านคือ ${account ? shortAddress(account) : ''}`}
+          {walletReady && !info.mintBlocked && (
+            <label className="host-forge-own">
+              <input type="checkbox" data-testid="host-forge-own-wallet" checked={ownWallet} disabled={busy} onChange={(event) => setOwnWallet(event.target.checked)} /> mint ด้วย wallet ของฉันแทน (MetaMask)
+            </label>
+          )}
         </p>
+      ) : (
+        !canMint && (
+          <p className="hint" data-testid="host-forge-wallet">
+            {info.mintBlocked ? 'ตอนนี้ server ปิดการ mint อยู่ จึงสร้างด่านใหม่จากหน้านี้ไม่ได้' : 'เชื่อม wallet ของผู้จัดก่อน (แถบด้านบน) จึงจะสร้างและ mint ด่านจากหน้านี้ได้'}
+          </p>
+        )
       )}
       {ai === null && <p className="hint">server นี้ไม่ได้เปิดบริการแต่งเพลง ใช้เพลงสำรองหรือด่านที่มีอยู่แล้วแทนได้</p>}
       {status && (
@@ -737,7 +759,83 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
  * The projector screen for a room playing one level together: a QR code to join and the
  * round's leaderboard, re-read from the chain every two seconds.
  */
-export function HostPage({ levelId, onPick }: { levelId: number | null; onPick: (levelId: number) => void }) {
+/**
+ * The host screen is only for whoever has the host's passcode. The passcode is asked for
+ * once per tab; players who scan the QR code go straight to the level and never come here.
+ */
+export function HostPage(props: { levelId: number | null; onPick: (levelId: number) => void }) {
+  const { info } = useWallet()
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [checking, setChecking] = useState(() => info.hostOpen && storedPasscode() !== null)
+  const [refused, setRefused] = useState<Exclude<PasscodeAnswer, { ok: true }> | null>(null)
+  const settle = (passcode: string, answer: PasscodeAnswer) => {
+    setChecking(false)
+    if (answer.ok) {
+      rememberPasscode(passcode)
+      setRefused(null)
+      setOpen(true)
+      return
+    }
+    // A passcode kept from before that no longer works is forgotten, not shown as a typo.
+    if (answer.reason !== 'unreachable') rememberPasscode(null)
+    setRefused(answer)
+  }
+  const attempt = async (passcode: string) => {
+    setChecking(true)
+    settle(passcode, await checkPasscode(passcode))
+  }
+  // A passcode kept by this tab is tried once, when the screen opens.
+  const hostOpen = info.hostOpen
+  useEffect(() => {
+    const kept = storedPasscode()
+    if (!hostOpen || kept === null) return
+    let current = true
+    void checkPasscode(kept).then((answer) => {
+      if (current) settle(kept, answer)
+    })
+    return () => {
+      current = false
+    }
+  }, [hostOpen])
+
+  if (open) return <HostScreen {...props} />
+  if (!info.hostOpen || refused?.reason === 'off') {
+    return (
+      <p className="warn panel" data-testid="host-closed">
+        หน้า host ปิดอยู่: server ยังไม่ได้ตั้ง HOST_PASSCODE ใน .env · ผู้เล่นยังสแกน QR และเล่นได้ตามปกติ
+      </p>
+    )
+  }
+  return (
+    <form
+      className="panel host-gate"
+      data-testid="host-gate"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (typed.trim() && !checking) void attempt(typed)
+      }}
+    >
+      <label className="eyebrow" htmlFor="host-passcode">
+        หน้านี้สำหรับผู้จัด · ใส่รหัส host
+      </label>
+      <div className="host-forge-row">
+        <input id="host-passcode" data-testid="host-passcode" type="password" autoComplete="off" autoFocus value={typed} onChange={(event) => setTyped(event.target.value)} disabled={checking} />
+        <button type="submit" className="btn" data-testid="host-passcode-go" disabled={checking || !typed.trim()}>
+          {checking ? 'กำลังตรวจ…' : 'เข้า'}
+        </button>
+      </div>
+      {refused && (
+        <p className="warn" role="alert" data-testid="host-passcode-error" data-reason={refused.reason}>
+          {refused.message}
+        </p>
+      )}
+      <p className="hint">ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล้วเล่นได้เลย</p>
+    </form>
+  )
+}
+
+function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (levelId: number) => void }) {
   const { config, info } = useWallet()
   const [level, setLevel] = useState<LevelState | null | undefined>(undefined)
   const [relayer, setRelayer] = useState<RelayerStatus | null>(null)
