@@ -40,8 +40,8 @@ pub struct Config {
     pub score_ttl_seconds: u64,
     /// MOCK_AI=1: songs and commentary come from built-in stand-ins, no outside API is called.
     pub mock_ai: bool,
-    /// BOSS_MODE=1: every level has a boss to fight. Off, nothing of the boss is shown and
-    /// new levels are charted exactly as before.
+    /// Every level has a boss to fight. On by default; with BOSS_MODE=0 nothing of the boss
+    /// is shown and new levels are charted exactly as before.
     pub boss_mode: bool,
     /// How long the mock pretends to spend reading the prompt.
     pub mock_ai_delay_ms: u64,
@@ -199,9 +199,10 @@ impl Config {
                 Some("1") => true,
                 Some(_) => return Err("MOCK_AI must be 0 or 1".into()),
             },
+            // On unless switched off: the boss fight is the game as it is shown on stage.
             boss_mode: match var("BOSS_MODE").as_deref() {
-                None | Some("0") => false,
-                Some("1") => true,
+                Some("0") => false,
+                None | Some("1") => true,
                 Some(_) => return Err("BOSS_MODE must be 0 or 1".into()),
             },
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,

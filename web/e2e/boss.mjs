@@ -101,14 +101,24 @@ try {
     check('notes are denser in the rage phase than in the rest of the song', insideRate > outsideRate * 1.2, `${(insideRate * 1000).toFixed(2)} /s inside, ${(outsideRate * 1000).toFixed(2)} /s outside`)
     check('the rage phase starts after the opening', section.startMs >= notes[0].tMs + 5500, `${section.startMs} vs first note ${notes[0].tMs}`)
 
+    // The song time of the first frame that shows the warning is noted inside the page, so
+    // the measurement does not depend on how long this script takes to ask.
+    await page.evaluate(() => {
+      window.__warnedAt = undefined
+      const watch = () => {
+        if (window.__beatmintBoss?.()?.rage === 'warning') window.__warnedAt = window.__beatmintSongNow()
+        else requestAnimationFrame(watch)
+      }
+      requestAnimationFrame(watch)
+    })
     await startBot(page)
     await page.waitForFunction(() => window.__beatmintSongNow() > 4000, null, { timeout: 30_000 })
     const early = await boss(page)
     check('hits take hit points off the boss', early.hp < early.maxHp && early.damage > 0, JSON.stringify(early))
     await shot('play')
 
-    await page.waitForFunction(() => window.__beatmintBoss()?.rage === 'warning', null, { timeout: 60_000 })
-    const warnedAt = await songNow(page)
+    await page.waitForFunction(() => window.__warnedAt !== undefined, null, { timeout: 60_000 })
+    const warnedAt = await page.evaluate(() => window.__warnedAt)
     check('the warning comes 1 to 2 seconds before the rage phase', section.startMs - warnedAt >= 1000 && section.startMs - warnedAt <= 2000, `${Math.round(section.startMs - warnedAt)} ms ahead`)
     check('the warning is on screen', await page.locator('[data-testid=boss-warning]').isVisible())
     await shot('warning')

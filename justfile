@@ -183,7 +183,7 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     done
     echo "e2e output kept in $logs"
 
-# `just e2e` with BOSS_MODE on, plus the boss fight itself at projector and phone size (win
+# `just e2e` with boss mode on (as it is by default), plus the boss fight itself at projector and phone size (win
 # and lose, rage phase, result screen). Writes docs/screenshots/boss-*.png.
 e2e-boss:
     BOSS_MODE=1 just e2e flow.mjs mobile.mjs boss.mjs host-forge.mjs

@@ -102,7 +102,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     }
     if config.boss_mode {
-        println!("boss mode is on (BOSS_MODE=1)");
+        println!("boss mode is on (the default; BOSS_MODE=0 switches it off)");
+    } else {
+        println!("boss mode is off (BOSS_MODE=0)");
     }
     let port = config.port;
     let state = Arc::new(AppState {

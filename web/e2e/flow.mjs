@@ -202,12 +202,17 @@ try {
   // The server here has no voice (MOCK_AI), so the announcer's reply is stood in for: a line
   // with a voice that arrives in time must be played, without holding the result screen up.
   await guestPage.route('**/api/commentary', (route) => route.fulfill({ json: { text: 'จังหวะเริ่มมาแล้ว อีกรอบเดียวติดแน่', audioUrl: '/api/commentary/fair-0/audio', mock: false } }))
+  // The voice is held back until the result screen has been looked at, so the order is
+  // checked without depending on how fast this machine is.
+  let releaseVoice
+  const voiceHeld = new Promise((resolve) => (releaseVoice = resolve))
   await guestPage.route('**/api/commentary/fair-0/audio', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await voiceHeld
     await route.fulfill({ contentType: 'audio/wav', body: beep() })
   })
   const guestShown = await playRun(guestPage, hash, 3)
   check('the result is on screen before the announcer has spoken', (await guestPage.evaluate(() => document.documentElement.dataset.voice)) === undefined)
+  releaseVoice()
   await guestPage.locator('[data-testid=commentary]', { hasText: 'จังหวะเริ่มมาแล้ว' }).waitFor({ timeout: 10_000 })
   await guestPage.waitForFunction(() => document.documentElement.dataset.voice !== undefined, null, { timeout: 10_000 })
   check('the announcer\'s voice follows the text and is played', (await guestPage.evaluate(() => document.documentElement.dataset.voice)) === 'played')
