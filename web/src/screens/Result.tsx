@@ -94,7 +94,7 @@ export function Result({ title, result, offsetMs, onApplyOffset, onRetry, onHome
 
       {boss && (
         <div className={`boss-outcome ${boss.won ? 'boss-won' : 'boss-lost-fight'}`} data-testid="boss-outcome" data-won={boss.won}>
-          <BossSprite seed={boss.seed} />
+          <BossSprite seed={boss.seed} form={boss.form ?? 1} />
           <div>
             <p className="boss-verdict">{boss.own !== undefined ? (boss.won ? 'ชนะ! ทั้งปาร์ตี้ปราบบอสสำเร็จ' : 'บอสยังยืนอยู่ ชวนเพื่อนมาช่วยตีต่อ') : boss.won ? 'ชนะ! ปราบบอสสำเร็จ' : 'แพ้… เพลงจบแต่บอสยังรอด'}</p>
             {boss.line && (

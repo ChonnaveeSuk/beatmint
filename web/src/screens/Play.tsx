@@ -96,6 +96,8 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
   // Read when the run starts; a boss does not change during a run.
   const bossCast = useRef(boss)
   const bossTitle = boss ? (boss.name ?? bossName(level.hash)) : ''
+  // The form of a Boss Rush raid: a later form is drawn grown, with horns or a crown.
+  const form = boss?.rush?.form ?? 1
   const [hint, setHint] = useState(false)
   const callbacks = useRef({ onDone, onQuit })
   useEffect(() => {
@@ -237,7 +239,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         // is a change of opacity, which costs the page nothing to draw.
         if (fight && bossParts.hurt) {
           const red = document.createElement('canvas')
-          drawSprite(red, hurtSprite(bossSprite(level.hash)))
+          drawSprite(red, hurtSprite(bossSprite(level.hash, form)))
           bossParts.hurt.style.backgroundImage = `url(${red.toDataURL()})`
         }
         // The last flinch is cut short by the next, so a fast run never piles them up.
@@ -248,7 +250,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         const bossExplode = (now: number) => {
           const sprite = bossParts.sprite?.querySelector('canvas')
           if (!motion || !sprite) return
-          stage.explode(bossSprite(level.hash), sprite.getBoundingClientRect(), now)
+          stage.explode(bossSprite(level.hash, form), sprite.getBoundingClientRect(), now)
           root.current?.classList.add('boss-exploding', 'boss-gone')
           exploding = setTimeout(() => root.current?.classList.remove('boss-exploding'), EXPLOSION_MS)
         }
@@ -572,7 +574,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
       disposed = true
       cleanup()
     }
-  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.voice, auto, fighting, bossTitle])
+  }, [buffer, level, settings.travelMs, offsetMs, settings.debug, settings.preciseClock, settings.voice, auto, fighting, bossTitle, form])
 
   const stats = timingStats(allDeltas)
 
@@ -615,14 +617,19 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
       {boss && (
         <>
           <div className="boss" data-testid="boss" ref={(node) => void (bossUi.current.box = node)}>
-            <span className="boss-figure" ref={(node) => void (bossUi.current.sprite = node)}>
-              <BossSprite seed={level.hash} />
+            <span className={`boss-figure boss-figure-form-${form}`} ref={(node) => void (bossUi.current.sprite = node)}>
+              <BossSprite seed={level.hash} form={form} />
               <i className="boss-hurt" aria-hidden="true" ref={(node) => void (bossUi.current.hurt = node)} />
             </span>
             <div className="boss-info">
               <p className="boss-name">
                 <span data-testid="boss-name">{bossTitle}</span>
                 {boss.raid && <b className="boss-raid-tag">RAID</b>}
+                {boss.rush && boss.rush.tiers > 1 && (
+                  <b className="boss-tier-tag" data-testid="boss-tier">
+                    BOSS {boss.rush.tier}/{boss.rush.tiers}
+                  </b>
+                )}
                 <b className="boss-rage-tag">RAGE!</b>
                 <b className="boss-down-tag">K.O.</b>
               </p>

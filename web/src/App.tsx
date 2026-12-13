@@ -292,7 +292,14 @@ function App() {
           buffer,
           level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash },
           info: { prompt: metadata?.prompt ?? undefined, creator: run.creator, levelId: run.levelId },
-          boss: features.bossMode ? { ...castBoss(metadata?.boss, `/api/levels/${run.hash}`), raid: party ? { maxHp: party.maxHp, damage: party.damage } : undefined } : undefined,
+          // In a Boss Rush the round decides which of the boss's forms is fought.
+          boss: features.bossMode
+            ? {
+                ...castBoss(metadata?.boss, `/api/levels/${run.hash}`, party?.form ?? 1),
+                raid: party ? { maxHp: party.maxHp, damage: party.damage } : undefined,
+                rush: party ? { form: party.form, tier: party.tier, tiers: party.tiers } : undefined,
+              }
+            : undefined,
         },
         false,
         false,

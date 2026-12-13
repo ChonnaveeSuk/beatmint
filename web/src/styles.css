@@ -1368,6 +1368,86 @@ html.playing body {
   color: var(--yellow);
 }
 
+.host-raid-tier {
+  margin-left: 10px;
+  padding: 2px 8px;
+  color: var(--black);
+  background: var(--cyan);
+}
+
+/* The host closes the round from the projector screen; the server's wallet sends it. */
+.host-close {
+  margin-top: 12px;
+}
+
+.host-close .host-foot {
+  margin: 6px 0 0;
+}
+
+/* Boss Rush: the last form has fallen. Over the whole screen for about ten seconds. */
+.host-rush-done {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  z-index: 20;
+  width: min(92vw, 980px);
+  padding: clamp(18px, 3vw, 40px);
+  text-align: center;
+  color: var(--ink);
+  background: var(--panel);
+  border: 4px solid var(--yellow);
+  box-shadow:
+    10px 10px 0 var(--black),
+    0 0 0 100vmax rgb(5 3 15 / 0.6);
+  transform: translate(-50%, -50%);
+}
+
+.host-rush-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(22px, 4.4vw, 64px);
+  line-height: 1.2;
+  color: var(--yellow);
+  text-shadow: 4px 4px 0 var(--pink);
+}
+
+.host-rush-sub {
+  margin: 12px 0 20px;
+  font-size: clamp(16px, 2vw, 30px);
+}
+
+.host-rush-done ol {
+  margin: 8px auto 0;
+  padding: 0;
+  max-width: 640px;
+  list-style: none;
+}
+
+.host-rush-done li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0;
+  font-size: clamp(16px, 2vw, 30px);
+}
+
+.host-rush-done li b {
+  margin-left: auto;
+  color: var(--yellow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .host-rush-done {
+    animation: host-rush-in 0.4s ease-out;
+  }
+}
+
+@keyframes host-rush-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+}
+
 @media (max-width: 760px) {
   .host-raid {
     grid-template-columns: 84px minmax(0, 1fr);
@@ -2466,6 +2546,33 @@ html.playing body {
   font-size: 0.7em;
   color: var(--black);
   background: var(--yellow);
+}
+
+/* Boss Rush: where this form is in the rush, "BOSS 2/3". */
+.boss-tier-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 0.7em;
+  color: var(--black);
+  background: var(--cyan);
+}
+
+/* A later form is drawn grown (on a larger grid) and shown larger: `scale`, not `transform`,
+   so it adds to the flinch, the bob and the fall instead of replacing them. On the play
+   screen the figure is scaled, so the red flash over it is too. */
+.boss-sprite.boss-form-2,
+.boss-figure-form-2 {
+  scale: 1.12;
+}
+
+.boss-sprite.boss-form-3,
+.boss-figure-form-3 {
+  scale: 1.25;
+  transform-origin: 50% 70%;
+}
+
+.boss-figure .boss-sprite {
+  scale: none;
 }
 
 /* What the boss says, under its bar. It never takes a tap from the lanes. */

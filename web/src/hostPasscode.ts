@@ -69,3 +69,18 @@ export async function mintOnServer(hash: string): Promise<number> {
   if (!response.ok || typeof body?.levelId !== 'number') throw new Error(body?.message ?? `HTTP ${response.status}`)
   return body.levelId
 }
+
+/**
+ * Asks the server to close the round of a level it owns (one minted from the host screen),
+ * with its own key: the next form of the boss comes in. Returns the new round on chain.
+ */
+export async function closeRoundOnServer(levelId: number): Promise<{ round: number | null; txHash: string }> {
+  const response = await fetch('/api/host/close-round', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...hostHeaders() },
+    body: JSON.stringify({ levelId }),
+  })
+  const body = (await response.json().catch(() => null)) as { round?: number | null; txHash?: string; message?: string } | null
+  if (!response.ok || typeof body?.txHash !== 'string') throw new Error(body?.message ?? `HTTP ${response.status}`)
+  return { round: typeof body.round === 'number' ? body.round : null, txHash: body.txHash }
+}
