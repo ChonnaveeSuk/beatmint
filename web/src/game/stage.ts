@@ -54,25 +54,14 @@ const MISSED = 2
 
 /** Outlines around a receptor at once, at most (a hit draws one for 300 ms); the oldest is reused. */
 const BURST_POOL = 8
-/** The ring texture's radius: a ring of radius r is this sprite at scale r / RING_RADIUS. */
-const RING_RADIUS = 52
-
-/** A white ring with a soft glow, drawn once and tinted per hit. */
-function ringTexture(): Texture {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 128
-  const context = canvas.getContext('2d')
-  if (context) {
-    context.strokeStyle = '#ffffff'
-    context.shadowColor = '#ffffff'
-    context.shadowBlur = 8
-    context.lineWidth = 7
-    context.beginPath()
-    context.arc(64, 64, RING_RADIUS, 0, Math.PI * 2)
-    context.stroke()
-  }
-  return Texture.from(canvas)
-}
+/** Each lane's own colour over the background, at rest: even lanes a little stronger. */
+const LANE_REST = [0.07, 0.045]
+/**
+ * Each lane's colour is drawn this strong and its Graphics' alpha brings it down to what the
+ * moment needs: the rest, or brighter when the lane flashes. The flash then costs no pixel
+ * that is not drawn anyway (a sprite over the lane did, and slowed phones down).
+ */
+const LANE_FILL_DRAWN = 0.45
 
 /**
  * A soft bar of light, clear at both sides and bright in the middle; stretched and tinted.
@@ -148,14 +137,17 @@ export class Stage {
   private judgedGrade = 0
   private judgedAt = -1e9
   // A hit: the receptor squashes and springs back, a ring flies out of it, the lane flashes
-  // and the grade word pops. All made with the stage.
+  // and the grade word pops. All made with the stage; the rings are fixed slots, drawn as
+  // strokes with the bursts.
   private readonly receptors: Container[] = []
   private readonly receptorFill: Graphics[] = []
   private readonly receptorLine: Graphics[] = []
   private readonly hitAt = new Float64Array(4).fill(-1e9)
-  private readonly laneFlashes: Sprite[] = []
-  private readonly rings: Sprite[] = []
+  private readonly laneFills: Graphics[] = []
+  private readonly laneFillShown = new Float32Array(4).fill(-1)
   private readonly ringAt = new Float64Array(RING_POOL).fill(-1e9)
+  private readonly ringLane = new Uint8Array(RING_POOL)
+  private readonly ringGrade = new Uint8Array(RING_POOL)
   private readonly ringPoint = new Float32Array(2)
   private nextRing = 0
   private readonly gradeText: Text
@@ -264,11 +256,7 @@ export class Stage {
     })
 
     for (let lane = 0; lane < 4; lane++) {
-      const flash = new Sprite(Texture.WHITE)
-      flash.tint = LANE_COLORS[lane]
-      flash.blendMode = 'add'
-      flash.alpha = 0
-      this.laneFlashes.push(flash)
+      this.laneFills.push(new Graphics())
       const receptor = new Container()
       const fill = new Graphics()
       fill.alpha = 0
@@ -317,16 +305,8 @@ export class Stage {
     // Pivot at the bottom of the picture (two empty rows under its feet), so it sways on them.
     this.minty.anchor.set(0.5, 1)
     this.minty.visible = false
-    const ring = ringTexture()
-    for (let i = 0; i < RING_POOL; i++) {
-      const sprite = new Sprite(ring)
-      sprite.anchor.set(0.5)
-      sprite.blendMode = 'add'
-      sprite.visible = false
-      this.rings.push(sprite)
-    }
 
-    app.stage.addChild(this.spectrum, this.feverBg, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, ...this.laneDarks, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, this.feverBg, ...this.laneFills, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.minty, ...this.missEdges)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
@@ -381,8 +361,8 @@ export class Stage {
     const ring = this.nextRing
     this.nextRing = (ring + 1) % RING_POOL
     this.ringAt[ring] = nowMs
-    this.rings[ring].position.set(this.laneCentre(lane), this.hitY)
-    this.rings[ring].tint = GRADE_COLORS[grade]
+    this.ringLane[ring] = lane
+    this.ringGrade[ring] = grade
     this.juice.spark(this.laneCentre(lane), this.hitY, grade, LANE_COLORS[lane], nowMs, this.unit)
     // A PERFECT makes Minty jump; one already in the air lands first unless it is coming down.
     if (grade === 0 && nowMs - this.mintyCues.jumpAt > 200) this.mintyCues.jumpAt = nowMs
@@ -463,14 +443,13 @@ export class Stage {
     const g = this.background.clear()
     for (let lane = 0; lane < 4; lane++) {
       const x = left + lane * laneWidth
-      g.rect(x, 0, laneWidth, height).fill({ color: LANE_COLORS[lane], alpha: lane % 2 ? 0.045 : 0.07 })
+      this.laneFills[lane].clear().rect(x, 0, laneWidth, height).fill({ color: LANE_COLORS[lane], alpha: LANE_FILL_DRAWN })
+      this.laneFillShown[lane] = -1
       // The receptor is drawn around its own centre, so it squashes in place.
       const half = laneWidth / 2 - 6
       this.receptors[lane].position.set(x + laneWidth / 2, hitY)
       this.receptorLine[lane].clear().roundRect(-half, -bar, half * 2, bar * 2, 8 * unit).stroke({ width: 3 * unit, color: LANE_COLORS[lane], alpha: 0.9 })
       this.receptorFill[lane].clear().roundRect(-half, -bar, half * 2, bar * 2, 8 * unit).fill({ color: LANE_COLORS[lane], alpha: 0.85 })
-      this.laneFlashes[lane].position.set(x, 0)
-      this.laneFlashes[lane].setSize(laneWidth, hitY + bar)
       this.keyLabels[lane].position.set(x + laneWidth / 2, hitY + 44 * unit)
       this.keyLabels[lane].style.fontSize = 16 * unit
       const guide = this.guideLabels[lane]
@@ -571,9 +550,9 @@ export class Stage {
       const squash = receptorSquash(sinceHit, motion)
       // As tall as it is squashed, a little wider: it keeps its volume.
       this.receptors[lane].scale.set(1 + (1 - squash) * 0.5, squash)
-      const flash = laneFlash(sinceHit, motion)
-      this.laneFlashes[lane].alpha = flash
-      this.laneFlashes[lane].visible = flash > 0
+      // The lane's own colour, brighter for a moment after a hit.
+      const fill = (LANE_REST[lane % 2] + laneFlash(sinceHit, motion)) / LANE_FILL_DRAWN
+      if (fill !== this.laneFillShown[lane]) this.laneFills[lane].alpha = this.laneFillShown[lane] = fill
     }
     for (let burst = 0; burst < BURST_POOL; burst++) {
       const age = nowMs - this.burstAt[burst]
@@ -587,22 +566,22 @@ export class Stage {
         alpha: 1 - progress,
       })
     }
+    // Rings from the receptors' centres: a bright line in a faint wider one, so only the
+    // ring's own pixels are drawn.
+    const ring = this.ringPoint
+    for (let i = 0; i < RING_POOL; i++) {
+      if (!ringAt(nowMs - this.ringAt[i], motion, ring)) continue
+      const x = this.laneCentre(this.ringLane[i])
+      const radius = ring[0] * laneWidth
+      const color = GRADE_COLORS[this.ringGrade[i]]
+      fx.circle(x, hitY, radius).stroke({ width: 10 * unit, color, alpha: ring[1] * 0.3 })
+      fx.circle(x, hitY, radius).stroke({ width: 3.5 * unit, color, alpha: ring[1] })
+    }
     this.drawBeat(nowMs)
     this.drawCombo(nowMs, combo)
     this.drawMiss(nowMs)
     this.drawMinty(nowMs)
 
-    const ring = this.ringPoint
-    for (let i = 0; i < RING_POOL; i++) {
-      const sprite = this.rings[i]
-      if (!ringAt(nowMs - this.ringAt[i], motion, ring)) {
-        if (sprite.visible) sprite.visible = false
-        continue
-      }
-      sprite.visible = true
-      sprite.scale.set((ring[0] * laneWidth) / RING_RADIUS)
-      sprite.alpha = ring[1]
-    }
 
     this.juice.render(nowMs, unit)
 
@@ -835,6 +814,7 @@ export class Stage {
     fever: boolean
     glow: number
     beat: number
+    beatNumber: number
     missRed: number
     minty: { visible: boolean; pose: MintyPose; left: number; right: number; top: number; bottom: number }
     field: { left: number; right: number; receptorsBottom: number; width: number; height: number }
@@ -855,6 +835,7 @@ export class Stage {
       fever: this.inFever,
       glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0,
       beat: this.beatShown,
+      beatNumber: this.beat[1],
       missRed: this.missEdges[0].visible ? this.missEdges[0].alpha : 0,
     }
   }
