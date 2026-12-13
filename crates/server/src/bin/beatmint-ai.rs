@@ -624,6 +624,14 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
     std::fs::create_dir_all(out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
     println!("prompt: {prompt}");
     println!("language model: {}", providers.llm_order());
+    let usage_before = providers.eleven_usage().await;
+    match &usage_before {
+        Ok(usage) => println!(
+            "ElevenLabs usage counter before: {} of {}",
+            usage.character_count, usage.character_limit
+        ),
+        Err(e) => println!("ElevenLabs usage counter could not be read ({e})"),
+    }
     let whole = Instant::now();
     let mut rows: Vec<(&str, f64, String)> = Vec::new();
     let mut report = json!({ "prompt": prompt });
@@ -809,6 +817,65 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
         println!("    skipped (ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are needed)");
         rows.push(("Voices", 0.0, "skipped · no voice id".into()));
     }
+    let level_ready = seconds(whole);
+
+    // ---- 5: the later forms' eight lines. On the server the level is played before these:
+    // they are made in the background, behind everything else at the gate.
+    println!(
+        "5/5 ElevenLabs speech voices the later forms' eight lines (in the background on the server)"
+    );
+    let started = Instant::now();
+    if providers.can_speak() {
+        let mut jobs = tokio::task::JoinSet::new();
+        for form in 2..=boss::FORMS {
+            for line in boss::Line::ALL {
+                let providers = providers.clone();
+                let text = made_boss.form(form).line(line).to_string();
+                jobs.spawn(async move {
+                    let started = Instant::now();
+                    let audio = providers.speak(&text, Priority::Later).await;
+                    (form, line, text, audio, seconds(started))
+                });
+            }
+        }
+        let (mut characters, mut made, mut failures) = (0, 0, Vec::new());
+        while let Some(joined) = jobs.join_next().await {
+            let (form, line, text, audio, took) = joined.map_err(|e| e.to_string())?;
+            let file = boss::voice_file(form, line);
+            match audio {
+                Ok(audio) => {
+                    let path = out.join(&file);
+                    write(&path, &audio)?;
+                    println!("    {file:<18} {took} s · {} kB", audio.len() / 1000);
+                    characters += text.chars().count();
+                    made += 1;
+                    if let Some(each) = made_boss.form_mut(form) {
+                        each.voiced.push(line);
+                    }
+                }
+                Err(e) => {
+                    println!("    {file:<18} FAILED after {took} s: {e}");
+                    failures.push(format!("{file}: {e}"));
+                }
+            }
+        }
+        let result = if failures.is_empty() {
+            format!("ok · {made} lines · {characters} characters")
+        } else {
+            format!("FAILED · {made} of 8 voiced · {}", failures.join(" · "))
+        };
+        rows.push(("Later", seconds(started), result));
+    } else {
+        println!("    skipped (ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are needed)");
+        rows.push(("Later", 0.0, "skipped · no voice id".into()));
+    }
+    let usage_after = providers.eleven_usage().await;
+    let used = match (&usage_before, &usage_after) {
+        (Ok(before), Ok(after)) => {
+            Some(after.character_count.saturating_sub(before.character_count))
+        }
+        _ => None,
+    };
 
     report["plan"] = json!(plan);
     report["boss"] = json!(made_boss);
@@ -819,6 +886,13 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
             .collect::<Vec<_>>()
     );
     report["totalSeconds"] = json!(seconds(whole));
+    report["levelReadySeconds"] = json!(level_ready);
+    report["elevenUsage"] = json!({
+        "before": usage_before.as_ref().ok().map(|u| u.character_count),
+        "after": usage_after.as_ref().ok().map(|u| u.character_count),
+        "limit": usage_after.as_ref().ok().map(|u| u.character_limit),
+        "used": used,
+    });
     write(
         &out.join("boss.json"),
         &serde_json::to_vec_pretty(&made_boss).unwrap(),
@@ -833,10 +907,20 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
         println!("  {step:<7} {took:>5.1} s  {result}");
     }
     println!(
-        "  {:<7} {:>5.1} s  from prompt to a boss level ready to play",
+        "  {:<7} {:>5.1} s  from prompt to a boss level ready to play (steps 1-4)",
+        "READY", level_ready
+    );
+    println!(
+        "  {:<7} {:>5.1} s  with the later forms' voices too",
         "TOTAL",
         seconds(whole)
     );
+    match used {
+        Some(used) => {
+            println!("  ElevenLabs usage counter (character_count) went up by {used} in this run")
+        }
+        None => println!("  ElevenLabs usage counter could not be read before and after"),
+    }
     println!(
         "  (on the server the boss is made while the song is composed, so the wait is shorter)"
     );
@@ -1361,6 +1445,16 @@ async fn main() -> ExitCode {
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
         }
+        Some("credits") => match providers.eleven_usage().await {
+            Ok(usage) => {
+                println!(
+                    "ElevenLabs usage counter (character_count): {} of {} this billing period",
+                    usage.character_count, usage.character_limit
+                );
+                Ok(())
+            }
+            Err(e) => Err(e),
+        },
         Some("gemini-timing") => {
             let text = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
             let efforts: Vec<String> = text("--efforts").unwrap_or_else(|| "default,low".into()).split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect();
@@ -1384,7 +1478,7 @@ async fn main() -> ExitCode {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force | --rechart] [--out dir] | commentary [--force] [--data dir] | sfx [--force | --reprocess] [--out dir] [--raw dir]".into()),
+        _ => Err("usage: beatmint-ai check | credits | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force | --rechart] [--out dir] | commentary [--force] [--data dir] | sfx [--force | --reprocess] [--out dir] [--raw dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -533,6 +533,11 @@ ai-smoke *args:
 boss-smoke *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- boss "$@"
 
+# The ElevenLabs account's usage counter (character_count) and limit this billing period, from
+# GET /v1/user/subscription. Read it before and after a job to see what the job cost. No key is printed.
+eleven-credits:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- credits
+
 # Times Gemini alone (free; no ElevenLabs, no Claude, no chain) on the request a boss level
 # makes, once per round for each reasoning_effort. "default" sends none. 20 requests at most.
 #   just gemini-timing        just gemini-timing --efforts default,low,medium --rounds 3

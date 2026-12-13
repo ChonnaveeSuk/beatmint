@@ -705,6 +705,15 @@ fn read_boss(reply: BossReply) -> Result<(Boss, Option<String>), String> {
     Ok((boss, (!replaced.is_empty()).then(|| replaced.join(" · "))))
 }
 
+/// What `GET /v1/user/subscription` says about the account's usage this billing period.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct ElevenUsage {
+    /// "The number of characters used by the user."
+    pub character_count: u64,
+    /// "The maximum number of characters allowed in the current billing period."
+    pub character_limit: u64,
+}
+
 impl Providers {
     pub fn from_env() -> Providers {
         let (order, unknown) = Llm::order(var("LLM_ORDER").as_deref());
@@ -910,6 +919,34 @@ impl Providers {
 
     pub fn can_speak(&self) -> bool {
         self.elevenlabs_key.is_some() && self.voice_id.is_some()
+    }
+
+    /// The account's usage counter and its limit for the billing period, from ElevenLabs'
+    /// `GET /v1/user/subscription` (`character_count`, `character_limit`). Read before and
+    /// after a job to see what it cost. Not through the gate: it makes nothing.
+    pub async fn eleven_usage(&self) -> Result<ElevenUsage, String> {
+        let key = self
+            .elevenlabs_key
+            .as_ref()
+            .ok_or("ELEVENLABS_API_KEY is not set".to_string())?;
+        let response = self
+            .http
+            .get(format!("{}/v1/user/subscription", self.elevenlabs_url))
+            .header("xi-api-key", key)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| format!("ElevenLabs subscription: {}", e.without_url()))?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format!(
+                "ElevenLabs subscription: HTTP {}: {}",
+                status.as_u16(),
+                text.chars().take(200).collect::<String>()
+            ));
+        }
+        serde_json::from_str(&text).map_err(|e| format!("ElevenLabs subscription: {e}"))
     }
 
     /// Names of the environment variables that are not set. Names only, never values.
@@ -2706,6 +2743,50 @@ mod tests {
         assert!(!providers.can_plan() && providers.can_compose() && !providers.can_speak());
         let shown = format!("{providers:?}");
         assert!(!shown.contains("test-eleven") && shown.contains("ANTHROPIC_API_KEY"));
+    }
+
+    #[tokio::test]
+    async fn the_accounts_usage_is_read_from_the_subscription_with_the_key_and_nothing_else() {
+        async fn subscription(headers: HeaderMap) -> (StatusCode, String) {
+            if headers
+                .get("xi-api-key")
+                .is_some_and(|v| v == "test-eleven")
+            {
+                let body = json!({ "tier": "starter", "character_count": 12_345, "character_limit": 40_000, "next_character_count_reset_unix": 1_800_000_000 });
+                (StatusCode::OK, body.to_string())
+            } else {
+                (StatusCode::UNAUTHORIZED, "{}".into())
+            }
+        }
+        let app = Router::new().route("/v1/user/subscription", axum::routing::get(subscription));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let usage = Providers::at(&url).eleven_usage().await.unwrap();
+        assert_eq!(
+            usage,
+            ElevenUsage {
+                character_count: 12_345,
+                character_limit: 40_000
+            }
+        );
+        let mut keyless = Providers::at(&url);
+        keyless.elevenlabs_key = None;
+        assert!(
+            keyless
+                .eleven_usage()
+                .await
+                .unwrap_err()
+                .contains("ELEVENLABS_API_KEY")
+        );
+        let mut wrong = Providers::at(&url);
+        wrong.elevenlabs_key = Some("other".into());
+        let refused = wrong.eleven_usage().await.unwrap_err();
+        assert!(
+            refused.contains("401") && !refused.contains("other"),
+            "{refused}"
+        );
     }
 
     #[tokio::test]
