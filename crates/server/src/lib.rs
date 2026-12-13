@@ -507,8 +507,8 @@ async fn put_beatmap(
         .trim()
         .chars()
         .filter(|c| !c.is_control())
-        .take(MAX_TITLE_CHARS)
         .collect();
+    let title = ai::first_letters(&title, MAX_TITLE_CHARS);
     if title.is_empty() {
         return Err(bad("bad_title", "the level needs a title"));
     }
@@ -1454,12 +1454,8 @@ async fn post_commentary(
     if !state.config.mock_ai && state.providers.is_none() {
         return Err(ai_off());
     }
-    let title: String = request
-        .title
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_TITLE_CHARS)
-        .collect();
+    let title: String = request.title.chars().filter(|c| !c.is_control()).collect();
+    let title = ai::first_letters(&title, MAX_TITLE_CHARS);
     let moment = match (request.event.as_deref(), &request.summary) {
         (Some("newLeader"), _) => Moment::NewLeader,
         (None, Some(summary)) => Moment::of_run(summary.accuracy_bp, summary.miss),

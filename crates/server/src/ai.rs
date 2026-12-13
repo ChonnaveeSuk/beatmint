@@ -10,9 +10,11 @@ use crate::providers::Moment;
 use alloy_primitives::keccak256;
 use beatmint_engine::Difficulty;
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const MAX_PROMPT_CHARS: usize = 300;
-/// The longest title of a level made from a prompt. The language model is told this limit.
+/// The longest title of a level made from a prompt, in letters as a reader counts them
+/// (see [`letters`]).
 pub const MAX_PLAN_TITLE_CHARS: usize = 40;
 /// Characters and words a level's title never has: they are what a reply that has leaked
 /// its own JSON into the title looks like ("...','difficulty':'easy").
@@ -51,16 +53,29 @@ pub fn clean_prompt(raw: &str) -> Option<String> {
     (1..=MAX_PROMPT_CHARS).contains(&length).then_some(prompt)
 }
 
+/// The length of a text as a reader sees it: grapheme clusters, not `char`s. A Thai
+/// consonant with a vowel above or below it and a tone mark is one letter here, where
+/// `chars().count()` says three, which made Thai text hit every limit about a quarter
+/// too early. Every limit on a title, a name or a spoken line is counted with this.
+pub fn letters(text: &str) -> usize {
+    text.graphemes(true).count()
+}
+
+/// The first `most` letters of a text, never cutting a letter from its marks.
+pub fn first_letters(text: &str, most: usize) -> String {
+    text.graphemes(true).take(most).collect()
+}
+
 /// Why a title written by a language model cannot be used, or `None` when it can. The
 /// title goes into the level's NFT metadata, so it is checked before anything keeps it.
 pub fn title_fault(title: &str) -> Option<String> {
-    let length = title.chars().count();
+    let length = letters(title);
     if title.trim().is_empty() {
         return Some("it is empty".into());
     }
     if length > MAX_PLAN_TITLE_CHARS {
         return Some(format!(
-            "it is {length} characters long (at most {MAX_PLAN_TITLE_CHARS})"
+            "it is {length} letters long (at most {MAX_PLAN_TITLE_CHARS})"
         ));
     }
     if let Some(bad) = title
@@ -87,7 +102,7 @@ pub fn title_from_prompt(prompt: &str) -> String {
         })
         .collect();
     let words: Vec<&str> = kept.split_whitespace().collect();
-    let title: String = words.join(" ").chars().take(MAX_PLAN_TITLE_CHARS).collect();
+    let title = first_letters(&words.join(" "), MAX_PLAN_TITLE_CHARS);
     match title.trim() {
         "" => "BeatMint level".to_string(),
         title => title.to_string(),
@@ -148,7 +163,7 @@ pub fn mock_plan(prompt: &str) -> SongPlan {
     } else {
         Difficulty::Normal
     };
-    let title: String = prompt.chars().take(40).collect();
+    let title = first_letters(prompt, MAX_PLAN_TITLE_CHARS);
     SongPlan {
         id,
         title,
@@ -644,7 +659,7 @@ pub(crate) mod fallback_tests {
             ("Title Night Drive", "word \"title\""),
             ("Night\nDrive", "character '\\n'"),
             ("   ", "empty"),
-            ("ก".repeat(41).as_str(), "41 characters long"),
+            ("ก".repeat(41).as_str(), "41 letters long"),
         ] {
             let fault = title_fault(bad).unwrap_or_else(|| panic!("{bad:?} was accepted"));
             assert!(fault.contains(why), "{bad:?}: {fault}");
@@ -659,6 +674,73 @@ pub(crate) mod fallback_tests {
             assert_eq!(title_fault(good), None, "{good}");
             assert_eq!(safe_title(&format!(" {good} "), prompt), good);
         }
+    }
+
+    /// The lines `just warm-commentary` stored on 13 Dec 2026 (data/commentary), with their
+    /// length in chars and in letters. All of them fitted under the old count in chars.
+    const STORED_LINES: [(&str, usize, usize); 6] = [
+        (
+            "จังหวะเริ่มเข้าทางแล้วนะ เกือบจับได้ทั้งเพลงแล้ว มาลองอีกรอบให้มันอยู่กับเรานานกว่านี้ไหม",
+            89,
+            69,
+        ),
+        (
+            "โห ฝีมือแน่นมาก เกือบไม่พลาดโน้ตเลย ใกล้ท็อปแล้วนะ รอบหน้าไปเอาตำแหน่งนั้นกันเลย",
+            80,
+            65,
+        ),
+        (
+            "เมื่อกี้นิ้วยังไม่ทันจูนกับจังหวะเลยใช่ไหม ไม่เป็นไร รอบหน้าเราไปด้วยกันอีกที!",
+            78,
+            58,
+        ),
+        (
+            "เกือบแล้วเพื่อน จังหวะเจอบ้างหลุดบ้าง เดี๋ยวรอบหน้าจับให้อยู่ เอาอีกรอบไหม",
+            74,
+            58,
+        ),
+        ("มีแชมป์ใหม่ขึ้นอันดับหนึ่งแล้ว ใครกล้าท้าให้ทันบ้าง", 51, 36),
+        ("เพอร์เฟกต์ทั้งเพลง ตู้เกมขอคารวะเลย", 35, 29),
+    ];
+
+    #[test]
+    fn thai_is_measured_in_letters_as_read_not_in_chars() {
+        // A consonant with a vowel above or below and a tone mark is one letter.
+        for (text, chars, read_as) in [
+            ("ที่", 3, 1),
+            ("น้ำ", 3, 1),
+            ("กรุ๊ป", 5, 3),
+            ("เก่ง", 4, 3),
+            ("combo", 5, 5),
+        ] {
+            assert_eq!(
+                (text.chars().count(), letters(text)),
+                (chars, read_as),
+                "{text}"
+            );
+        }
+        for (line, chars, read_as) in STORED_LINES {
+            assert_eq!(
+                (line.chars().count(), letters(line)),
+                (chars, read_as),
+                "{line}"
+            );
+            // Whatever fitted in chars fits in letters: there are never more letters.
+            assert!(crate::boss::fits(line, &crate::boss::LINE_CHARS), "{line}");
+        }
+        // Five lines of that run were refused at 91 to 109 chars; their text was not kept.
+        // The longest stored line with a few more words is in that range: 102 chars is
+        // refused by the old count and is 81 letters, well inside the limit of 90.
+        let longer = format!("{} เอาอีกรอบเลย", STORED_LINES[0].0);
+        assert_eq!((longer.chars().count(), letters(&longer)), (102, 81));
+        assert!(crate::boss::fits(&longer, &crate::boss::LINE_CHARS));
+        // The limit is still a limit: twice the longest stored line is too long to say.
+        let twice = STORED_LINES[0].0.repeat(2);
+        assert!(!crate::boss::fits(&twice, &crate::boss::LINE_CHARS));
+        // A cut never separates a letter from its marks.
+        assert_eq!(first_letters("ที่นี่ดี", 2), "ที่นี่");
+        assert_eq!(title_fault(&"ที่".repeat(40)), None);
+        assert!(title_fault(&"ที่".repeat(41)).unwrap().contains("41 letters"));
     }
 
     #[test]
@@ -705,11 +787,7 @@ pub(crate) mod fallback_tests {
         for moment in Moment::ALL {
             for variant in 0..3 {
                 let line = canned_line(moment, variant);
-                let length = line.chars().count();
-                assert!(
-                    (4..=crate::providers::MAX_LINE_CHARS).contains(&length),
-                    "{line}"
-                );
+                assert!(crate::boss::fits(line, &crate::boss::LINE_CHARS), "{line}");
                 assert!(!line.chars().any(|c| c.is_ascii_digit()), "{line}");
                 assert!(seen.insert(line), "{line}");
             }

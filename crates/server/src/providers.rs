@@ -55,6 +55,8 @@ const GEMINI_MODEL: &str = "gemini-4-hydrogen";
 const CLAUDE_MODEL: &str = "claude-haiku-5-5";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// A spoken line longer than this would still be playing when the player has moved on.
+/// Counted in letters as a reader counts them (`ai::letters`), which for Thai is about
+/// 115 `char`s and six to seven seconds of speech.
 pub const MAX_LINE_CHARS: usize = 90;
 
 const COMMENTARY_SYSTEM: &str = "\
@@ -72,8 +74,8 @@ played badly should come away smiling and wanting another go.
 The line is reused for every result of the same kind, so it must fit all of them: do not \
 state a score, a count or any number, and do not name the song or the player.
 
-Write one line of spoken Thai, at most about fifteen words, in everyday words that sound \
-natural said aloud. No emoji, no English except words Thai gamers actually say (combo, \
+Write one line of spoken Thai, at most about fifteen words (no more than five seconds when \
+said aloud), in everyday words that sound natural said aloud. No emoji, no English except words Thai gamers actually say (combo, \
 perfect, miss), no quotation marks, no stage directions.";
 
 /// What the announcer is reacting to. Lines are made once per kind and reused, which is why
@@ -172,8 +174,8 @@ tempo from the first bar and punchy, clearly audible drums or percussion. For Th
 phin, ranat ek, khim or ching, since the music model may not know the genre names. \
 Describe sound only: no artist, band or song names, even if the player gave one; describe \
 that style in neutral words instead.
-- title: a short name for the level in the language the player wrote in, at most 40 \
-characters, no quotation marks.
+- title: a short name for the level in the language the player wrote in, two to six \
+words, no quotation marks, colons or brackets.
 - bpm: the tempo you put in the brief, a whole number from 80 to 180. Follow the player's \
 words about speed; if there are none, choose what suits the genre.
 - difficulty: hard or easy only if the player asked for it; otherwise normal.";
@@ -196,15 +198,16 @@ bluster. It is an original character: do not use or imitate the name or likeness
 existing character, artist, band or brand, even if the player named one.
 
 Return, all in Thai:
-- name: the boss's name, at most 24 characters, no quotation marks.
-- personality: one short sentence describing its character, at most 70 characters.
+- name: the boss's name, one to three words, no quotation marks.
+- personality: one short sentence describing its character, at most about ten words.
 - opening: what it says as the fight starts, a challenge.
 - half: what it says when half of its strength is gone, surprised but still cocky.
 - victory: what it says when the song ends and it still stands: it gloats kindly and \
 invites another try.
 - defeat: what it says when it is beaten: a good loser who praises the players.
 
-Each of the four lines is one line of spoken Thai, at most about fifteen words, in everyday \
+Each of the four lines is one line of spoken Thai, at most about fifteen words (no more \
+than five seconds when said aloud), in everyday \
 words that sound natural said aloud. The lines are reused for every fight, so do not state \
 a score, a count or any number, and do not name a player. No emoji, no English except words \
 Thai gamers actually say (combo, perfect, miss), no quotation marks, no stage directions.";
@@ -269,6 +272,8 @@ pub struct Providers {
     anthropic_key: Option<String>,
     /// The providers to ask, first to last (`LLM_ORDER`).
     order: Vec<Llm>,
+    /// Where a reply that was refused or partly replaced is kept for a later look.
+    debug_dir: Option<std::path::PathBuf>,
     elevenlabs_key: Option<String>,
     /// Every request to ElevenLabs waits here for a place; shared by every copy.
     eleven: Arc<Gate>,
@@ -586,7 +591,8 @@ fn level_system() -> String {
     )
 }
 
-fn read_plan(prompt: &str, plan: PlanReply) -> Result<SongPlan, String> {
+/// The plan, and what in the reply had to be replaced, if anything.
+fn read_plan(prompt: &str, plan: PlanReply) -> Result<(SongPlan, Option<String>), String> {
     let music_prompt = plan.music_prompt.trim().to_string();
     if plan.title.trim().is_empty() || music_prompt.is_empty() {
         return Err("the plan is empty".to_string());
@@ -595,8 +601,10 @@ fn read_plan(prompt: &str, plan: PlanReply) -> Result<SongPlan, String> {
     // of the reply's own JSON, is replaced by a title made from the player's prompt; it
     // used to be cut at 40 characters, which hid the fault and kept the debris.
     let tidy = plan.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title_fault =
+        ai::title_fault(&tidy).map(|fault| format!("the title was replaced: {fault}"));
     let title = ai::safe_title(&tidy, prompt);
-    Ok(SongPlan {
+    let plan = SongPlan {
         id: ai::song_id(prompt),
         title,
         difficulty: plan.difficulty,
@@ -604,7 +612,8 @@ fn read_plan(prompt: &str, plan: PlanReply) -> Result<SongPlan, String> {
         bpm: plan.bpm.clamp(60, 200) as u32,
         mock: false,
         fallback: false,
-    })
+    };
+    Ok((plan, title_fault))
 }
 
 fn read_boss(reply: BossReply) -> Result<Boss, String> {
@@ -637,6 +646,7 @@ impl Providers {
         }
         Providers {
             order,
+            debug_dir: Some("target/tmp".into()),
             gemini_key: var("GEMINI_API_KEY"),
             gemini_model: var("GEMINI_MODEL").unwrap_or_else(|| GEMINI_MODEL.into()),
             gemini_url: var("GEMINI_BASE_URL")
@@ -684,6 +694,7 @@ impl Providers {
             eleven: Gate::new(gate::DEFAULT_MAX),
             voice_id: Some("voice1".into()),
             order: Llm::DEFAULT_ORDER.to_vec(),
+            debug_dir: None,
             claude_model: CLAUDE_MODEL.into(),
             music_model: "music_v2_5".into(),
             speech_model: "eleven_v4_turbo".into(),
@@ -696,6 +707,12 @@ impl Providers {
     /// For tests: ask the language models in this order, as `LLM_ORDER` would say.
     pub fn in_order(mut self, order: &str) -> Providers {
         self.order = Llm::order(Some(order)).0;
+        self
+    }
+
+    /// For tests: keep refused replies in this folder.
+    pub fn keeping_replies_in(mut self, dir: &std::path::Path) -> Providers {
+        self.debug_dir = Some(dir.into());
         self
     }
 
@@ -971,25 +988,66 @@ impl Providers {
             .ok_or_else(|| ("the reply has no text".to_string(), Blame::Other))
     }
 
+    /// Writes a reply that was not used as it came to `target/tmp/llm-refused-<kind>.json`:
+    /// who wrote it, why it was refused or what was replaced, what was asked, and the reply
+    /// itself, untouched. One file per kind of request, the latest only. It holds the
+    /// player's prompt and the model's text, and no key or header.
+    fn keep_reply(&self, kind: &str, by: &str, why: &str, asked: &str, reply: &str) {
+        let Some(dir) = &self.debug_dir else {
+            return;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let kept = json!({ "at": at, "kind": kind, "by": by, "model": match by {
+            "Gemini" => &self.gemini_model,
+            _ => &self.claude_model,
+        }, "why": why, "asked": asked, "reply": reply });
+        let path = dir.join(format!("llm-refused-{kind}.json"));
+        let written = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, serde_json::to_vec_pretty(&kept).unwrap()));
+        match written {
+            Ok(()) => eprintln!("the reply as it came is in {}", path.display()),
+            Err(e) => eprintln!("the reply could not be kept in {}: {e}", path.display()),
+        }
+    }
+
     /// Asks the language models in order (`LLM_ORDER`: Gemini then Claude unless it says
     /// otherwise) until one gives an answer that `read` accepts. Each is asked once. `read`
     /// turns the JSON into the value and refuses what does not fit.
+    #[allow(clippy::too_many_arguments)]
     async fn ask<T>(
         &self,
+        kind: &str,
         claude_model: &str,
         system: &str,
         user: &str,
         schema: Value,
         claude_timeout: Duration,
-        read: impl Fn(&str) -> Result<T, String>,
+        read: impl Fn(&str) -> Result<(T, Option<String>), String>,
     ) -> Result<Answered<T>, String> {
         let started = Instant::now();
-        let checked = |text: String| {
-            let value: Value =
-                serde_json::from_str(&text).map_err(|e| format!("the reply is not JSON: {e}"))?;
-            fits_schema(&value, &schema)
-                .map_err(|e| format!("the reply is not the JSON asked for: {e}"))?;
-            read(&text)
+        // A reply that is refused, or used with a part of it replaced, is kept on disk as
+        // it came, so the next person to wonder why can look.
+        let checked = |by: &str, text: String| {
+            let read = || {
+                let value: Value = serde_json::from_str(&text)
+                    .map_err(|e| format!("the reply is not JSON: {e}"))?;
+                fits_schema(&value, &schema)
+                    .map_err(|e| format!("the reply is not the JSON asked for: {e}"))?;
+                read(&text)
+            };
+            match read() {
+                Ok((value, None)) => Ok(value),
+                Ok((value, Some(replaced))) => {
+                    self.keep_reply(kind, by, &replaced, user, &text);
+                    Ok(value)
+                }
+                Err(why) => {
+                    self.keep_reply(kind, by, &why, user, &text);
+                    Err(why)
+                }
+            }
         };
         let llms = self.llms();
         let mut skipped = Vec::new();
@@ -999,14 +1057,16 @@ impl Providers {
                     self.gemini_model.as_str(),
                     self.gemini_json(system, user, &schema)
                         .await
-                        .and_then(&checked)
+                        .and_then(|text| checked("Gemini", text))
                         .map_err(|e| format!("Gemini: {e}")),
                 ),
                 Llm::Claude => (
                     claude_model,
                     self.claude_json(claude_model, system, user, schema.clone(), claude_timeout)
                         .await
-                        .and_then(|text| checked(text).map_err(|e| format!("Claude: {e}"))),
+                        .and_then(|text| {
+                            checked("Claude", text).map_err(|e| format!("Claude: {e}"))
+                        }),
                 ),
             };
             match answer {
@@ -1121,6 +1181,7 @@ impl Providers {
             read_plan(prompt, plan)
         };
         self.ask(
+            "plan",
             model,
             PLAN_SYSTEM,
             prompt,
@@ -1142,7 +1203,8 @@ impl Providers {
         let read = |text: &str| read_level(prompt, text);
         let model = &self.claude_model;
         let system = level_system();
-        self.ask(model, &system, prompt, level_schema(), PLAN_TIMEOUT, read)
+        let schema = level_schema();
+        self.ask("level", model, &system, prompt, schema, PLAN_TIMEOUT, read)
             .await
     }
 
@@ -1162,7 +1224,7 @@ impl Providers {
             serde_json::from_str(&text).map_err(|e| format!("the reply is not JSON: {e}"))?;
         fits_schema(&value, &schema)
             .map_err(|e| format!("the reply is not the JSON asked for: {e}"))?;
-        read_level(prompt, &text)
+        Ok(read_level(prompt, &text)?.0)
     }
 
     /// A language model invents the boss of a level from the player's prompt and the level's
@@ -1177,10 +1239,11 @@ impl Providers {
         let read = |text: &str| {
             let reply: BossReply =
                 serde_json::from_str(text).map_err(|e| format!("the reply is not a boss: {e}"))?;
-            read_boss(reply)
+            read_boss(reply).map(|boss| (boss, None))
         };
         let model = &self.claude_model;
-        self.ask(model, BOSS_SYSTEM, &ask, boss_schema(), BOSS_TIMEOUT, read)
+        let schema = boss_schema();
+        self.ask("boss", model, BOSS_SYSTEM, &ask, schema, BOSS_TIMEOUT, read)
             .await
     }
 
@@ -1212,17 +1275,21 @@ impl Providers {
             let reply: Reply =
                 serde_json::from_str(text).map_err(|e| format!("the reply is not a line: {e}"))?;
             let line = reply.line.split_whitespace().collect::<Vec<_>>().join(" ");
-            let length = line.chars().count();
-            if !(4..=MAX_LINE_CHARS).contains(&length) || line.chars().any(|c| c.is_ascii_digit()) {
+            let length = ai::letters(&line);
+            if !crate::boss::fits(&line, &crate::boss::LINE_CHARS) {
                 return Err(format!(
-                    "the line does not fit ({length} characters, or it has a number)"
+                    "the line does not fit: {length} letters (at most {MAX_LINE_CHARS})"
                 ));
             }
-            Ok(line)
+            if line.chars().any(|c| c.is_ascii_digit()) {
+                return Err("the line does not fit: it has a number".to_string());
+            }
+            Ok((line, None))
         };
         let model = &self.claude_model;
         let answered = self
             .ask(
+                "line",
                 model,
                 COMMENTARY_SYSTEM,
                 &ask,
@@ -1350,13 +1417,18 @@ impl Providers {
     }
 }
 
-fn read_level(prompt: &str, text: &str) -> Result<LevelIdea, String> {
+fn read_level(prompt: &str, text: &str) -> Result<(LevelIdea, Option<String>), String> {
     let reply: LevelReply =
         serde_json::from_str(text).map_err(|e| format!("the reply is not a level: {e}"))?;
-    Ok(LevelIdea {
-        plan: read_plan(prompt, reply.plan)?,
-        boss: read_boss(reply.boss),
-    })
+    let (plan, title_fault) = read_plan(prompt, reply.plan)?;
+    let boss = read_boss(reply.boss);
+    let boss_fault = boss
+        .as_ref()
+        .err()
+        .map(|e| format!("the built-in boss is used: {e}"));
+    let replaced: Vec<String> = title_fault.into_iter().chain(boss_fault).collect();
+    let replaced = (!replaced.is_empty()).then(|| replaced.join(" · "));
+    Ok((LevelIdea { plan, boss }, replaced))
 }
 
 async fn audio(what: &str, response: reqwest::Response) -> Result<Vec<u8>, String> {
@@ -1526,6 +1598,11 @@ mod tests {
                     "  นิ้วเทพ\nมาเอง ไม่พลาดสักโน้ต "
                 } else if prompt.contains("under 40%") {
                     "พลาดไป 80 โน้ต"
+                } else if prompt.contains("90% accuracy or better") {
+                    // 102 chars, 81 letters: the kind of line the old count in chars refused.
+                    LONG_LINE
+                } else if prompt.contains("40 to 70%") {
+                    TOO_LONG_LINE
                 } else {
                     "จังหวะเริ่มมาแล้ว อีกรอบเดียวติดแน่"
                 };
@@ -1642,6 +1719,10 @@ mod tests {
     }
 
     const LONG: Duration = Duration::from_secs(8);
+    /// The longest line `just warm-commentary` stored on 13 Dec 2026, with a few more words.
+    const LONG_LINE: &str =
+        "จังหวะเริ่มเข้าทางแล้วนะ เกือบจับได้ทั้งเพลงแล้ว มาลองอีกรอบให้มันอยู่กับเรานานกว่านี้ไหม เอาอีกรอบเลย";
+    const TOO_LONG_LINE: &str = "จังหวะเริ่มเข้าทางแล้วนะ เกือบจับได้ทั้งเพลงแล้ว มาลองอีกรอบให้มันอยู่กับเรานานกว่านี้ไหม เอาอีกรอบเลย แล้วก็อีกรอบ แล้วก็อีกรอบนะ";
 
     #[tokio::test]
     async fn gemini_is_asked_first_and_claude_is_left_alone_when_it_answers() {
@@ -1765,6 +1846,74 @@ mod tests {
         let providers = Providers::at(&url);
         let plan = providers.plan("ลูกทุ่ง cyberpunk").await.unwrap();
         assert_eq!(plan.title, "ลูกทุ่งนีออน");
+    }
+
+    #[tokio::test]
+    async fn a_thai_line_is_measured_in_letters_and_a_refused_reply_is_kept_as_it_came() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("llm-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (url, _) = services_seen().await;
+        let providers = Providers::at(&url).keeping_replies_in(&dir);
+        // 102 chars, which the old limit of 90 chars refused; 81 letters, which fit.
+        assert_eq!(
+            (LONG_LINE.chars().count(), ai::letters(LONG_LINE)),
+            (102, 81)
+        );
+        let line = providers.commentary_line(Moment::Great, &[]).await.unwrap();
+        assert_eq!(line, LONG_LINE);
+        assert!(!dir.exists(), "a reply that is used as it came is not kept");
+
+        // Too long even in letters: refused, and the reply is on disk for a later look.
+        let error = providers
+            .commentary_line(Moment::Fair, &[])
+            .await
+            .unwrap_err();
+        let letters = ai::letters(TOO_LONG_LINE);
+        assert!(letters > MAX_LINE_CHARS);
+        assert!(
+            error.contains(&format!(
+                "the line does not fit: {letters} letters (at most 90)"
+            )),
+            "{error}"
+        );
+        let kept = std::fs::read_to_string(dir.join("llm-refused-line.json")).unwrap();
+        let kept: Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["by"], "Claude");
+        assert_eq!(kept["model"], "claude-haiku-5-5");
+        assert_eq!(kept["reply"], json!({ "line": TOO_LONG_LINE }).to_string());
+        assert!(kept["why"].as_str().unwrap().contains("letters"));
+        assert!(
+            kept["asked"]
+                .as_str()
+                .unwrap()
+                .starts_with("What happened:")
+        );
+        assert!(!kept.to_string().contains("test-anthropic"), "no key in it");
+
+        // A reply that is used with a part replaced is kept too: the title with JSON in it.
+        let gemini = Providers::at(&url)
+            .with_gemini(LONG, LONG)
+            .keeping_replies_in(&dir);
+        gemini.plan("lo-fi ฝนตก ชิลๆ อ่านหนังสือ").await.unwrap();
+        let kept = std::fs::read_to_string(dir.join("llm-refused-plan.json")).unwrap();
+        let kept: Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["by"], "Gemini");
+        assert!(
+            kept["why"]
+                .as_str()
+                .unwrap()
+                .starts_with("the title was replaced")
+        );
+        assert!(
+            kept["reply"]
+                .as_str()
+                .unwrap()
+                .contains("','difficulty':'easy")
+        );
+        assert!(!kept.to_string().contains("test-gemini"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

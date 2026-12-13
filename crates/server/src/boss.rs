@@ -4,11 +4,21 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Name length in characters.
+/// Name length. The upper limit of each range here is counted in letters as a reader
+/// counts them (`ai::letters`: a Thai consonant with its vowel and tone marks is one);
+/// the lower limit, which only keeps out junk, is still counted in `char`s. The numbers
+/// are the ones that used to be `char`s at both ends, so nothing that fitted before is
+/// refused now, and Thai text has about a quarter more room at the top. See [`fits`].
 pub const NAME_CHARS: std::ops::RangeInclusive<usize> = 2..=28;
 pub const MAX_PERSONALITY_CHARS: usize = 80;
 /// Spoken lines are as short as the announcer's.
 pub const LINE_CHARS: std::ops::RangeInclusive<usize> = 4..=crate::providers::MAX_LINE_CHARS;
+
+/// Whether a text is within a length range: at least `range.start()` `char`s and at most
+/// `range.end()` letters.
+pub fn fits(text: &str, range: &std::ops::RangeInclusive<usize>) -> bool {
+    text.chars().count() >= *range.start() && crate::ai::letters(text) <= *range.end()
+}
 
 /// The four moments a boss speaks.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -132,18 +142,18 @@ pub fn checked(
         fallback: false,
         voiced: Vec::new(),
     };
-    let length = boss.name.chars().count();
-    if !NAME_CHARS.contains(&length) {
-        return Err(format!("the name has {length} characters"));
+    let length = crate::ai::letters(&boss.name);
+    if !fits(&boss.name, &NAME_CHARS) {
+        return Err(format!("the name has {length} letters"));
     }
-    let length = boss.personality.chars().count();
-    if !(1..=MAX_PERSONALITY_CHARS).contains(&length) {
-        return Err(format!("the personality has {length} characters"));
+    let length = crate::ai::letters(&boss.personality);
+    if !fits(&boss.personality, &(1..=MAX_PERSONALITY_CHARS)) {
+        return Err(format!("the personality has {length} letters"));
     }
     for line in Line::ALL {
-        let length = boss.line(line).chars().count();
-        if !LINE_CHARS.contains(&length) {
-            return Err(format!("the {} line has {length} characters", line.slug()));
+        let length = crate::ai::letters(boss.line(line));
+        if !fits(boss.line(line), &LINE_CHARS) {
+            return Err(format!("the {} line has {length} letters", line.slug()));
         }
     }
     let everything = [
@@ -433,6 +443,16 @@ mod tests {
         assert!(checked("เจ้าบีต", "", line, line, line, line).is_err());
         assert!(checked("เจ้าบีต", "ขี้แกล้ง", line, "อ๋อ", line, line).is_err());
         assert!(checked("เจ้าบีต", "ขี้แกล้ง", line, line, &"ย".repeat(91), line).is_err());
+        // Lengths are counted in letters, not chars: a Thai letter with a vowel above and a
+        // tone mark is one. 28 such letters are 84 chars and a fine name; 29 are too many.
+        assert_eq!(crate::ai::letters("ที่"), 1);
+        assert!(checked(&"ที่".repeat(28), "ขี้แกล้ง", line, line, line, line).is_ok());
+        let long = checked(&"ที่".repeat(29), "ขี้แกล้ง", line, line, line, line);
+        assert_eq!(long.unwrap_err(), "the name has 29 letters");
+        assert!(checked("เจ้าบีต", &"ขี้".repeat(80), line, line, line, line).is_ok());
+        assert!(checked("เจ้าบีต", &"ขี้".repeat(81), line, line, line, line).is_err());
+        assert!(checked("เจ้าบีต", "ขี้แกล้ง", &"นี้".repeat(90), line, line, line).is_ok());
+        assert!(checked("เจ้าบีต", "ขี้แกล้ง", &"นี้".repeat(91), line, line, line).is_err());
         let rude = checked("เจ้าบีต", "ขี้แกล้ง", line, line, line, "ไอ้เหี้ยนี่เก่งจัง");
         assert!(rude.unwrap_err().contains("never says"));
     }
