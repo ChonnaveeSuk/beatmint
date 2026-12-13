@@ -66,10 +66,13 @@ const LANE_FILL_DRAWN = 0.45
 const BEAT_BRIGHTEN = 0.6
 /** The screen's edges are left out below this strength, between beats. */
 const EDGE_MIN_ALPHA = 0.03
-/** The three lines between the lanes, drawn this strong; their Graphics' alpha sets the moment's. */
-const INNER_LINES_DRAWN = 0.6
-/** Their strength at rest, and their colour when the combo lights them. */
-const INNER_LINES_REST = 0.12
+/**
+ * The field's lines, drawn white and full: its two outer edges (0) and the three lines
+ * between the lanes (1). Their Graphics' alpha sets the moment's strength: at rest, or lit up
+ * to `LINE_LIT` more by the combo, in the glow's colour.
+ */
+const LINE_REST = [0.55, 0.12]
+const LINE_LIT = [0.45, 0.7]
 const GLOW_COLOR = 0x9ffcff
 
 /**
@@ -168,11 +171,10 @@ export class Stage {
   private readonly beat = new Float64Array(2)
   private beatNote = 0
   private clearShown = BACKGROUND
-  /** The field's two outer edges and the three lines between its lanes: a soft light on each. */
-  private readonly edgeGlows: Sprite[] = []
-  /** The lines between the lanes, brighter and coloured while the combo glows. */
-  private readonly innerLines = new Graphics()
-  private innerLinesShown = -1
+  /** The field's outer edges and the lines between its lanes, lit by the combo (LINE_REST). */
+  private readonly fieldLines = [new Graphics(), new Graphics()]
+  private readonly fieldLinesShown = new Float32Array(2).fill(-1)
+  private glowShown = 0
   private readonly feverText: Text
   private inFever = false
   private feverAt = -1e9
@@ -292,13 +294,6 @@ export class Stage {
       sprite.visible = false
       this.screenEdges.push(sprite)
     }
-    for (let edge = 0; edge <= 4; edge++) {
-      const sprite = new Sprite(glow)
-      sprite.anchor.set(0.5, 0)
-      sprite.blendMode = 'add'
-      sprite.visible = false
-      this.edgeGlows.push(sprite)
-    }
     const glowDown = glowTexture(true)
     for (let side = 0; side < 4; side++) {
       const sprite = new Sprite(side < 2 ? glow : glowDown)
@@ -318,7 +313,7 @@ export class Stage {
     this.minty.anchor.set(0.5, 1)
     this.minty.visible = false
 
-    app.stage.addChild(this.spectrum, ...this.laneFills, this.background, this.innerLines, ...this.screenEdges, ...this.edgeGlows, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, ...this.laneFills, this.background, ...this.fieldLines, ...this.screenEdges, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.minty, ...this.missEdges)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
@@ -489,17 +484,15 @@ export class Stage {
       this.screenEdges[side].position.set(side ? width : 0, 0)
       this.screenEdges[side].setSize(edgeWidth * 2, height)
     }
-    for (let edge = 0; edge <= 4; edge++) {
-      this.edgeGlows[edge].position.set(left + edge * laneWidth, 0)
-      this.edgeGlows[edge].setSize((edge === 0 || edge === 4 ? 30 : 10) * unit, height)
-    }
     this.milestoneText.style.fontSize = 22 * unit
     for (const own of [this.scoreText, this.comboText, this.comboLabel]) own.visible = !this.wide
     this.onLayout?.({ wide: this.wide, fieldLeft: left, fieldWidth: laneWidth * 4 })
-    for (const edge of [0, 4]) g.rect(left + edge * laneWidth - 2, 0, 4, height).fill({ color: 0xffffff, alpha: 0.55 })
-    const lines = this.innerLines.clear()
-    for (let edge = 1; edge <= 3; edge++) lines.rect(left + edge * laneWidth - 1, 0, 2, height).fill({ color: 0xffffff, alpha: INNER_LINES_DRAWN })
-    this.innerLinesShown = -1
+    const [outer, inner] = this.fieldLines
+    outer.clear()
+    for (const edge of [0, 4]) outer.rect(left + edge * laneWidth - 2, 0, 4, height).fill({ color: 0xffffff })
+    inner.clear()
+    for (let edge = 1; edge <= 3; edge++) inner.rect(left + edge * laneWidth - 1, 0, 2, height).fill({ color: 0xffffff })
+    this.fieldLinesShown.fill(-1)
     g.rect(left, hitY - 1, right - left, 2).fill({ color: 0xffffff, alpha: 0.45 })
 
     this.scoreText.position.set(width / 2, 30 + this.topInset)
@@ -725,8 +718,7 @@ export class Stage {
     const sinceEnd = nowMs - this.feverEndAt
     const fading = on && sinceEnd >= 0 && sinceEnd < 200
     if (glow <= 0 && !fever && !fading) {
-      for (let edge = 0; edge <= 4; edge++) this.edgeGlows[edge].visible = false
-      this.setInnerLines(INNER_LINES_REST, 0xffffff)
+      this.setFieldLines(0, 0xffffff)
       this.setClear(BACKGROUND)
       this.feverText.alpha = 0
       return
@@ -734,13 +726,9 @@ export class Stage {
     this.beatAt(nowMs)
     const pulse = beatPulse(this.beat[0])
     const color = FEVER_COLORS[((this.beat[1] % 4) + 4) % 4]
-    for (let edge = 0; edge <= 4; edge++) {
-      const sprite = this.edgeGlows[edge]
-      sprite.visible = glow > 0
-      sprite.alpha = glow * (edge === 0 || edge === 4 ? 0.6 : 0.28) * (0.65 + 0.35 * pulse)
-      sprite.tint = fever ? color : GLOW_COLOR
-    }
-    this.setInnerLines(INNER_LINES_REST + glow * 0.4 * (0.65 + 0.35 * pulse), glow > 0 ? (fever ? color : GLOW_COLOR) : 0xffffff)
+    // The lines themselves light up, brighter on the beat: they are drawn anyway, so the
+    // glow costs no pixel (soft strips beside them did, a fifth of the frame on a phone).
+    this.setFieldLines(glow * (0.65 + 0.35 * pulse), glow > 0 ? (fever ? color : GLOW_COLOR) : 0xffffff)
     // The fever's colour, added to the background as a sprite in add blend would add it.
     this.setClear(fever ? addRgb(BACKGROUND, color, 0.07 + 0.09 * pulse) : BACKGROUND)
     const sign = this.feverText
@@ -753,10 +741,15 @@ export class Stage {
     }
   }
 
-  /** The lines between the lanes at `alpha`, in `tint`. */
-  private setInnerLines(alpha: number, tint: number): void {
-    if (alpha !== this.innerLinesShown) this.innerLines.alpha = (this.innerLinesShown = alpha) / INNER_LINES_DRAWN
-    if (tint !== this.innerLines.tint) this.innerLines.tint = tint
+  /** The field's lines lit by `lit` (0 at rest, up to 1), in `tint`. */
+  private setFieldLines(lit: number, tint: number): void {
+    this.glowShown = lit
+    for (let kind = 0; kind < 2; kind++) {
+      const lines = this.fieldLines[kind]
+      const alpha = LINE_REST[kind] + LINE_LIT[kind] * lit
+      if (alpha !== this.fieldLinesShown[kind]) lines.alpha = this.fieldLinesShown[kind] = alpha
+      if (tint !== lines.tint) lines.tint = tint
+    }
   }
 
   /** The renderer's clear colour, the background under everything. */
@@ -857,7 +850,7 @@ export class Stage {
       },
       field: { left: this.left, right: this.left + this.laneWidth * 4, receptorsBottom: this.hitY + 14 * this.unit, width: this.width, height: this.height },
       fever: this.inFever,
-      glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0,
+      glow: this.glowShown,
       beat: this.beatShown,
       beatNumber: this.beat[1],
       missRed: this.missEdges[0].visible ? this.missEdges[0].alpha : 0,
