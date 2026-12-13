@@ -283,6 +283,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           blink?.cancel()
           if (felled) {
             root.current?.classList.add('boss-down')
+            stage.cheer(now)
             bossExplode(now)
             return
           }

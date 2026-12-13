@@ -4,6 +4,7 @@ import type { Beatmap } from '../engine'
 import { Effects } from './effects'
 import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
+import { MINTY_JUMP_PX, MINTY_POSES, MINTY_SIZE, type MintyFrame, type MintyPose, mintyAt, newMintyCues, paintMinty } from './mascot'
 import { countdownDigit } from './sfx'
 
 const GRADE_COLORS = [0xffd23f, 0x35e0ff, 0x7dff5a, 0xff3d81]
@@ -89,6 +90,21 @@ function glowTexture(down = false): Texture {
   return Texture.from(canvas)
 }
 
+/** Each of Minty's poses as a texture of 16 x 16 pixels, scaled up without smoothing. */
+function mintyTextures(): Record<MintyPose, Texture> {
+  const textures = {} as Record<MintyPose, Texture>
+  for (const pose of MINTY_POSES) {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = MINTY_SIZE
+    const context = canvas.getContext('2d')
+    if (context) paintMinty(context, pose)
+    const texture = Texture.from(canvas)
+    texture.source.scaleMode = 'nearest'
+    textures[pose] = texture
+  }
+  return textures
+}
+
 /** The colours a fever cycles through, one per beat: the lanes' own. */
 const FEVER_COLORS = LANE_COLORS
 
@@ -159,6 +175,15 @@ export class Stage {
   private readonly laneDarks: Sprite[] = []
   private readonly missLaneAt = new Float64Array(4).fill(-1e9)
   private missAt = -1e9
+  // Minty, beside the lanes (or under the receptors on a narrow screen), never over a note.
+  private readonly mintyLooks = mintyTextures()
+  private readonly minty = new Sprite(Texture.EMPTY)
+  private readonly mintyCues = newMintyCues()
+  private readonly mintyFrame: MintyFrame = { pose: 'idle', dx: 0, dy: 0, rotation: 0, squash: 1 }
+  /** Where Minty's feet are and how big its pixels are; pixel 0 when there is no room for it. */
+  private mintyX = 0
+  private mintyFeet = 0
+  private mintyPixel = 0
   private comboChangedAt = -1e9
   private shakeAt = -1e9
   private shakeSize = 0
@@ -284,6 +309,10 @@ export class Stage {
       shade.visible = false
       this.laneDarks.push(shade)
     }
+    this.minty.texture = this.mintyLooks.idle
+    // Pivot at the bottom of the picture (two empty rows under its feet), so it sways on them.
+    this.minty.anchor.set(0.5, 1)
+    this.minty.visible = false
     const ring = ringTexture()
     for (let i = 0; i < RING_POOL; i++) {
       const sprite = new Sprite(ring)
@@ -294,7 +323,7 @@ export class Stage {
     }
 
     app.stage.addChild(this.spectrum, this.feverBg, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, ...this.laneDarks, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
-    app.stage.addChild(...this.missEdges)
+    app.stage.addChild(this.minty, ...this.missEdges)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
 
@@ -351,6 +380,8 @@ export class Stage {
     this.rings[ring].position.set(this.laneCentre(lane), this.hitY)
     this.rings[ring].tint = GRADE_COLORS[grade]
     this.juice.spark(this.laneCentre(lane), this.hitY, grade, LANE_COLORS[lane], nowMs, this.unit)
+    // A PERFECT makes Minty jump; one already in the air lands first unless it is coming down.
+    if (grade === 0 && nowMs - this.mintyCues.jumpAt > 200) this.mintyCues.jumpAt = nowMs
   }
 
   /** The damage a hit did to the boss rises from the receptor it was played on. */
@@ -388,6 +419,7 @@ export class Stage {
     this.judgedAt = nowMs
     this.missAt = nowMs
     this.missLaneAt[this.beatmap.notes[note].lane] = nowMs
+    this.mintyCues.missAt = nowMs
     this.shake(nowMs, 3)
   }
 
@@ -487,6 +519,7 @@ export class Stage {
     this.milestoneText.position.set(width / 2, height * 0.24 - 62)
     // Above the grade word, clear of the combo and of the boss's rage warning (34 % down).
     this.feverText.position.set(width / 2, hitY - Math.min(190 * unit, height * 0.3) - 74 * unit)
+    this.placeMinty(width, height)
   }
 
   private yAt(noteMs: number, nowMs: number): number {
@@ -553,6 +586,7 @@ export class Stage {
     this.drawBeat(nowMs)
     this.drawCombo(nowMs, combo)
     this.drawMiss(nowMs)
+    this.drawMinty(nowMs)
 
     const ring = this.ringPoint
     for (let i = 0; i < RING_POOL; i++) {
@@ -725,9 +759,89 @@ export class Stage {
     }
   }
 
+  /** The boss has fallen: Minty throws its arms up. */
+  cheer(nowMs: number): void {
+    this.mintyCues.cheerAt = nowMs
+  }
+
+  /**
+   * Where Minty stands. Beside the field when the screen leaves room there (a desktop, a
+   * projector, a phone held sideways), on the level of the receptors; on a phone held upright,
+   * in the strip under the receptors, low enough that even its highest jump stays clear of
+   * them. Nowhere at all if neither has room: it never covers a note or a receptor.
+   */
+  private placeMinty(width: number, height: number): void {
+    const { left, hitY, unit } = this
+    const bottom = hitY + 14 * unit
+    // Clear of the field's edge glow (44 px wide, half of it outside the field).
+    const gutter = left - 24 * unit
+    for (const pixel of this.wide ? [Math.max(4, Math.round(5 * unit)), 3] : [3, 2]) {
+      const size = MINTY_SIZE * pixel
+      // Its tallest moment: a jump's height and a lean, over its own height.
+      const reach = size + (MINTY_JUMP_PX + 1) * pixel
+      if (gutter >= size + 16) {
+        this.mintyPixel = pixel
+        this.mintyX = gutter - 8 - size / 2
+        this.mintyFeet = bottom
+        return
+      }
+      if (height - bottom >= reach + 16) {
+        this.mintyPixel = pixel
+        this.mintyX = width / 2
+        this.mintyFeet = height - 6
+        return
+      }
+    }
+    this.mintyPixel = 0
+  }
+
+  /** Minty this frame: its pose, and its sway, jump, shiver or dance. Full effects only. */
+  private drawMinty(nowMs: number): void {
+    const pixel = this.mintyPixel
+    const sprite = this.minty
+    if (!this.motion || pixel === 0 || nowMs < -2000) {
+      sprite.visible = false
+      return
+    }
+    this.beatAt(nowMs)
+    const cues = this.mintyCues
+    const period = this.beatmap.bpmX100 > 0 ? 6_000_000 / this.beatmap.bpmX100 : 500
+    cues.fever = this.inFever
+    cues.beat = this.beat[1]
+    cues.sinceBeatMs = this.beat[0]
+    cues.beatPhase = Math.min(1, Math.max(0, this.beat[0] / period))
+    const frame = this.mintyFrame
+    mintyAt(nowMs, cues, frame)
+    sprite.visible = true
+    sprite.texture = this.mintyLooks[frame.pose]
+    // The picture's last two rows are empty: its feet are two pixels up from its bottom.
+    sprite.position.set(this.mintyX + frame.dx * pixel, this.mintyFeet + 2 * pixel + frame.dy * pixel)
+    sprite.rotation = frame.rotation
+    sprite.scale.set(pixel * (1 + (1 - frame.squash) * 0.5), pixel * frame.squash)
+  }
+
   /** What the extra effects are showing now; for the end-to-end test. */
-  flair(): { fever: boolean; glow: number; beat: number; missRed: number } {
+  flair(): {
+    fever: boolean
+    glow: number
+    beat: number
+    missRed: number
+    minty: { visible: boolean; pose: MintyPose; left: number; right: number; top: number; bottom: number }
+    field: { left: number; right: number; receptorsBottom: number; width: number; height: number }
+  } {
+    const pixel = this.mintyPixel
+    const size = MINTY_SIZE * pixel
     return {
+      // The space Minty can take at its highest jump and widest lean, in canvas pixels.
+      minty: {
+        visible: this.minty.visible,
+        pose: this.mintyFrame.pose,
+        left: this.mintyX - size / 2 - 2 * pixel,
+        right: this.mintyX + size / 2 + 2 * pixel,
+        top: this.mintyFeet - (MINTY_SIZE - 2 + MINTY_JUMP_PX + 1) * pixel,
+        bottom: this.mintyFeet + 2 * pixel,
+      },
+      field: { left: this.left, right: this.left + this.laneWidth * 4, receptorsBottom: this.hitY + 14 * this.unit, width: this.width, height: this.height },
       fever: this.inFever,
       glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0,
       beat: this.beatShown,
