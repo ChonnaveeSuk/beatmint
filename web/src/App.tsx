@@ -335,6 +335,7 @@ function App() {
           auto={auto}
           boss={features.bossMode ? (stage.boss ?? castBoss(null, null)) : undefined}
           onSfx={(sfx) => updateSettings({ sfx })}
+          onEffects={(effects) => updateSettings({ effects })}
           onDone={(outcome) => {
             // Development builds only: the whole result, for the end-to-end tests.
             if (import.meta.env.DEV) (window as unknown as { __beatmintResult?: PlayResult }).__beatmintResult = outcome

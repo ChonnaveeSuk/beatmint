@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, clampOffset, parseSettings, resolveOffsetMs, shouldOfferCalibration } from './settings'
+import { DEFAULT_SETTINGS, clampOffset, effectsLevel, parseSettings, resolveOffsetMs, shouldOfferCalibration } from './settings'
 
 describe('parseSettings', () => {
   it('falls back to defaults for missing or broken data', () => {
@@ -8,8 +8,8 @@ describe('parseSettings', () => {
   })
 
   it('keeps valid values and clamps out-of-range ones', () => {
-    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false, sfx: true, voice: true, vibrate: true, calibrateAsked: false })
-    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false, sfx: true, voice: true, vibrate: true, calibrateAsked: false })
+    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false, sfx: true, voice: true, vibrate: true, effects: null, calibrateAsked: false })
+    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false, sfx: true, voice: true, vibrate: true, effects: null, calibrateAsked: false })
   })
 
   it('keeps the precise clock off unless it was switched on', () => {
@@ -24,6 +24,10 @@ describe('parseSettings', () => {
     expect(parseSettings('{"voice":false}').voice).toBe(false)
     expect(parseSettings('{}').vibrate).toBe(true)
     expect(parseSettings('{"vibrate":false}').vibrate).toBe(false)
+    expect(parseSettings('{}').effects).toBe(null)
+    expect(parseSettings('{"effects":"lite"}').effects).toBe('lite')
+    expect(parseSettings('{"effects":"full"}').effects).toBe('full')
+    expect(parseSettings('{"effects":"max"}').effects).toBe(null)
   })
 
   it('ignores fields of the wrong type', () => {
@@ -74,5 +78,14 @@ describe('shouldOfferCalibration', () => {
   it('remembers the answer across visits', () => {
     expect(parseSettings(JSON.stringify({ calibrateAsked: true })).calibrateAsked).toBe(true)
     expect(parseSettings(JSON.stringify({ calibrateAsked: 'yes' })).calibrateAsked).toBe(false)
+  })
+})
+
+describe('effects level', () => {
+  it('is full unless the device asks for reduced motion, until the player picks', () => {
+    expect(effectsLevel(DEFAULT_SETTINGS, false)).toBe('full')
+    expect(effectsLevel(DEFAULT_SETTINGS, true)).toBe('lite')
+    expect(effectsLevel({ ...DEFAULT_SETTINGS, effects: 'full' }, true)).toBe('full')
+    expect(effectsLevel({ ...DEFAULT_SETTINGS, effects: 'lite' }, false)).toBe('lite')
   })
 })

@@ -17,11 +17,16 @@ export interface Settings {
   voice: boolean
   /** A very short buzz on each hit, on phones that can vibrate. */
   vibrate: boolean
+  /** "ลูกเล่น: เต็ม / น้อย" in the play screen; null until the player picks, when the device's reduced-motion setting decides. */
+  effects: EffectsLevel | null
   /** True once the player has been offered calibration before a first play (taken or skipped). */
   calibrateAsked: boolean
 }
 
-export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, voice: true, vibrate: true, calibrateAsked: false }
+/** How much the play screen moves: every effect, or the light set (as with reduced motion). */
+export type EffectsLevel = 'full' | 'lite'
+
+export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, voice: true, vibrate: true, effects: null, calibrateAsked: false }
 const STORAGE_KEY = 'beatmint.settings.v1'
 
 export function clampOffset(ms: number): number {
@@ -37,6 +42,14 @@ export function resolveOffsetMs(settings: Settings, reportedLatencySeconds: numb
   if (settings.calibrated) return settings.offsetMs
   const latency = Number.isFinite(reportedLatencySeconds) ? (reportedLatencySeconds as number) : 0
   return clampOffset(Math.max(0, latency) * 1000)
+}
+
+/**
+ * The effects in play: the player's choice, or, until there is one, full unless the device
+ * asks for reduced motion.
+ */
+export function effectsLevel(settings: Settings, reducedMotion: boolean): EffectsLevel {
+  return settings.effects ?? (reducedMotion ? 'lite' : 'full')
 }
 
 /** A first-time player is offered calibration once, before their first real play. */
@@ -56,6 +69,7 @@ export function parseSettings(raw: string | null): Settings {
       sfx: saved.sfx !== false,
       voice: saved.voice !== false,
       vibrate: saved.vibrate !== false,
+      effects: saved.effects === 'full' || saved.effects === 'lite' ? saved.effects : null,
       calibrateAsked: saved.calibrateAsked === true,
       calibrated: saved.calibrated === true || (saved.calibrated === undefined && typeof saved.offsetMs === 'number' && saved.offsetMs !== 0),
     }

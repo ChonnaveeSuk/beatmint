@@ -12,7 +12,7 @@ import { GRADE_LABELS, LANE_KEYS } from '../game/lanes'
 import { Sfx, comboMilestone, comboStep, countdownDigit } from '../game/sfx'
 import { Stage } from '../game/stage'
 import { ClockStepMeter, type ClockStepStats, type DelayStats, delayStats, formatMs, timingStats } from '../game/timing'
-import type { Settings } from '../settings'
+import { type EffectsLevel, type Settings, effectsLevel } from '../settings'
 
 const KEY_LANES: Record<string, number> = { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3 }
 const LEAD_IN_MS = 2500
@@ -74,9 +74,11 @@ interface Props {
   onQuit: () => void
   /** The sound effects button: the new setting, to be remembered. The run goes on. */
   onSfx?: (on: boolean) => void
+  /** The "ลูกเล่น" button: the new level, to be remembered. The run goes on. */
+  onEffects?: (level: EffectsLevel) => void
 }
 
-export function Play({ title, info, buffer, level, settings, offsetMs, auto, boss, onDone, onQuit, onSfx }: Props) {
+export function Play({ title, info, buffer, level, settings, offsetMs, auto, boss, onDone, onQuit, onSfx, onEffects }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const progress = useRef<HTMLElement>(null)
@@ -111,6 +113,15 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
     sfxOn.current = settings.sfx
     sfxRef.current?.setEnabled(settings.sfx)
   }, [settings.sfx])
+  // Full effects or the light set, switched in the middle of a run too.
+  const [reducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const effects = effectsLevel(settings, reducedMotion)
+  const fullEffects = useRef(effects === 'full')
+  const stageRef = useRef<Stage | null>(null)
+  useEffect(() => {
+    fullEffects.current = effects === 'full'
+    stageRef.current?.setMotion(effects === 'full')
+  }, [effects])
   // The buzz on a hit, likewise.
   const vibrateOn = useRef(settings.vibrate)
   const hapticsRef = useRef<Haptics | null>(null)
@@ -134,7 +145,8 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
     let disposed = false
     let cleanup = () => {}
 
-    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    /** Full effects now; read when each effect starts, as the player may switch mid-run. */
+    const motion = () => fullEffects.current
     const touch = window.matchMedia('(pointer: coarse)').matches
     let wide = false
     const onLayout = (geometry: { wide: boolean; fieldWidth: number }) => {
@@ -142,13 +154,15 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
       root.current?.classList.toggle('play-wide', geometry.wide)
       root.current?.style.setProperty('--field', `${geometry.fieldWidth}px`)
     }
-    Stage.create(element, level.beatmap, settings.travelMs, { keyLabels: !touch, motion, touch, onLayout, topInset: fighting ? 78 : 0 })
+    Stage.create(element, level.beatmap, settings.travelMs, { keyLabels: !touch, motion: motion(), touch, onLayout, topInset: fighting ? 78 : 0 })
       .then((stage) => {
         if (disposed) {
           stage.destroy()
           return
         }
         setRenderer(stage.rendererName)
+        stageRef.current = stage
+        stage.setMotion(motion())
         const notes = level.beatmap.notes
         const judge = new LiveJudge(level.json)
         const context = audioContext()
@@ -158,7 +172,8 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         const haptics = new Haptics(vibrateOn.current)
         hapticsRef.current = haptics
         // The visualiser listens to the song only; it is never part of what is heard or judged.
-        const analyser = motion ? context.createAnalyser() : null
+        // Made even with the light set, which may be switched to full mid-run.
+        const analyser: AnalyserNode | null = context.createAnalyser()
         if (analyser) {
           analyser.fftSize = 256
           analyser.smoothingTimeConstant = 0.82
@@ -210,7 +225,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         // The boss bobs and the warning blinks as a function of the song time, like the notes.
         const pulse = { bob: -1, blink: -1 }
         const bossPulse = (now: number) => {
-          if (!fight || !motion) return
+          if (!fight || !motion()) return
           const bob = fight.defeated ? 0 : Math.floor(now / (rage === 'rage' ? 140 : 550)) & 1
           if (bob !== pulse.bob && bossParts.sprite) {
             pulse.bob = bob
@@ -259,7 +274,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         /** The boss bursts into its pixels, drawn by the stage where the sprite stood. */
         const bossExplode = (now: number) => {
           const sprite = bossParts.sprite?.querySelector('canvas')
-          if (!motion || !sprite) return
+          if (!motion() || !sprite) return
           stage.explode(bossSprite(level.hash, form), sprite.getBoundingClientRect(), now)
           root.current?.classList.add('boss-exploding', 'boss-gone')
           exploding = setTimeout(() => root.current?.classList.remove('boss-exploding'), EXPLOSION_MS)
@@ -289,18 +304,18 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           }
           // Red for the first 70 ms, then back to its own colours; it flinches with full motion.
           blink = bossParts.hurt?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: 170 })
-          if (motion) hurt = bossParts.sprite?.animate([{ transform: 'translate(4px, -3px) scale(0.84)' }, { transform: 'translate(0, 0) scale(1)' }], { duration: 170, easing: 'ease-out' })
+          if (motion()) hurt = bossParts.sprite?.animate([{ transform: 'translate(4px, -3px) scale(0.84)' }, { transform: 'translate(0, 0) scale(1)' }], { duration: 170, easing: 'ease-out' })
         }
         /** A miss is the boss's turn: the screen gives a short jolt, then the boss lunges and
          * the screen flashes red, and the combo is gone. */
         const bossAttack = (now: number, comboLost: number) => {
           if (!fight) return
-          bossParts.flash?.animate([{ opacity: motion ? 0.55 : 0.28 }, { opacity: 0 }], { duration: 280, easing: 'ease-out' })
+          bossParts.flash?.animate([{ opacity: motion() ? 0.55 : 0.28 }, { opacity: 0 }], { duration: 280, easing: 'ease-out' })
           if (comboLost >= 2 && bossParts.lost) {
             bossParts.lost.textContent = `COMBO ${comboLost} หาย!`
             bossParts.lost.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 1, transform: 'translateY(-6px)', offset: 0.7 }, { opacity: 0, transform: 'translateY(-14px)' }], { duration: 900, easing: 'ease-out' })
           }
-          if (!motion) return
+          if (!motion()) return
           // A light jolt of 140 ms (the stage's shake), the boss's lunge right behind it.
           stage.shake(now, 6)
           bossParts.box?.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(-2px)' }, { transform: 'translateX(0)' }], { duration: 140 })
@@ -471,7 +486,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
               rage = next
               if (root.current) root.current.dataset.rage = next
               if (next === 'warning') sfx.play('boss-rage')
-              if (next === 'rage' && motion) stage.shake(now, 7)
+              if (next === 'rage' && motion()) stage.shake(now, 7)
             }
             bossPulse(now)
           }
@@ -480,7 +495,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             if (digit !== null && lastDigit !== 0) sfx.countdown(digit)
             lastDigit = digit
           }
-          if (wide && analyser && bins) {
+          if (wide && analyser && bins && motion()) {
             analyser.getByteFrequencyData(bins)
             stage.setSpectrum(bins)
           }
@@ -492,7 +507,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             if (combo !== shown.combo && panel.combo) {
               panel.combo.textContent = String((shown.combo = combo))
               // Restart the pop on every new combo value; every tenth jumps higher.
-              if (motion && combo > 0) panel.combo.animate([{ transform: `scale(${panelJump ? 1.5 : 1.18})` }, { transform: 'scale(1)' }], { duration: panelJump ? 260 : 110, easing: 'ease-out' })
+              if (motion() && combo > 0) panel.combo.animate([{ transform: `scale(${panelJump ? 1.5 : 1.18})` }, { transform: 'scale(1)' }], { duration: panelJump ? 260 : 110, easing: 'ease-out' })
             }
             panelJump = false
           }
@@ -529,7 +544,8 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           hooks.__beatmintJuice = () => ({
             sfxLatency,
             sfxOn: sfx.isEnabled,
-            motion,
+            motion: motion(),
+            effects: fullEffects.current ? 'full' : 'lite',
             live: stage.liveEffects(songNow(performance.now())),
             flair: stage.flair(),
             score: judge.score,
@@ -576,6 +592,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           document.documentElement.classList.remove('playing')
           // Never leave the shared context suspended for the next screen.
           if (guard.paused) void context.resume()
+          if (stageRef.current === stage) stageRef.current = null
           stage.destroy()
           sfx.dispose()
           if (sfxRef.current === sfx) sfxRef.current = null
@@ -621,6 +638,21 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           }}
         >
           {settings.sfx ? '🔊' : '🔇'}
+        </button>
+        <button
+          type="button"
+          className="play-fx"
+          aria-pressed={effects === 'full'}
+          title={effects === 'full' ? 'ลูกเล่นเต็ม: กดเพื่อลดเหลือน้อย' : 'ลูกเล่นน้อย: กดเพื่อเปิดเต็ม'}
+          data-testid="fx-toggle"
+          // Never keep focus, as with the sound button.
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            onEffects?.(effects === 'full' ? 'lite' : 'full')
+            event.currentTarget.blur()
+          }}
+        >
+          <span>ลูกเล่น: {effects === 'full' ? 'เต็ม' : 'น้อย'}</span>
         </button>
         <button type="button" className="play-quit" aria-label="ออกจากเกม" onClick={onQuit}>
           ✕

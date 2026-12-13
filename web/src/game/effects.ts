@@ -200,7 +200,7 @@ export class Effects {
   private readonly pixelSprites: Sprite[] = []
   private readonly numbers = new Map<number, FloatingNumber[]>()
   private readonly nextNumber = new Map<number, number>()
-  private readonly motion: boolean
+  private motion: boolean
   private readonly random = seeded(2024)
   private readonly point = new Float32Array(4)
   private pixelsLiveUntil = -Infinity
@@ -236,6 +236,11 @@ export class Effects {
       this.numbers.set(value, pool)
       this.nextNumber.set(value, 0)
     }
+  }
+
+  /** Full motion or the light set, from the next spark on. */
+  setMotion(on: boolean): void {
+    this.motion = on
   }
 
   /** Sparks bursting up and out of a receptor centred at (x, y), in `color`, sized by `grade`. */

@@ -35,7 +35,11 @@ export interface StageGeometry {
 export interface StageOptions {
   /** Print D F J K under the lanes; pointless on a touch screen. */
   keyLabels: boolean
-  /** False when the player asked for reduced motion: no shake, no zooming text, no spectrum. */
+  /**
+   * Full effects ("ลูกเล่น: เต็ม"); false for the light set ("น้อย", the default with reduced
+   * motion): no shake, no zooming text, no spectrum, no combo lights, beat, red edges or Minty,
+   * and a lighter hit. Can change mid-song with `setMotion`.
+   */
   motion: boolean
   /** Touch screen: the lane guide says "tap" instead of naming keys. */
   touch: boolean
@@ -192,7 +196,7 @@ export class Stage {
   private comboPopAt = -1e9
   private readonly juice: Effects
   private readonly milestoneText: Text
-  private readonly motion: boolean
+  private motion: boolean
   private lastCombo = 0
 
   private width = 0
@@ -757,6 +761,12 @@ export class Stage {
     } else {
       sign.alpha = fading ? 1 - sinceEnd / 200 : 0
     }
+  }
+
+  /** Switches between full effects and the light set, from the next frame; the song goes on. */
+  setMotion(on: boolean): void {
+    this.motion = on
+    this.juice.setMotion(on)
   }
 
   /** The boss has fallen: Minty throws its arms up. */
