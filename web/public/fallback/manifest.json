@@ -1,3 +1,43 @@
 {
-  "levels": []
+  "levels": [
+    {
+      "askedBpm": 128,
+      "audio": "luktung-cyberpunk.mp3",
+      "bpm": 128.0,
+      "difficulty": "normal",
+      "musicPrompt": "Instrumental fusion of Thai luk thung country and cyberpunk electronic music. Lead melody on khaen and phin plucked with a bright neon synth pad layered underneath. Heavy punchy drums: booming four-on-the-floor kick, tight snare on beats two and four, driving hi-hats and a sharp clap. Dark, energetic, futuristic night-city mood. Steady tempo at 128 BPM from the first bar, clearly audible percussion throughout, no vocals.",
+      "notes": 176,
+      "prompt": "ลูกทุ่ง cyberpunk กลองหนัก ซินธ์นีออน",
+      "title": "ลูกทุ่งนีออนไซเบอร์ปังก์"
+    },
+    {
+      "askedBpm": 84,
+      "audio": "lofi-rain.mp3",
+      "bpm": 84.0,
+      "difficulty": "easy",
+      "musicPrompt": "Instrumental lo-fi hip hop, relaxed rainy-afternoon study mood, steady 84 BPM from the first bar. Punchy but soft boom-bap drums with crisp snare and clear hi-hats, warm dusty Rhodes electric piano chords, mellow upright bass, subtle vinyl crackle and gentle rain texture in the background. Calm, cozy, focused feel with clearly audible percussion throughout.",
+      "notes": 56,
+      "prompt": "lo-fi ฝนตก ชิลๆ อ่านหนังสือ",
+      "title": "lo-fi ฝนตก ชิลๆ อ่านหนังสือ"
+    },
+    {
+      "askedBpm": 128,
+      "audio": "edm-fast.mp3",
+      "bpm": 128.0,
+      "difficulty": "normal",
+      "musicPrompt": "Instrumental festival EDM, energetic and euphoric, steady 128 BPM from the first bar. Punchy four-on-the-floor kick drum, crisp claps on beats two and four, driving hi-hats, bright supersaw lead synth, rolling bassline, big build-ups and an anthemic drop. Clearly audible percussion throughout, no vocals.",
+      "notes": 176,
+      "prompt": "EDM เร็ว มันส์ แบบเทศกาลดนตรี",
+      "title": "EDM เทศกาลมันส์"
+    },
+    {
+      "audio": "thai-trap.mp3",
+      "bpm": 132.0,
+      "difficulty": "normal",
+      "musicPrompt": "Instrumental fusion of Thai classical and modern trap. Lead melody on ranat ek xylophone playing fast, ornamented Thai classical phrases, layered with a deep booming 808 sub bass and crisp trap hi-hats, snappy snare and punchy kick drums. Steady tempo from the first bar, clearly audible percussion throughout, energetic and playful mood, no vocals.",
+      "notes": 174,
+      "prompt": "ดนตรีไทยเดิม ระนาดเอก ผสม trap เบส 808",
+      "title": "ระนาดเอก trap 808 ฟิวชั่น"
+    }
+  ]
 }
