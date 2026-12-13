@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js
 import type { BossSprite } from '../boss'
 import type { Beatmap } from '../engine'
 import { Effects } from './effects'
-import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GRADE_SIZE, RING_POOL, addRgb, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 import { MINTY_JUMP_PX, MINTY_POSES, MINTY_SIZE, type MintyFrame, type MintyPose, mintyAt, newMintyCues, paintMinty } from './mascot'
 import { countdownDigit } from './sfx'
@@ -62,6 +62,11 @@ const LANE_REST = [0.07, 0.045]
  * that is not drawn anyway (a sprite over the lane did, and slowed phones down).
  */
 const LANE_FILL_DRAWN = 0.45
+/** The three lines between the lanes, drawn this strong; their Graphics' alpha sets the moment's. */
+const INNER_LINES_DRAWN = 0.6
+/** Their strength at rest, and their colour when the combo lights them. */
+const INNER_LINES_REST = 0.12
+const GLOW_COLOR = 0x9ffcff
 
 /**
  * A soft bar of light, clear at both sides and bright in the middle; stretched and tinted.
@@ -152,12 +157,16 @@ export class Stage {
   private nextRing = 0
   private readonly gradeText: Text
   // The combo: the lanes' edges glow from 20 in a row; from 50, FEVER! and a background that
-  // changes colour on every beat, until the next miss.
+  // changes colour on every beat, until the next miss. The background is the renderer's own
+  // clear colour, so the fever fills no extra pixel.
   private readonly beat = new Float64Array(2)
   private beatNote = 0
-  private readonly feverBg = new Sprite(Texture.WHITE)
-  /** The field's two outer edges and the three lines between its lanes. */
+  private clearShown = BACKGROUND
+  /** The field's two outer edges and the three lines between its lanes: a soft light on each. */
   private readonly edgeGlows: Sprite[] = []
+  /** The lines between the lanes, brighter and coloured while the combo glows. */
+  private readonly innerLines = new Graphics()
+  private innerLinesShown = -1
   private readonly feverText: Text
   private inFever = false
   private feverAt = -1e9
@@ -266,7 +275,6 @@ export class Stage {
       this.receptorFill.push(fill)
       this.receptorLine.push(line)
     }
-    this.feverBg.visible = false
     const glow = glowTexture()
     this.beatBg.tint = 0xb9b0e6
     this.beatBg.blendMode = 'add'
@@ -306,7 +314,7 @@ export class Stage {
     this.minty.anchor.set(0.5, 1)
     this.minty.visible = false
 
-    app.stage.addChild(this.spectrum, this.feverBg, ...this.laneFills, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, ...this.laneFills, this.background, this.innerLines, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.minty, ...this.missEdges)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
@@ -459,8 +467,6 @@ export class Stage {
     this.judgeText.style.fontSize = 26 * unit
     this.gradeText.style.fontSize = 32 * unit
     this.feverText.style.fontSize = 30 * unit
-    this.feverBg.position.set(0, 0)
-    this.feverBg.setSize(width, height)
     this.beatBg.position.set(left, 0)
     this.beatBg.setSize(laneWidth * 4, hitY + bar)
     const edgeWidth = (this.wide ? 70 : 26) * unit
@@ -483,15 +489,15 @@ export class Stage {
     }
     for (let edge = 0; edge <= 4; edge++) {
       this.edgeGlows[edge].position.set(left + edge * laneWidth, 0)
-      this.edgeGlows[edge].setSize((edge === 0 || edge === 4 ? 44 : 18) * unit, height)
+      this.edgeGlows[edge].setSize((edge === 0 || edge === 4 ? 30 : 10) * unit, height)
     }
     this.milestoneText.style.fontSize = 22 * unit
     for (const own of [this.scoreText, this.comboText, this.comboLabel]) own.visible = !this.wide
     this.onLayout?.({ wide: this.wide, fieldLeft: left, fieldWidth: laneWidth * 4 })
-    for (let edge = 0; edge <= 4; edge++) {
-      const bold = edge === 0 || edge === 4
-      g.rect(left + edge * laneWidth - (bold ? 2 : 1), 0, bold ? 4 : 2, height).fill({ color: 0xffffff, alpha: bold ? 0.55 : 0.12 })
-    }
+    for (const edge of [0, 4]) g.rect(left + edge * laneWidth - 2, 0, 4, height).fill({ color: 0xffffff, alpha: 0.55 })
+    const lines = this.innerLines.clear()
+    for (let edge = 1; edge <= 3; edge++) lines.rect(left + edge * laneWidth - 1, 0, 2, height).fill({ color: 0xffffff, alpha: INNER_LINES_DRAWN })
+    this.innerLinesShown = -1
     g.rect(left, hitY - 1, right - left, 2).fill({ color: 0xffffff, alpha: 0.45 })
 
     this.scoreText.position.set(width / 2, 30 + this.topInset)
@@ -716,7 +722,8 @@ export class Stage {
     const fading = on && sinceEnd >= 0 && sinceEnd < 200
     if (glow <= 0 && !fever && !fading) {
       for (let edge = 0; edge <= 4; edge++) this.edgeGlows[edge].visible = false
-      this.feverBg.visible = false
+      this.setInnerLines(INNER_LINES_REST, 0xffffff)
+      this.setClear(BACKGROUND)
       this.feverText.alpha = 0
       return
     }
@@ -727,11 +734,11 @@ export class Stage {
       const sprite = this.edgeGlows[edge]
       sprite.visible = glow > 0
       sprite.alpha = glow * (edge === 0 || edge === 4 ? 0.6 : 0.28) * (0.65 + 0.35 * pulse)
-      sprite.tint = fever ? color : 0x9ffcff
+      sprite.tint = fever ? color : GLOW_COLOR
     }
-    this.feverBg.visible = fever
-    this.feverBg.tint = color
-    this.feverBg.alpha = 0.07 + 0.09 * pulse
+    this.setInnerLines(INNER_LINES_REST + glow * 0.4 * (0.65 + 0.35 * pulse), glow > 0 ? (fever ? color : GLOW_COLOR) : 0xffffff)
+    // The fever's colour, added to the background as a sprite in add blend would add it.
+    this.setClear(fever ? addRgb(BACKGROUND, color, 0.07 + 0.09 * pulse) : BACKGROUND)
     const sign = this.feverText
     sign.tint = color
     if (fever) {
@@ -740,6 +747,19 @@ export class Stage {
     } else {
       sign.alpha = fading ? 1 - sinceEnd / 200 : 0
     }
+  }
+
+  /** The lines between the lanes at `alpha`, in `tint`. */
+  private setInnerLines(alpha: number, tint: number): void {
+    if (alpha !== this.innerLinesShown) this.innerLines.alpha = (this.innerLinesShown = alpha) / INNER_LINES_DRAWN
+    if (tint !== this.innerLines.tint) this.innerLines.tint = tint
+  }
+
+  /** The renderer's clear colour, the background under everything. */
+  private setClear(color: number): void {
+    if (color === this.clearShown) return
+    this.clearShown = color
+    this.app.renderer.background.color = color
   }
 
   /** Switches between full effects and the light set, from the next frame; the song goes on. */

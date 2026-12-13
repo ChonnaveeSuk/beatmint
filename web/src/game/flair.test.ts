@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_DARK_MS, LANE_FLASH_MS, MISS_EDGE_MS, RING_MS, SQUASH_MS, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_DARK_MS, LANE_FLASH_MS, MISS_EDGE_MS, RING_MS, SQUASH_MS, addRgb, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
 
 describe('a hit', () => {
   it('squashes the receptor, springs it back past rest, and leaves it at rest', () => {
@@ -100,5 +100,14 @@ describe('a miss', () => {
     expect(laneDark(0)).toBeLessThanOrEqual(0.5)
     expect(laneDark(0)).toBeGreaterThan(0.3)
     expect(laneDark(LANE_DARK_MS)).toBe(0)
+  })
+})
+
+describe('a colour added to the background', () => {
+  it('adds channel by channel and stops at white', () => {
+    expect(addRgb(0x0d0a1f, 0xff3d81, 0)).toBe(0x0d0a1f)
+    // 0x0d + 25.5, 0x0a + 6.1, 0x1f + 12.9, rounded.
+    expect(addRgb(0x0d0a1f, 0xff3d81, 0.1)).toBe(0x27102c)
+    expect(addRgb(0x808080, 0xffffff, 1)).toBe(0xffffff)
   })
 })

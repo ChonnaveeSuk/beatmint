@@ -136,3 +136,12 @@ export function laneDark(ageMs: number): number {
   if (!(ageMs >= 0 && ageMs < LANE_DARK_MS)) return 0
   return 0.42 * (1 - ageMs / LANE_DARK_MS)
 }
+
+/**
+ * `base` with `amount` of `color` added to it, channel by channel (0xRRGGBB), as a sprite of
+ * `color` in add blend at alpha `amount` would show over `base`.
+ */
+export function addRgb(base: number, color: number, amount: number): number {
+  const channel = (shift: number) => Math.min(255, Math.round(((base >> shift) & 255) + ((color >> shift) & 255) * amount))
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
