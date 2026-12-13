@@ -61,12 +61,25 @@ export function parseSettings(raw: string | null): Settings {
   }
 }
 
+/** The saved settings, or null when storage cannot be read (private mode, blocked cookies). */
+function readSaved(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
 export function useSettings(): [Settings, (change: Partial<Settings>) => void] {
-  const [settings, setSettings] = useState(() => parseSettings(localStorage.getItem(STORAGE_KEY)))
+  const [settings, setSettings] = useState(() => parseSettings(readSaved()))
   const update = useCallback((change: Partial<Settings>) => {
     setSettings((current) => {
       const next = { ...current, ...change }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // Not remembered, but still in effect until the page closes.
+      }
       return next
     })
   }, [])

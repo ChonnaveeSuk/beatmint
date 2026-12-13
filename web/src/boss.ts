@@ -103,6 +103,11 @@ export function bossSprite(seed: string): BossSprite {
 }
 
 /** Paints a sprite onto a canvas, one canvas pixel per cell; CSS scales it up without smoothing. */
+/** The same boss in reds: what it looks like for a moment when a hit lands. */
+export function hurtSprite(sprite: BossSprite): BossSprite {
+  return { ...sprite, palette: sprite.palette.map((colour, index) => (index === 0 ? colour : index === 1 ? '#4a0010' : index === 5 ? '#ffd6dc' : index === 6 ? '#2a0008' : '#ff2140')) }
+}
+
 export function drawSprite(canvas: HTMLCanvasElement, sprite: BossSprite): void {
   canvas.width = sprite.size
   canvas.height = sprite.size

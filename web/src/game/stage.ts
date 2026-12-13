@@ -1,9 +1,17 @@
 import { Application, Graphics, Text } from 'pixi.js'
+import type { BossSprite } from '../boss'
 import type { Beatmap } from '../engine'
+import { Effects } from './effects'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 import { countdownDigit } from './sfx'
 
 const GRADE_COLORS = [0xffd23f, 0x35e0ff, 0x7dff5a, 0xff3d81]
+/** The damage a hit of each grade does to the boss (engine boss::hit_damage), in its grade's colour. */
+const DAMAGE_COLORS = new Map([
+  [100, GRADE_COLORS[0]],
+  [70, GRADE_COLORS[1]],
+  [40, GRADE_COLORS[2]],
+])
 const MISS = 3
 const DISPLAY_FONT = '"Press Start 2P", monospace'
 /** The pixel font has no Thai; Thai labels use the body face. */
@@ -78,6 +86,9 @@ export class Stage {
   private shakeAt = -1e9
   private shakeSize = 0
   private milestone = { value: 0, atMs: -1e9 }
+  /** Every tenth note in a row the combo number jumps. */
+  private comboPopAt = -1e9
+  private readonly juice: Effects
   private readonly milestoneText: Text
   private readonly motion: boolean
   private lastCombo = 0
@@ -122,6 +133,12 @@ export class Stage {
     this.comboLabel = text(12, 0xb9b0e6)
     this.scoreText = text(18, 0xffffff)
     this.milestoneText = text(22, 0xffd23f)
+    // Made now, all of them: nothing is created while the song plays.
+    this.juice = new Effects(motion, [...DAMAGE_COLORS.keys()], (value) => {
+      const label = text(16, DAMAGE_COLORS.get(value) ?? 0xffffff)
+      label.text = `-${value}`
+      return label
+    })
 
     this.guideLabels = LANE_KEYS.map((key, lane) => {
       const label = text(40, LANE_COLORS[lane])
@@ -135,7 +152,7 @@ export class Stage {
       return label
     })
 
-    app.stage.addChild(this.spectrum, this.background, this.notes, this.effects, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, this.background, this.notes, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.scoreText, this.milestoneText)
   }
 
@@ -177,8 +194,39 @@ export class Stage {
 
   hit(note: number, grade: number, nowMs: number): void {
     this.noteState[note] = HIT
-    this.bursts.push({ lane: this.beatmap.notes[note].lane, atMs: nowMs, grade })
+    const lane = this.beatmap.notes[note].lane
+    this.bursts.push({ lane, atMs: nowMs, grade })
     this.judged = { grade, atMs: nowMs }
+    this.juice.spark(this.laneCentre(lane), this.hitY, grade, LANE_COLORS[lane], nowMs, this.unit)
+  }
+
+  /** The damage a hit did to the boss rises from the receptor it was played on. */
+  damage(lane: number, amount: number, nowMs: number): void {
+    this.juice.damage(amount, this.laneCentre(lane), this.hitY - 34 * this.unit, nowMs)
+  }
+
+  /** The combo number jumps: another ten in a row. */
+  comboPop(nowMs: number): void {
+    this.comboPopAt = nowMs
+  }
+
+  /**
+   * The boss bursts into its pixels where the page draws it (`at`, the sprite's place on the
+   * page). Nothing happens with reduced motion: the fallen boss is shown still instead.
+   */
+  explode(sprite: BossSprite, at: DOMRect, nowMs: number): void {
+    if (!this.motion) return
+    const canvas = this.app.canvas.getBoundingClientRect()
+    this.juice.explode(sprite, { x: at.left - canvas.left, y: at.top - canvas.top, width: at.width, height: at.height }, nowMs)
+  }
+
+  /** Sparks and pixels alive now; for the end-to-end test. */
+  liveEffects(nowMs: number): { sparks: number; pixels: number } {
+    return this.juice.live(nowMs)
+  }
+
+  private laneCentre(lane: number): number {
+    return this.left + lane * this.laneWidth + this.laneWidth / 2
   }
 
   miss(note: number, nowMs: number): void {
@@ -302,6 +350,8 @@ export class Stage {
       })
     }
 
+    this.juice.render(nowMs, unit)
+
     // The jolt dies away in 140 ms; drawn by moving the whole scene, never the hit line's timing.
     const shakeAge = nowMs - this.shakeAt
     if (this.motion && shakeAge >= 0 && shakeAge < 140) {
@@ -356,7 +406,10 @@ export class Stage {
     const showCombo = combo >= 2
     this.comboText.text = showCombo ? String(combo) : ''
     this.comboLabel.text = showCombo ? 'COMBO' : ''
-    this.comboText.scale.set(this.motion ? 1 + 0.25 * Math.max(0, 1 - (nowMs - this.comboChangedAt) / 100) : 1)
+    // Every note in the combo nudges the number; every tenth makes it jump.
+    const nudge = 0.25 * Math.max(0, 1 - (nowMs - this.comboChangedAt) / 100)
+    const jump = 0.6 * Math.max(0, 1 - (nowMs - this.comboPopAt) / 260)
+    this.comboText.scale.set(this.motion ? 1 + Math.max(nudge, jump) : 1)
     this.scoreText.text = String(score).padStart(7, '0')
   }
 

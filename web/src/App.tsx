@@ -327,7 +327,10 @@ function App() {
           offsetMs={offsetMs}
           auto={auto}
           boss={features.bossMode ? (stage.boss ?? castBoss(null, null)) : undefined}
+          onSfx={(sfx) => updateSettings({ sfx })}
           onDone={(outcome) => {
+            // Development builds only: the whole result, for the end-to-end tests.
+            if (import.meta.env.DEV) (window as unknown as { __beatmintResult?: PlayResult }).__beatmintResult = outcome
             setResult(outcome)
             setCommentary(null)
             // AUTO PLAY and debug runs are not real runs; they get no commentary.
