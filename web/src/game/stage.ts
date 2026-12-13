@@ -160,6 +160,8 @@ export class Stage {
   private readonly ringPoint = new Float32Array(2)
   private nextRing = 0
   private readonly gradeText: Text
+  /** The words that fade in and out; each is left out of the frame while clear. */
+  private readonly fadingWords: Text[]
   // The combo: the lanes' edges glow from 20 in a row; from 50, FEVER! and a background that
   // changes colour on every beat, until the next miss. The background is the renderer's own
   // clear colour, so the fever fills no extra pixel.
@@ -249,6 +251,7 @@ export class Stage {
     this.comboLabel = text(12, 0xb9b0e6)
     this.scoreText = text(18, 0xffffff)
     this.milestoneText = text(22, 0xffd23f)
+    this.fadingWords = [this.judgeText, this.gradeText, this.feverText, this.milestoneText]
     // Made now, all of them: nothing is created while the song plays.
     this.juice = new Effects(motion, [...DAMAGE_COLORS.keys()], (value) => {
       const label = text(16, DAMAGE_COLORS.get(value) ?? 0xffffff)
@@ -554,6 +557,7 @@ export class Stage {
       const fade = pressed ? 1 - age / 160 : 0
       if (pressed) fx.rect(left + lane * laneWidth, hitY - 240, laneWidth, 240).fill({ color: LANE_COLORS[lane], alpha: 0.2 * fade })
       this.receptorFill[lane].alpha = fade
+      this.receptorFill[lane].visible = fade > 0
       const sinceHit = nowMs - this.hitAt[lane]
       const squash = receptorSquash(sinceHit, motion)
       // As tall as it is squashed, a little wider: it keeps its volume.
@@ -582,7 +586,7 @@ export class Stage {
       const x = this.laneCentre(this.ringLane[i])
       const radius = ring[0] * laneWidth
       const color = GRADE_COLORS[this.ringGrade[i]]
-      fx.circle(x, hitY, radius).stroke({ width: 10 * unit, color, alpha: ring[1] * 0.3 })
+      if (motion) fx.circle(x, hitY, radius).stroke({ width: 10 * unit, color, alpha: ring[1] * 0.3 })
       fx.circle(x, hitY, radius).stroke({ width: 3.5 * unit, color, alpha: ring[1] })
     }
     this.drawCombo(nowMs, combo)
@@ -655,6 +659,8 @@ export class Stage {
     const jump = 0.6 * Math.max(0, 1 - (nowMs - this.comboPopAt) / 260)
     this.comboText.scale.set(this.motion ? 1 + Math.max(nudge, jump) : 1)
     this.scoreText.text = String(score).padStart(7, '0')
+    // A clear word still costs its pixels to draw: leave it out until it shows.
+    for (const word of this.fadingWords) word.visible = word.alpha > 0
   }
 
   /**
