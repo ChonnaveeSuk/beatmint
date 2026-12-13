@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js
 import type { BossSprite } from '../boss'
 import type { Beatmap } from '../engine'
 import { Effects } from './effects'
-import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 import { countdownDigit } from './sfx'
 
@@ -147,6 +147,10 @@ export class Stage {
   private inFever = false
   private feverAt = -1e9
   private feverEndAt = -1e9
+  // The beat: the field and the screen's two edges pulse lightly on every beat of the song.
+  private readonly beatBg = new Sprite(Texture.WHITE)
+  private readonly screenEdges: Sprite[] = []
+  private beatShown = 0
   private comboChangedAt = -1e9
   private shakeAt = -1e9
   private shakeSize = 0
@@ -239,6 +243,18 @@ export class Stage {
     }
     this.feverBg.visible = false
     const glow = glowTexture()
+    this.beatBg.tint = 0xb9b0e6
+    this.beatBg.blendMode = 'add'
+    this.beatBg.visible = false
+    for (let side = 0; side < 2; side++) {
+      // Centred on the screen's edge: only its inner half shows, bright at the edge.
+      const sprite = new Sprite(glow)
+      sprite.anchor.set(0.5, 0)
+      sprite.tint = 0x35e0ff
+      sprite.blendMode = 'add'
+      sprite.visible = false
+      this.screenEdges.push(sprite)
+    }
     for (let edge = 0; edge <= 4; edge++) {
       const sprite = new Sprite(glow)
       sprite.anchor.set(0.5, 0)
@@ -255,7 +271,7 @@ export class Stage {
       this.rings.push(sprite)
     }
 
-    app.stage.addChild(this.spectrum, this.feverBg, this.background, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, this.feverBg, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
 
@@ -405,6 +421,13 @@ export class Stage {
     this.feverText.style.fontSize = 30 * unit
     this.feverBg.position.set(0, 0)
     this.feverBg.setSize(width, height)
+    this.beatBg.position.set(left, 0)
+    this.beatBg.setSize(laneWidth * 4, hitY + bar)
+    const edgeWidth = (this.wide ? 70 : 26) * unit
+    for (let side = 0; side < 2; side++) {
+      this.screenEdges[side].position.set(side ? width : 0, 0)
+      this.screenEdges[side].setSize(edgeWidth * 2, height)
+    }
     for (let edge = 0; edge <= 4; edge++) {
       this.edgeGlows[edge].position.set(left + edge * laneWidth, 0)
       this.edgeGlows[edge].setSize((edge === 0 || edge === 4 ? 44 : 18) * unit, height)
@@ -489,6 +512,7 @@ export class Stage {
         alpha: 1 - progress,
       })
     }
+    this.drawBeat(nowMs)
     this.drawCombo(nowMs, combo)
 
     const ring = this.ringPoint
@@ -584,6 +608,30 @@ export class Stage {
   }
 
   /**
+   * On every beat of the song the field brightens a touch and the screen's edges light up,
+   * the first beat of each bar the most. From the beatmap's timing; full effects only. In a
+   * fever the background's own colour takes the field's place.
+   */
+  private drawBeat(nowMs: number): void {
+    if (!this.motion || nowMs < 0) {
+      this.beatBg.visible = false
+      this.screenEdges[0].visible = this.screenEdges[1].visible = false
+      this.beatShown = 0
+      return
+    }
+    this.beatAt(nowMs)
+    const pulse = beatPulse(this.beat[0]) * beatAccent(this.beat[1])
+    const lit = pulse > 0.01
+    this.beatBg.visible = lit && !this.inFever
+    this.beatBg.alpha = 0.05 * pulse
+    for (let side = 0; side < 2; side++) {
+      this.screenEdges[side].visible = lit
+      this.screenEdges[side].alpha = 0.42 * pulse
+    }
+    this.beatShown = pulse
+  }
+
+  /**
    * The lanes' edges glow from 20 in a row, brighter on each beat; from 50, FEVER! and the
    * background takes a new colour on every beat, until a miss ends the combo. Full effects only.
    */
@@ -625,8 +673,8 @@ export class Stage {
   }
 
   /** What the extra effects are showing now; for the end-to-end test. */
-  flair(): { fever: boolean; glow: number } {
-    return { fever: this.inFever, glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0 }
+  flair(): { fever: boolean; glow: number; beat: number } {
+    return { fever: this.inFever, glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0, beat: this.beatShown }
   }
 
   /**

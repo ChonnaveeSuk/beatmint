@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_FLASH_MS, RING_MS, SQUASH_MS, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_FLASH_MS, RING_MS, SQUASH_MS, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
 
 describe('a hit', () => {
   it('squashes the receptor, springs it back past rest, and leaves it at rest', () => {
@@ -60,6 +60,10 @@ describe('the beat', () => {
     expect(at[0]).toBeCloseTo(250)
     expect(at[1]).toBe(2)
     expect(beatOnGrid(1350, 0, 100, at)).toBe(false)
+  })
+
+  it('makes the first beat of each bar of four the strongest', () => {
+    expect([0, 1, 2, 3, 4, -4].map(beatAccent)).toEqual([1, 0.55, 0.55, 0.55, 1, 1])
   })
 
   it('lights on the beat and fades before the next', () => {

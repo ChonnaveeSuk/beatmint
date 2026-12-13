@@ -108,3 +108,8 @@ export function feverPop(ageMs: number): number {
   if (!(ageMs >= 0)) return 1
   return 1 + 0.8 * Math.exp(-ageMs / 90)
 }
+
+/** The first beat of every bar of four is the strongest; the others pulse at this share of it. */
+export function beatAccent(beat: number): number {
+  return ((beat % 4) + 4) % 4 === 0 ? 1 : 0.55
+}
