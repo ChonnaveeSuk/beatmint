@@ -4,7 +4,15 @@
 
 <!-- ชุดใหม่ถูกเพิ่มใต้บรรทัดนี้โดย just redeploy-fresh -->
 
-## 2026-12-05 19:40 · chain 25925 · ใช้อยู่
+## 2026-12-13 12:18 · chain 25925 · ใช้อยู่
+
+| Contract | Address | Transaction ที่ deploy | Gas |
+|---|---|---|---|
+| MockUSDT | [`0x008b1d9d0a55c68073aEB46a73b4922039C4715a`](https://testnet.kubscan.com/address/0x008b1d9d0a55c68073aEB46a73b4922039C4715a) | [`0xef1e7a16298445716caafe1a5c08597b3176989ea2dd83d02e0d3f0076e0c8fe`](https://testnet.kubscan.com/tx/0xef1e7a16298445716caafe1a5c08597b3176989ea2dd83d02e0d3f0076e0c8fe) | 1,015,702 |
+| LevelNFT | [`0x67a823494075f5281482e0A9ff2be410E15F9Fb0`](https://testnet.kubscan.com/address/0x67a823494075f5281482e0A9ff2be410E15F9Fb0) | [`0x3776d4430b4810aa6238f538cc151dd03e6037097f91791f4788b559d3bb6241`](https://testnet.kubscan.com/tx/0x3776d4430b4810aa6238f538cc151dd03e6037097f91791f4788b559d3bb6241) | 1,236,342 |
+| ArcadeVault | [`0xAb9d7A17518f93Cddd5F9B29F1D81897FDaF04D7`](https://testnet.kubscan.com/address/0xAb9d7A17518f93Cddd5F9B29F1D81897FDaF04D7) | [`0x32e3d267acdeb2bdf9be58e108b1d8682c919d6ab46896f5ae58d3997d5eb849`](https://testnet.kubscan.com/tx/0x32e3d267acdeb2bdf9be58e108b1d8682c919d6ab46896f5ae58d3997d5eb849) | 2,164,104 |
+
+## 2026-12-05 19:40 · chain 25925 · เลิกใช้ 2026-12-13
 
 | Contract | Address | Transaction ที่ deploy | Gas |
 |---|---|---|---|
