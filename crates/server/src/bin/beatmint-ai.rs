@@ -14,7 +14,7 @@ use beatmint_server::ai::{self, SongPlan};
 use beatmint_server::announcer::{Announcer, Slot, VARIANTS};
 use beatmint_server::boss;
 use beatmint_server::gate::Priority;
-use beatmint_server::providers::{Moment, Providers, SONG_MS};
+use beatmint_server::providers::{Llm, Moment, Providers, SONG_MS};
 use beatmint_server::store::Store;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -142,14 +142,29 @@ fn check(providers: &Providers) {
         };
         println!("  {name:<20} {state}");
     }
-    println!("language model: {}", providers.llm_order());
+    println!("language models, in the order they are asked (LLM_ORDER):");
+    for (n, llm) in providers.llms().into_iter().enumerate() {
+        let from = match llm {
+            Llm::Gemini => "GEMINI_MODEL",
+            Llm::Claude => "CLAUDE_MODEL",
+        };
+        println!(
+            "  {}. {:<7} {}   ({from})",
+            n + 1,
+            llm.name(),
+            providers.model_of(llm)
+        );
+    }
+    println!("  then the built-in stand-ins");
+    for llm in providers.llms_without_a_key() {
+        println!(
+            "  {} is in the order but its key is not set: passed over",
+            llm.name()
+        );
+    }
     println!(
-        "models: Gemini {} · Claude {} (announcer and boss: {}) · {} · {}",
-        providers.gemini_model,
-        providers.plan_model,
-        providers.commentary_model,
-        providers.music_model,
-        providers.speech_model
+        "ElevenLabs models: {} · {}",
+        providers.music_model, providers.speech_model
     );
     println!(
         "Gemini reasoning_effort: {} (GEMINI_REASONING_EFFORT)",

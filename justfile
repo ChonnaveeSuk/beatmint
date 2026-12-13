@@ -482,8 +482,9 @@ relayer-smoke:
     cd web && node e2e/relayer-smoke.mjs
 
 # Which AI keys are set in .env: GEMINI_API_KEY, ANTHROPIC_API_KEY, ELEVENLABS_API_KEY and
-# ELEVENLABS_VOICE_ID, each as "set" or "not set" only, and the order the language models
-# are asked in. Calls nothing.
+# ELEVENLABS_VOICE_ID, each as "set" or "not set" only; then the language models in the
+# order they will really be asked (LLM_ORDER, only those with a key) with the model of each
+# (GEMINI_MODEL, CLAUDE_MODEL), Gemini's reasoning_effort and the ElevenLabs limit. Calls nothing.
 ai-check:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- check
 

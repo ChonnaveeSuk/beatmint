@@ -187,7 +187,7 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 1. ใส่ `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` ใน `.env` (ElevenLabs ต้องเป็นแผนเสียเงิน)
 2. `just ai-check` บอกว่ายังขาดตัวไหน (แสดงเฉพาะชื่อตัวแปร ไม่เรียกอะไร ไม่เสียเงิน)
 3. `just ai-smoke` เรียกทีละอย่างและจับเวลา ผลอยู่ใน `fixtures/ai-smoke/` ราว $0.15 ต่อครั้ง ลอง prompt อื่นได้: `just ai-smoke "หมอลำ EDM งานวัด"`
-   - Claude แปลง prompt 3 แบบ ด้วย `claude-opus-5-5` และ `claude-haiku-5-5` แสดงเวลาและผลเทียบกัน เลือกรุ่นแล้วใส่ `ANTHROPIC_MODEL=` ใน `.env` (ไม่ใส่ = Opus)
+   - Claude แปลง prompt 3 แบบ ด้วย `claude-opus-5-5` และ `claude-haiku-5-5` แสดงเวลาและผลเทียบกัน เลือกรุ่นแล้วใส่ `CLAUDE_MODEL=` ใน `.env` (ไม่ใส่ = `claude-haiku-5-5`)
    - ElevenLabs Music แต่งเพลง 45 วิ แล้ว engine รายงาน BPM และจำนวนโน้ต (ฟัง `song.mp3`)
    - Claude เขียนประโยคพากย์ แล้ว ElevenLabs อ่าน (ฟัง `commentary.mp3`)
 4. `just make-fallbacks` สร้างด่านสำรอง 4 ด่านลง `web/public/fallback/` ราว $0.50 ทั้งชุด แล้ว build ใหม่
@@ -203,7 +203,8 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 - ส่ง `reasoning_effort: none` เป็นค่าเริ่มต้น (เร็วที่สุดจากการวัด 13 ธ.ค.: 3.7–5.1 วินาทีเมื่อตอบ แต่ยังเกิน 8 วินาที 2 ใน 5 ครั้ง) เปลี่ยนด้วย `GEMINI_REASONING_EFFORT` ใน `.env` ถ้าส่งค่าแล้ว timeout หรือช้ากว่าไม่ส่ง server จะสลับเองและลืมผลหลัง 5 นาที (log: `Gemini: reasoning_effort … is left out from here`)
 - ด่านบอสเรียก LLM ครั้งเดียวได้ทั้งแผนเพลงและบอส
 - `just gemini-timing` วัดเวลา Gemini อย่างเดียว (ฟรี ไม่เรียก ElevenLabs) เช่น `just gemini-timing --efforts none,default --rounds 3` ไม่เกิน 20 คำขอต่อครั้ง
-- `just ai-check` บอกว่ามี `GEMINI_API_KEY` หรือไม่ (set / not set เท่านั้น) และลำดับที่จะใช้
+- `just ai-check` บอกว่ามี `GEMINI_API_KEY` หรือไม่ (set / not set เท่านั้น) ลำดับ provider ที่จะใช้จริง และชื่อโมเดลของแต่ละตัว
+- สลับลำดับด้วย `LLM_ORDER=claude,gemini` ใน `.env` (ค่าเริ่มต้น `gemini,claude`; ตัวที่ไม่อยู่ในรายการจะไม่ถูกเรียก) ถ้า Gemini แกว่งในวันงานและ Claude มีเครดิต ให้ใช้ `claude,gemini`
 - `just ai-smoke` ขั้นที่ 1 ทดสอบ Gemini และจับเวลา · `just ai-smoke --skip-claude` ถ้ายังไม่มีเครดิต Claude
 - `just boss-smoke` สร้างบอส 1 ตัวครบขั้นตอนด้วยของจริง (แผนเพลง, บอส, เพลง, ด่านพร้อม rage phase, เสียงบอส 4 ประโยค) พิมพ์เวลาแต่ละขั้น ไม่แตะ chain ผลอยู่ใน `fixtures/boss-smoke/` ใช้เครดิต ElevenLabs มากกว่า `ai-smoke` เล็กน้อย
 
@@ -236,7 +237,7 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 - `MOCK_AI` รอ 1.5 + 6.5 วินาที ให้ใกล้ของจริง (~8 วินาที) ถ้า `.env` ตั้ง `MOCK_AI_DELAY_MS` / `MOCK_AI_COMPOSE_DELAY_MS` ไว้เอง ให้ลบค่าออก
 - ด่านละประมาณ **$0.12** prompt เดิมซ้ำไม่เสียเงิน (cache ตาม prompt)
 - ตัวเลข 562 เครดิตต่อรอบมาจากบัญชีจริง ใช้ตัวนี้วางแผน (ก่อนหน้านี้ประมาณจากหน้าราคาว่า Starter ได้ราว 53 เพลง ซึ่งต่ำกว่าที่วัดได้)
-- เปลี่ยนรุ่นได้ด้วย `ANTHROPIC_MODEL`, `ELEVENLABS_MUSIC_MODEL`, `ELEVENLABS_TTS_MODEL` ใน `.env` (`music_v1` จะถูกถอด 31 ม.ค. 2027; เสียงไทยต้องเป็นตระกูล `eleven_v3` หรือ `eleven_v4`)
+- เปลี่ยนรุ่นได้ด้วย `CLAUDE_MODEL`, `GEMINI_MODEL`, `ELEVENLABS_MUSIC_MODEL`, `ELEVENLABS_TTS_MODEL` ใน `.env` (`music_v1` จะถูกถอด 31 ม.ค. 2027; เสียงไทยต้องเป็นตระกูล `eleven_v3` หรือ `eleven_v4`)
 
 ## วิดีโอ demo สำรอง
 

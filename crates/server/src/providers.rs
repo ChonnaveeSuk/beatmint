@@ -2,9 +2,10 @@
 //! for a song (and a boss, and the announcer's lines), ElevenLabs Music composes it,
 //! ElevenLabs text to speech reads a line aloud.
 //!
-//! The language model is Gemini first, then Claude, then nothing (the callers have built-in
-//! stand-ins). Gemini gets 8 seconds and one try: a 429 (the free tier's quota), a 5xx, a
-//! timeout or a reply that is not the JSON asked for moves straight on to Claude.
+//! The language model is Gemini first, then Claude (`LLM_ORDER` changes that), then nothing
+//! (the callers have built-in stand-ins). Gemini gets 8 seconds and one try: a 429 (the free
+//! tier's quota), a 5xx, a timeout or a reply that is not the JSON asked for moves straight
+//! on to the next one.
 //! A boss level asks once for both the song's plan and the boss (`level`).
 //!
 //! Request shapes were taken from the providers' documentation on 2026-12-06:
@@ -49,6 +50,9 @@ const GEMINI_EFFORT: Option<&str> = Some("none");
 /// swings from minute to minute, so nothing learnt from one request is kept for long.
 const GEMINI_MEMORY: Duration = Duration::from_secs(300);
 const GEMINI_MODEL: &str = "gemini-4-hydrogen";
+/// Claude's model unless `CLAUDE_MODEL` names another: the quick, cheap one. The answers
+/// are a few short fields, and the audience is waiting.
+const CLAUDE_MODEL: &str = "claude-haiku-5-5";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// A spoken line longer than this would still be playing when the player has moved on.
 pub const MAX_LINE_CHARS: usize = 90;
@@ -205,6 +209,50 @@ words that sound natural said aloud. The lines are reused for every fight, so do
 a score, a count or any number, and do not name a player. No emoji, no English except words \
 Thai gamers actually say (combo, perfect, miss), no quotation marks, no stage directions.";
 
+/// A language model provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Llm {
+    Gemini,
+    Claude,
+}
+
+impl Llm {
+    pub const DEFAULT_ORDER: [Llm; 2] = [Llm::Gemini, Llm::Claude];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Llm::Gemini => "Gemini",
+            Llm::Claude => "Claude",
+        }
+    }
+
+    /// The order written in `LLM_ORDER`, such as `claude,gemini`. One left out is not
+    /// asked at all. Also returns the words that name no provider. Nothing usable (or
+    /// nothing set) is the default order, Gemini then Claude.
+    pub fn order(text: Option<&str>) -> (Vec<Llm>, Vec<String>) {
+        let mut order = Vec::new();
+        let mut unknown = Vec::new();
+        for word in text.unwrap_or_default().split(',') {
+            let llm = match word.trim().to_lowercase().as_str() {
+                "" => continue,
+                "gemini" => Llm::Gemini,
+                "claude" => Llm::Claude,
+                _ => {
+                    unknown.push(word.trim().to_string());
+                    continue;
+                }
+            };
+            if !order.contains(&llm) {
+                order.push(llm);
+            }
+        }
+        if order.is_empty() {
+            order = Llm::DEFAULT_ORDER.to_vec();
+        }
+        (order, unknown)
+    }
+}
+
 /// What the server needs to call the outside services. Any part may be missing.
 #[derive(Clone)]
 pub struct Providers {
@@ -219,12 +267,14 @@ pub struct Providers {
     /// What has been learnt about Gemini while running; shared by every copy.
     gemini_tuning: Arc<Mutex<GeminiTuning>>,
     anthropic_key: Option<String>,
+    /// The providers to ask, first to last (`LLM_ORDER`).
+    order: Vec<Llm>,
     elevenlabs_key: Option<String>,
     /// Every request to ElevenLabs waits here for a place; shared by every copy.
     eleven: Arc<Gate>,
     voice_id: Option<String>,
-    pub plan_model: String,
-    pub commentary_model: String,
+    /// The Claude model for everything Claude is asked (`CLAUDE_MODEL`).
+    pub claude_model: String,
     pub music_model: String,
     pub speech_model: String,
     anthropic_url: String,
@@ -236,7 +286,7 @@ impl std::fmt::Debug for Providers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Providers")
             .field("missing", &self.missing())
-            .field("plan_model", &self.plan_model)
+            .field("llm_order", &self.llm_order())
             .field("music_model", &self.music_model)
             .field("speech_model", &self.speech_model)
             .finish()
@@ -579,7 +629,15 @@ fn read_boss(reply: BossReply) -> Result<Boss, String> {
 
 impl Providers {
     pub fn from_env() -> Providers {
+        let (order, unknown) = Llm::order(var("LLM_ORDER").as_deref());
+        if !unknown.is_empty() {
+            eprintln!(
+                "LLM_ORDER: {} is not a provider (use gemini, claude): ignored",
+                unknown.join(", ")
+            );
+        }
         Providers {
+            order,
             gemini_key: var("GEMINI_API_KEY"),
             gemini_model: var("GEMINI_MODEL").unwrap_or_else(|| GEMINI_MODEL.into()),
             gemini_url: var("GEMINI_BASE_URL")
@@ -600,10 +658,7 @@ impl Providers {
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
             eleven: Gate::from_env(),
             voice_id: var("ELEVENLABS_VOICE_ID"),
-            plan_model: var("ANTHROPIC_MODEL").unwrap_or_else(|| "claude-opus-5-5".into()),
-            commentary_model: var("ANTHROPIC_COMMENTARY_MODEL")
-                .or_else(|| var("ANTHROPIC_MODEL"))
-                .unwrap_or_else(|| "claude-opus-5-5".into()),
+            claude_model: var("CLAUDE_MODEL").unwrap_or_else(|| CLAUDE_MODEL.into()),
             music_model: var("ELEVENLABS_MUSIC_MODEL").unwrap_or_else(|| "music_v2_5".into()),
             speech_model: var("ELEVENLABS_TTS_MODEL").unwrap_or_else(|| "eleven_v4_turbo".into()),
             anthropic_url: var("ANTHROPIC_BASE_URL")
@@ -629,14 +684,20 @@ impl Providers {
             elevenlabs_key: Some("test-eleven".into()),
             eleven: Gate::new(gate::DEFAULT_MAX),
             voice_id: Some("voice1".into()),
-            plan_model: "claude-opus-5-5".into(),
-            commentary_model: "claude-opus-5-5".into(),
+            order: Llm::DEFAULT_ORDER.to_vec(),
+            claude_model: CLAUDE_MODEL.into(),
             music_model: "music_v2_5".into(),
             speech_model: "eleven_v4_turbo".into(),
             anthropic_url: base_url.into(),
             elevenlabs_url: base_url.into(),
             http: reqwest::Client::new(),
         }
+    }
+
+    /// For tests: ask the language models in this order, as `LLM_ORDER` would say.
+    pub fn in_order(mut self, order: &str) -> Providers {
+        self.order = Llm::order(Some(order)).0;
+        self
     }
 
     /// For tests: the same services behind another gate.
@@ -670,6 +731,7 @@ impl Providers {
     pub fn only_gemini(&self) -> Providers {
         Providers {
             anthropic_key: None,
+            order: vec![Llm::Gemini],
             ..self.clone()
         }
     }
@@ -677,7 +739,32 @@ impl Providers {
     pub fn only_claude(&self) -> Providers {
         Providers {
             gemini_key: None,
+            order: vec![Llm::Claude],
             ..self.clone()
+        }
+    }
+
+    /// The providers that will really be asked: those in the order that have a key.
+    pub fn llms(&self) -> Vec<Llm> {
+        let has_key = |llm: &Llm| match llm {
+            Llm::Gemini => self.gemini_key.is_some(),
+            Llm::Claude => self.anthropic_key.is_some(),
+        };
+        self.order.iter().copied().filter(has_key).collect()
+    }
+
+    /// The providers named in the order that have no key, so are passed over.
+    pub fn llms_without_a_key(&self) -> Vec<Llm> {
+        let asked = self.llms();
+        let no_key = |llm: &Llm| !asked.contains(llm);
+        self.order.iter().copied().filter(no_key).collect()
+    }
+
+    /// The model a provider is asked for.
+    pub fn model_of(&self, llm: Llm) -> &str {
+        match llm {
+            Llm::Gemini => &self.gemini_model,
+            Llm::Claude => &self.claude_model,
         }
     }
 
@@ -711,22 +798,21 @@ impl Providers {
             .filter(|_| self.gemini_tuning().sends_effort(self.gemini_slow))
     }
 
-    /// The language models that will be asked, in order, for a log line.
+    /// The language models that will be asked, in order, with the model of each, for a
+    /// log line.
     pub fn llm_order(&self) -> String {
-        let mut order = Vec::new();
-        if self.has_gemini() {
-            order.push(format!("Gemini {}", self.gemini_model));
-        }
-        if self.has_claude() {
-            order.push(format!("Claude {}", self.plan_model));
-        }
+        let mut order: Vec<String> = self
+            .llms()
+            .into_iter()
+            .map(|llm| format!("{} {}", llm.name(), self.model_of(llm)))
+            .collect();
         order.push("the built-in stand-ins".into());
         order.join(" -> ")
     }
 
     /// True when a language model can be asked at all.
     pub fn can_plan(&self) -> bool {
-        self.gemini_key.is_some() || self.anthropic_key.is_some()
+        !self.llms().is_empty()
     }
 
     pub fn can_compose(&self) -> bool {
@@ -886,9 +972,9 @@ impl Providers {
             .ok_or_else(|| ("the reply has no text".to_string(), Blame::Other))
     }
 
-    /// Asks the language models in order (Gemini, then Claude) until one gives an answer
-    /// that `read` accepts. Each is asked once. `read` turns the JSON into the value and
-    /// refuses what does not fit.
+    /// Asks the language models in order (`LLM_ORDER`: Gemini then Claude unless it says
+    /// otherwise) until one gives an answer that `read` accepts. Each is asked once. `read`
+    /// turns the JSON into the value and refuses what does not fit.
     async fn ask<T>(
         &self,
         claude_model: &str,
@@ -906,46 +992,40 @@ impl Providers {
                 .map_err(|e| format!("the reply is not the JSON asked for: {e}"))?;
             read(&text)
         };
+        let llms = self.llms();
         let mut skipped = Vec::new();
-        if self.gemini_key.is_some() {
-            match self
-                .gemini_json(system, user, &schema)
-                .await
-                .and_then(checked)
-            {
+        for (n, llm) in llms.iter().enumerate() {
+            let (model, answer) = match llm {
+                Llm::Gemini => (
+                    self.gemini_model.as_str(),
+                    self.gemini_json(system, user, &schema)
+                        .await
+                        .and_then(&checked)
+                        .map_err(|e| format!("Gemini: {e}")),
+                ),
+                Llm::Claude => (
+                    claude_model,
+                    self.claude_json(claude_model, system, user, schema.clone(), claude_timeout)
+                        .await
+                        .and_then(|text| checked(text).map_err(|e| format!("Claude: {e}"))),
+                ),
+            };
+            match answer {
                 Ok(value) => {
                     return Ok(Answered {
                         value,
-                        by: "Gemini",
-                        model: self.gemini_model.clone(),
+                        by: llm.name(),
+                        model: model.to_string(),
                         seconds: started.elapsed().as_secs_f64(),
                         skipped,
                     });
                 }
                 Err(e) => {
-                    let e = format!("Gemini: {e}");
-                    if self.anthropic_key.is_some() {
-                        eprintln!("FALLBACK: {e}; asking Claude instead");
+                    if let Some(next) = llms.get(n + 1) {
+                        eprintln!("FALLBACK: {e}; asking {} instead", next.name());
                     }
                     skipped.push(e);
                 }
-            }
-        }
-        if self.anthropic_key.is_some() {
-            let asked = self
-                .claude_json(claude_model, system, user, schema.clone(), claude_timeout)
-                .await;
-            match asked.and_then(|text| checked(text).map_err(|e| format!("Claude: {e}"))) {
-                Ok(value) => {
-                    return Ok(Answered {
-                        value,
-                        by: "Claude",
-                        model: claude_model.to_string(),
-                        seconds: started.elapsed().as_secs_f64(),
-                        skipped,
-                    });
-                }
-                Err(e) => skipped.push(e),
             }
         }
         if skipped.is_empty() {
@@ -1026,7 +1106,7 @@ impl Providers {
 
     /// The same, with who answered and how long it took.
     pub async fn plan_traced(&self, prompt: &str) -> Result<Answered<SongPlan>, String> {
-        self.plan_asking(&self.plan_model, prompt).await
+        self.plan_asking(&self.claude_model, prompt).await
     }
 
     /// The same from Claude alone with a named model, for comparing models.
@@ -1061,7 +1141,7 @@ impl Providers {
 
     pub async fn level_traced(&self, prompt: &str) -> Result<Answered<LevelIdea>, String> {
         let read = |text: &str| read_level(prompt, text);
-        let model = &self.plan_model;
+        let model = &self.claude_model;
         let system = level_system();
         self.ask(model, &system, prompt, level_schema(), PLAN_TIMEOUT, read)
             .await
@@ -1100,7 +1180,7 @@ impl Providers {
                 serde_json::from_str(text).map_err(|e| format!("the reply is not a boss: {e}"))?;
             read_boss(reply)
         };
-        let model = &self.commentary_model;
+        let model = &self.claude_model;
         self.ask(model, BOSS_SYSTEM, &ask, boss_schema(), BOSS_TIMEOUT, read)
             .await
     }
@@ -1141,7 +1221,7 @@ impl Providers {
             }
             Ok(line)
         };
-        let model = &self.commentary_model;
+        let model = &self.claude_model;
         let answered = self
             .ask(
                 model,
@@ -1657,6 +1737,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn llm_order_decides_who_is_asked_first_and_who_is_not_asked_at_all() {
+        let (url, seen) = services_seen().await;
+        let both = Providers::at(&url).with_gemini(LONG, LONG);
+        assert_eq!(
+            both.llm_order(),
+            "Gemini gemini-4-hydrogen -> Claude claude-haiku-5-5 -> the built-in stand-ins"
+        );
+        // claude,gemini: Claude answers and Gemini is never asked.
+        let claude_first = both.clone().in_order("claude,gemini");
+        assert_eq!(
+            claude_first.llm_order(),
+            "Claude claude-haiku-5-5 -> Gemini gemini-4-hydrogen -> the built-in stand-ins"
+        );
+        assert_eq!(
+            claude_first.plan_traced("synthwave").await.unwrap().by,
+            "Claude"
+        );
+        assert!(seen.lock().unwrap().is_empty());
+        // When Claude fails, Gemini is next.
+        let after = claude_first.plan_traced("refuse me").await.unwrap();
+        assert_eq!(after.by, "Gemini");
+        assert!(after.skipped[0].contains("declined"), "{:?}", after.skipped);
+        // One left out of the order is not asked, even with its key set.
+        let gemini_only = both.clone().in_order("gemini");
+        assert_eq!(gemini_only.llms(), [Llm::Gemini]);
+        let error = gemini_only.plan("quota").await.unwrap_err();
+        assert!(
+            error.starts_with("Gemini: HTTP 429") && !error.contains("Claude"),
+            "{error}"
+        );
+        // One in the order without a key is passed over, and said to be.
+        let no_key = Providers::at(&url).in_order("gemini,claude");
+        assert_eq!(
+            (no_key.llms(), no_key.llms_without_a_key()),
+            (vec![Llm::Claude], vec![Llm::Gemini])
+        );
+        assert!(no_key.can_plan());
+    }
+
+    #[test]
+    fn llm_order_is_read_leniently_and_falls_back_to_gemini_then_claude() {
+        let order = |text: &str| Llm::order(Some(text));
+        assert_eq!(Llm::order(None), (vec![Llm::Gemini, Llm::Claude], vec![]));
+        assert_eq!(order("claude,gemini").0, [Llm::Claude, Llm::Gemini]);
+        assert_eq!(
+            order(" Claude , GEMINI, claude ").0,
+            [Llm::Claude, Llm::Gemini]
+        );
+        assert_eq!(order("claude").0, [Llm::Claude]);
+        assert_eq!(
+            order("gemini,hunyuan"),
+            (vec![Llm::Gemini], vec!["hunyuan".to_string()])
+        );
+        assert_eq!(order("gpt, ,").0, [Llm::Gemini, Llm::Claude]);
+    }
+
+    #[tokio::test]
     async fn the_plan_and_the_boss_of_a_level_come_from_one_request() {
         let (url, seen) = services_seen().await;
         let providers = Providers::at(&url).with_gemini(LONG, LONG);
@@ -2145,8 +2282,15 @@ mod tests {
     #[tokio::test]
     async fn another_model_can_be_named_and_haiku_is_asked_without_a_fallback() {
         let providers = Providers::at(&services().await);
+        // Haiku is the default; the stand-in refuses it if it comes with `fallbacks`.
+        assert_eq!(providers.claude_model, "claude-haiku-5-5");
+        let made = providers.plan_traced("ลูกทุ่ง cyberpunk").await.unwrap();
+        assert_eq!(
+            (made.by, made.model.as_str()),
+            ("Claude", "claude-haiku-5-5")
+        );
         let plan = providers
-            .plan_with("claude-haiku-5-5", "ลูกทุ่ง cyberpunk")
+            .plan_with("claude-opus-5-5", "ลูกทุ่ง cyberpunk")
             .await
             .unwrap();
         assert_eq!(plan.title, "ลูกทุ่งนีออน");
