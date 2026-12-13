@@ -25,6 +25,8 @@ fixtures/dtx/
 
 # results of `just ai-smoke` and `just record-demo`
 fixtures/ai-smoke/
+# ElevenLabs' sound effects before trimming (just make-sfx); the trimmed ones are in web/public/sfx/
+fixtures/sfx-raw/
 fixtures/boss-smoke/
 fixtures/demo-video/
 

@@ -544,6 +544,17 @@ gemini-timing *args:
 warm-commentary *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- commentary {{args}}
 
+# The game's sound effects (web/public/sfx/ + manifest.json): hit-perfect, hit-great,
+# hit-good, miss, boss-hurt, boss-rage, boss-defeated and combo, made by ElevenLabs Sound
+# Effects (eleven_text_to_sound_v3) through the same gate as the server (no more than
+# ELEVENLABS_MAX_CONCURRENCY at a time). 0.5 s each, 2 s for boss-rage and boss-defeated:
+# about 280 credits for all eight. ffmpeg cuts the silence before each sound. ElevenLabs'
+# answers are kept in fixtures/sfx-raw/ (not committed): sounds already there are not made
+# again; `--force` remakes them; `--reprocess` calls no service and only trims again.
+# Without these files the game plays sounds it makes itself.
+make-sfx *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- sfx {{args}}
+
 # The four backup levels for the stage (web/public/fallback/ + manifest.json), made by the
 # real services: about $0.50 for all four. Songs already there are kept; `--force` remakes them.
 # `--rechart` composes nothing and calls no service: it charts the songs already on disk again

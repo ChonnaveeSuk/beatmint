@@ -5,6 +5,7 @@
 //!     beatmint-ai boss [prompt]         one whole boss level with the real services, each step timed
 //!     beatmint-ai fallbacks [--force]   the backup levels for web/public/fallback/
 //!     beatmint-ai commentary [--force]  every line and voice of the announcer, into DATA_DIR
+//!     beatmint-ai sfx [--force | --reprocess]  the game's sound effects for web/public/sfx/
 //!
 //! Run through `just ai-smoke` / `just make-fallbacks`, which load `.env`. A missing key is
 //! not an error: the step that needs it is skipped and named.
@@ -1013,6 +1014,269 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
     Ok(())
 }
 
+/// The game's sound effects: name, seconds asked of ElevenLabs, the most kept after the
+/// silence before the sound is cut off, and the prompt. One sound a hit can be heard 10 times
+/// a second, so the hits are as short as the API makes (0.5 s).
+const SOUND_EFFECTS: [(&str, f64, f64, &str); 8] = [
+    (
+        "hit-perfect",
+        0.5,
+        0.5,
+        "bright 8-bit chiptune sparkle blip, very short rising square wave arpeggio, arcade rhythm game perfect hit, starts instantly, dry, no reverb",
+    ),
+    (
+        "hit-great",
+        0.5,
+        0.5,
+        "crisp 8-bit chiptune ping, one short mid-high square wave note, arcade rhythm game hit, starts instantly, dry, no reverb",
+    ),
+    (
+        "hit-good",
+        0.5,
+        0.5,
+        "soft 8-bit chiptune tick, one short low square wave click, arcade game, starts instantly, dry, no reverb",
+    ),
+    (
+        "miss",
+        0.5,
+        0.5,
+        "short 8-bit chiptune error buzz, falling low sawtooth note, arcade game miss, starts instantly, dry, no reverb",
+    ),
+    (
+        "boss-hurt",
+        0.5,
+        0.5,
+        "8-bit retro arcade monster hurt grunt, short crunchy noise hit, starts instantly, dry, no reverb",
+    ),
+    (
+        "boss-rage",
+        2.0,
+        2.0,
+        "8-bit chiptune alarm, two rising square wave sirens, arcade boss becomes enraged, warning, no music",
+    ),
+    (
+        "boss-defeated",
+        2.0,
+        2.0,
+        "8-bit retro arcade boss explodes into pixels, crunchy noise blast, then a short bright victory jingle",
+    ),
+    (
+        "combo",
+        0.5,
+        0.5,
+        "8-bit chiptune power-up, quick rising square wave arpeggio, short bright arcade combo bonus, starts instantly, dry",
+    ),
+];
+/// What ElevenLabs takes for a second of sound effect when the length is given (pricing
+/// page, 13 Dec 2026).
+const SFX_CREDITS_PER_SECOND: f64 = 40.0;
+/// Where a sound is taken to start: the first moment it is louder than this.
+const SFX_START_DB: f64 = -50.0;
+/// Every sound is brought to the same peak, so the game's own mix decides what is louder.
+const SFX_PEAK_DB: f64 = -3.0;
+
+/// `n_samples` and `max_volume` from ffmpeg's volumedetect report. ffmpeg may set the
+/// filter up twice and report an empty first copy, so the last report counts.
+fn volume_stats(report: &str) -> Option<(u64, f64)> {
+    let field = |name: &str| {
+        report.lines().rev().find_map(|line| {
+            let (_, rest) = line.split_once(name)?;
+            rest.trim()
+                .trim_end_matches("dB")
+                .trim()
+                .parse::<f64>()
+                .ok()
+        })
+    };
+    let samples = field("n_samples:")?;
+    let peak = field("max_volume:")?;
+    (samples > 0.0 && peak.is_finite()).then_some((samples as u64, peak))
+}
+
+/// The gain that brings a sound peaking at `peak_db` to `SFX_PEAK_DB`; a nearly silent sound
+/// is not raised more than 12 dB, a loud one not lowered more than 12 dB.
+fn peak_gain(peak_db: f64) -> f64 {
+    let gain = 10f64.powf((SFX_PEAK_DB - peak_db) / 20.0);
+    (gain.clamp(0.25, 4.0) * 1000.0).round() / 1000.0
+}
+
+fn ffmpeg_program() -> String {
+    std::env::var("FFMPEG")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "ffmpeg".into())
+}
+
+fn run_ffmpeg(args: &[&str]) -> Result<String, String> {
+    let output = Command::new(ffmpeg_program())
+        .args(args)
+        .output()
+        .map_err(|e| format!("could not run ffmpeg: {e}"))?;
+    let report = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() {
+        return Err(format!("ffmpeg failed: {}", report.trim()));
+    }
+    Ok(report)
+}
+
+/// Cuts the silence before the sound (it must be heard the moment a key is pressed), keeps
+/// at most `longest` seconds with a short fade at the end, and writes a small mono MP3.
+/// Returns its length in seconds and the gain that brings it to the common peak.
+fn trim_sound_effect(raw: &Path, out: &Path, longest: f64) -> Result<(f64, f64), String> {
+    let trimmed = out.with_extension("trim.wav");
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let cut = format!(
+        "silenceremove=start_periods=1:start_duration=0:start_threshold={SFX_START_DB}dB:detection=peak,asetpts=PTS-STARTPTS,atrim=end={longest}"
+    );
+    run_ffmpeg(&[
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        &path(raw),
+        "-af",
+        &cut,
+        "-ac",
+        "1",
+        "-ar",
+        "44100",
+        "-c:a",
+        "pcm_s16le",
+        &path(&trimmed),
+    ])?;
+    let measured = run_ffmpeg(&[
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        &path(&trimmed),
+        "-af",
+        "volumedetect",
+        "-f",
+        "null",
+        "-",
+    ]);
+    let stats = measured.and_then(|report| {
+        volume_stats(&report).ok_or_else(|| format!("{} is silent", raw.display()))
+    });
+    let (samples, peak) = match stats {
+        Ok(stats) => stats,
+        Err(e) => {
+            let _ = std::fs::remove_file(&trimmed);
+            return Err(e);
+        }
+    };
+    let seconds = samples as f64 / 44_100.0;
+    let fade = format!("afade=t=out:st={:.3}:d=0.03", (seconds - 0.03).max(0.0));
+    let encoded = run_ffmpeg(&[
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        &path(&trimmed),
+        "-af",
+        &fade,
+        "-ac",
+        "1",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "64k",
+        &path(out),
+    ]);
+    let _ = std::fs::remove_file(&trimmed);
+    encoded?;
+    Ok(((seconds * 1000.0).round() / 1000.0, peak_gain(peak)))
+}
+
+/// The sound effects in `out` (web/public/sfx/) with `manifest.json`. ElevenLabs' answers are
+/// kept in `raw` (not committed), so `--reprocess` can trim them again without paying again.
+async fn sound_effects(
+    providers: &Providers,
+    out: &Path,
+    raw: &Path,
+    force: bool,
+    reprocess: bool,
+) -> Result<(), String> {
+    run_ffmpeg(&["-version"]).map_err(|e| format!("sound effects need ffmpeg: {e}"))?;
+    for dir in [out, raw] {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    }
+    let raw_file = |name: &str| raw.join(format!("{name}.mp3"));
+    let wanted: Vec<_> = SOUND_EFFECTS
+        .iter()
+        .filter(|(name, ..)| !reprocess && (force || !raw_file(name).exists()))
+        .collect();
+    if !wanted.is_empty() {
+        if !providers.can_compose() {
+            println!("sound effects need ELEVENLABS_API_KEY: nothing was made");
+            return Ok(());
+        }
+        let total: f64 = wanted.iter().map(|(_, asked, ..)| asked).sum();
+        println!(
+            "{} sound effects from ElevenLabs ({}), {total} s in all: about {} credits",
+            wanted.len(),
+            providers.sfx_model,
+            (total * SFX_CREDITS_PER_SECOND).round()
+        );
+        // All at once: the gate lets no more than ELEVENLABS_MAX_CONCURRENCY reach ElevenLabs.
+        let mut jobs = tokio::task::JoinSet::new();
+        for &(name, seconds, _, prompt) in wanted {
+            let providers = providers.clone();
+            jobs.spawn(async move {
+                let started = Instant::now();
+                let made = providers.sound_effect(prompt, seconds).await;
+                (name, started, made)
+            });
+        }
+        let mut failed = Vec::new();
+        while let Some(joined) = jobs.join_next().await {
+            let (name, started, made) = joined.map_err(|e| e.to_string())?;
+            match made {
+                Ok(audio) => {
+                    write(&raw_file(name), &audio)?;
+                    println!(
+                        "    {name}: {} s · {} kB",
+                        seconds(started),
+                        audio.len() / 1000
+                    );
+                }
+                Err(e) => {
+                    println!("    {name}: FAILED {e}");
+                    failed.push(name);
+                }
+            }
+        }
+        if !failed.is_empty() {
+            println!(
+                "not made: {}; run this again to try those (the others are kept)",
+                failed.join(", ")
+            );
+        }
+    }
+    let mut sounds = Vec::new();
+    for &(name, _, longest, _) in &SOUND_EFFECTS {
+        let source = raw_file(name);
+        if !source.exists() {
+            println!("    {name}: no sound yet; the game makes its own for it");
+            continue;
+        }
+        let file = format!("{name}.mp3");
+        let (seconds, gain) = trim_sound_effect(&source, &out.join(&file), longest)?;
+        let kb = std::fs::metadata(out.join(&file)).map_or(0, |m| m.len()) / 1000;
+        println!("    {name}: {seconds} s · {kb} kB · gain {gain}");
+        sounds.push(json!({ "name": name, "file": file, "seconds": seconds, "gain": gain }));
+    }
+    let manifest_path = out.join("manifest.json");
+    let manifest = json!({ "model": providers.sfx_model, "sounds": sounds });
+    write(
+        &manifest_path,
+        &serde_json::to_vec_pretty(&manifest).unwrap(),
+    )?;
+    println!("manifest: {}", manifest_path.display());
+    Ok(())
+}
+
 /// Every line and voice the announcer can need, made now so that nothing is made on stage.
 async fn commentary(providers: &Providers, data_dir: &Path, force: bool) -> Result<(), String> {
     say_missing(providers);
@@ -1108,11 +1372,16 @@ async fn main() -> ExitCode {
                 false => fallbacks(&providers, &out, flag("--force")).await,
             }
         }
+        Some("sfx") => {
+            let out = option("--out").unwrap_or_else(|| "web/public/sfx".into());
+            let raw = option("--raw").unwrap_or_else(|| "fixtures/sfx-raw".into());
+            sound_effects(&providers, &out, &raw, flag("--force"), flag("--reprocess")).await
+        }
         Some("commentary") => {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force | --rechart] [--out dir] | commentary [--force] [--data dir]".into()),
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force | --rechart] [--out dir] | commentary [--force] [--data dir] | sfx [--force | --reprocess] [--out dir] [--raw dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -1120,5 +1389,114 @@ async fn main() -> ExitCode {
             eprintln!("FAILED: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_sound_effect_is_short_and_in_the_apis_range() {
+        let (shortest, longest) = beatmint_server::providers::SFX_SECONDS;
+        for (name, asked, kept, prompt) in SOUND_EFFECTS {
+            assert!((shortest..=longest).contains(&asked), "{name}");
+            let limit = if name.starts_with("boss-rage") || name == "boss-defeated" {
+                2.0
+            } else {
+                0.5
+            };
+            assert!(kept <= limit && asked <= limit, "{name}");
+            assert!(prompt.contains("8-bit"), "{name}");
+        }
+        let seconds: f64 = SOUND_EFFECTS.iter().map(|(_, asked, ..)| asked).sum();
+        assert_eq!(seconds * SFX_CREDITS_PER_SECOND, 280.0);
+    }
+
+    #[test]
+    fn volumedetect_is_read_and_sounds_are_brought_to_one_peak() {
+        let report = "[Parsed_volumedetect_0 @ 0x1] n_samples: 22050\n[Parsed_volumedetect_0 @ 0x1] mean_volume: -20.4 dB\n[Parsed_volumedetect_0 @ 0x1] max_volume: -9.0 dB\n";
+        assert_eq!(volume_stats(report), Some((22050, -9.0)));
+        let twice = format!("[Parsed_volumedetect_0 @ 0x0] n_samples: 0\n{report}");
+        assert_eq!(volume_stats(&twice), Some((22050, -9.0)));
+        assert_eq!(volume_stats("max_volume: -inf dB\nn_samples: 10"), None);
+        assert_eq!(volume_stats("n_samples: 0\nmax_volume: -1.0 dB"), None);
+        assert_eq!(peak_gain(-9.0), 1.995);
+        assert_eq!(peak_gain(-3.0), 1.0);
+        assert_eq!(peak_gain(0.0), 0.708);
+        assert_eq!(peak_gain(-60.0), 4.0);
+        assert_eq!(peak_gain(30.0), 0.25);
+    }
+
+    /// A tone after 0.3 s of silence, as a raw answer might start: the silence is cut and
+    /// the tone kept up to the limit.
+    #[test]
+    fn the_silence_before_a_sound_is_cut_and_its_length_capped() {
+        if run_ffmpeg(&["-version"]).is_err() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("sfx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("raw.mp3");
+        run_ffmpeg(&[
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono:d=0.3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=44100:duration=1.2",
+            "-filter_complex",
+            "[0][1]concat=n=2:v=0:a=1,volume=4",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            raw.to_str().unwrap(),
+        ])
+        .unwrap();
+        let out = dir.join("hit.mp3");
+        let (seconds, gain) = trim_sound_effect(&raw, &out, 0.5).unwrap();
+        assert!(seconds > 0.45 && seconds <= 0.5, "{seconds} s");
+        // ffmpeg's sine is 1/8 loud, 4 times that peaks near -6 dB: about 3 dB to go.
+        assert!(gain > 1.2 && gain < 1.7, "gain {gain}");
+        // Decoded again, the tone is there within the first 30 ms (an MP3 decoder adds about
+        // 25 ms of its own; the game skips that when it loads the file).
+        let decoded = Command::new(ffmpeg_program())
+            .args([
+                "-v",
+                "error",
+                "-i",
+                out.to_str().unwrap(),
+                "-f",
+                "s16le",
+                "-ac",
+                "1",
+                "-ar",
+                "44100",
+                "-",
+            ])
+            .output()
+            .unwrap()
+            .stdout;
+        let first_loud = decoded
+            .chunks_exact(2)
+            .position(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() > 3000)
+            .unwrap();
+        assert!(
+            first_loud < 44_100 * 30 / 1000,
+            "the tone starts after {first_loud} samples"
+        );
+        assert!(
+            !dir.join("hit.trim.wav").exists(),
+            "the working file is removed"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

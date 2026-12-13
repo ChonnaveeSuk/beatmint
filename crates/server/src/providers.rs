@@ -17,6 +17,10 @@
 //! - Music: `POST /v1/music` (`music_v1` is removed on 2027-01-31, hence `music_v2_5`).
 //! - Speech: `POST /v1/text-to-speech/{voice_id}`. Thai needs `eleven_v3` or `eleven_v4`
 //!   family models; `eleven_multilingual_v2` and the flash models do not speak it.
+//! - Sound effects (13 Dec): `POST /v1/sound-generation` with `text`, `duration_seconds`
+//!   (0.5 to 30), `prompt_influence` (0 to 1) and `model_id`. `eleven_text_to_sound_v2` is
+//!   deprecated (removed on 2027-03-01) yet still the API's default, so the model is always
+//!   named: `eleven_text_to_sound_v3`. 40 credits a second when the duration is given.
 //!
 //! Keys are read from the environment and never printed.
 
@@ -35,6 +39,12 @@ pub const SONG_MS: u32 = 45_000;
 const PLAN_TIMEOUT: Duration = Duration::from_secs(60);
 const MUSIC_TIMEOUT: Duration = Duration::from_secs(240);
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(30);
+const SFX_TIMEOUT: Duration = Duration::from_secs(60);
+/// The shortest and longest sound effect the API makes, in seconds.
+pub const SFX_SECONDS: (f64, f64) = (0.5, 30.0);
+/// Sound effects follow their prompt closely: a game's sounds should be what was asked for.
+/// The API's default is 0.3; the range is 0 to 1.
+const SFX_PROMPT_INFLUENCE: f64 = 0.6;
 
 const COMMENTARY_TIMEOUT: Duration = Duration::from_secs(20);
 const BOSS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -282,6 +292,8 @@ pub struct Providers {
     pub claude_model: String,
     pub music_model: String,
     pub speech_model: String,
+    /// The sound effects model (`ELEVENLABS_SFX_MODEL`).
+    pub sfx_model: String,
     anthropic_url: String,
     elevenlabs_url: String,
     http: reqwest::Client,
@@ -670,6 +682,8 @@ impl Providers {
             claude_model: var("CLAUDE_MODEL").unwrap_or_else(|| CLAUDE_MODEL.into()),
             music_model: var("ELEVENLABS_MUSIC_MODEL").unwrap_or_else(|| "music_v2_5".into()),
             speech_model: var("ELEVENLABS_TTS_MODEL").unwrap_or_else(|| "eleven_v4_turbo".into()),
+            sfx_model: var("ELEVENLABS_SFX_MODEL")
+                .unwrap_or_else(|| "eleven_text_to_sound_v3".into()),
             anthropic_url: var("ANTHROPIC_BASE_URL")
                 .unwrap_or_else(|| "https://api.anthropic.com".into()),
             elevenlabs_url: var("ELEVENLABS_BASE_URL")
@@ -698,6 +712,7 @@ impl Providers {
             claude_model: CLAUDE_MODEL.into(),
             music_model: "music_v2_5".into(),
             speech_model: "eleven_v4_turbo".into(),
+            sfx_model: "eleven_text_to_sound_v3".into(),
             anthropic_url: base_url.into(),
             elevenlabs_url: base_url.into(),
             http: reqwest::Client::new(),
@@ -1404,6 +1419,33 @@ impl Providers {
             }
             made => Ok(made?),
         }
+    }
+
+    /// ElevenLabs Sound Effects makes `text` into a sound `seconds` long (0.5 to 30).
+    /// Returns an MP3. Goes through the same gate as every other ElevenLabs request.
+    pub async fn sound_effect(&self, text: &str, seconds: f64) -> Result<Vec<u8>, ComposeError> {
+        let (shortest, longest) = SFX_SECONDS;
+        if !(shortest..=longest).contains(&seconds) {
+            return Err(format!(
+                "a sound effect must be {shortest} to {longest} seconds long, not {seconds}"
+            )
+            .into());
+        }
+        let body = json!({
+            "text": text,
+            "duration_seconds": seconds,
+            "prompt_influence": SFX_PROMPT_INFLUENCE,
+            "model_id": self.sfx_model,
+        });
+        let path = "/v1/sound-generation?output_format=mp3_44100_128";
+        self.elevenlabs(
+            "ElevenLabs Sound Effects",
+            Priority::Show,
+            SFX_TIMEOUT,
+            path,
+            body,
+        )
+        .await
     }
 
     /// ElevenLabs reads `text` (Thai) aloud in the configured voice. Returns an MP3.
@@ -2555,5 +2597,50 @@ mod tests {
         assert!(!providers.can_plan() && providers.can_compose() && !providers.can_speak());
         let shown = format!("{providers:?}");
         assert!(!shown.contains("test-eleven") && shown.contains("ANTHROPIC_API_KEY"));
+    }
+
+    #[tokio::test]
+    async fn a_sound_effect_names_its_model_and_length_and_stays_in_the_apis_range() {
+        async fn sound(
+            headers: HeaderMap,
+            Query(query): Query<HashMap<String, String>>,
+            Json(body): Json<Value>,
+        ) -> (StatusCode, Vec<u8>) {
+            let shaped = headers
+                .get("xi-api-key")
+                .is_some_and(|v| v == "test-eleven")
+                && query
+                    .get("output_format")
+                    .is_some_and(|v| v == "mp3_44100_128")
+                && body["model_id"] == "eleven_text_to_sound_v3"
+                && body["duration_seconds"] == 0.5
+                && body["prompt_influence"] == 0.6
+                && body["text"] == "8-bit coin";
+            if shaped {
+                (StatusCode::OK, vec![5; 4000])
+            } else {
+                (StatusCode::UNPROCESSABLE_ENTITY, b"{}".to_vec())
+            }
+        }
+        let app = Router::new().route("/v1/sound-generation", post(sound));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let providers = Providers::at(&url);
+        assert_eq!(
+            providers.sound_effect("8-bit coin", 0.5).await.unwrap(),
+            vec![5; 4000]
+        );
+        let refused = providers.sound_effect("other", 0.5).await.unwrap_err();
+        assert!(refused.refused, "{refused}");
+        // Outside 0.5 to 30 seconds nothing is sent (and nothing is paid for).
+        for seconds in [0.3, 31.0] {
+            let error = providers
+                .sound_effect("8-bit coin", seconds)
+                .await
+                .unwrap_err();
+            assert!(error.message.contains("0.5 to 30"), "{error}");
+        }
     }
 }
