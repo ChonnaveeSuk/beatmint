@@ -767,16 +767,25 @@ async fn get_level_file(
 /// The boss of a song: the stored one, or made now and stored. Claude writes it and
 /// ElevenLabs voices its four lines, once; without them it is the built-in boss for the
 /// kind of music, with no voice. Never fails: a level always has a boss.
-async fn boss_for_song(state: &AppState, plan: &ai::SongPlan, prompt: &str) -> boss::Boss {
+///
+/// `written` is what the language model said about the boss when it was asked for the plan
+/// in the same request; `None` asks it now (a song made before it had a boss).
+async fn boss_for_song(
+    state: &AppState,
+    plan: &ai::SongPlan,
+    prompt: &str,
+    written: Option<Result<boss::Boss, String>>,
+) -> boss::Boss {
     if let Ok(Some(boss)) = state.store.song_boss(&plan.id).await {
         return boss;
     }
     let live = (!state.config.mock_ai)
         .then_some(state.providers.as_ref())
         .flatten();
-    let written = match live.filter(|providers| providers.can_plan()) {
-        Some(providers) => providers.boss(prompt, &plan.title).await,
-        None => Err("no language model".to_string()),
+    let written = match (written, live.filter(|providers| providers.can_plan())) {
+        (Some(written), _) => written,
+        (None, Some(providers)) => providers.boss(prompt, &plan.title).await,
+        (None, None) => Err("no language model".to_string()),
     };
     let mut boss = written.unwrap_or_else(|e| {
         if live.is_some() {
@@ -1292,7 +1301,7 @@ async fn post_song(
         match state.store.song_plan(&id).await {
             Ok(Some(plan)) => {
                 let boss = match state.config.boss_mode {
-                    true => Some(boss_for_song(&state, &plan, &prompt).await),
+                    true => Some(boss_for_song(&state, &plan, &prompt, None).await),
                     false => None,
                 };
                 let _ = events
@@ -1322,22 +1331,34 @@ async fn post_song(
         let live = (!state.config.mock_ai)
             .then_some(state.providers.as_ref())
             .flatten();
-        let mut plan = match live {
-            // Without Claude (no credit, an outage, too slow) the level is still made: the
-            // built-in rewrite of the prompt goes to the music service instead.
+        // With boss mode the plan and the boss come from one request to the language model.
+        let (mut plan, written_boss) = match live {
+            // Without a language model (no credit, an outage, too slow) the level is still
+            // made: the built-in rewrite of the prompt goes to the music service instead,
+            // and the boss is the built-in one, without asking a model that just failed.
             Some(providers) => {
-                let planned = tokio::time::timeout(PLAN_WAIT, providers.plan(&prompt)).await;
-                match planned.unwrap_or_else(|_| Err("Claude: no plan in time".into())) {
-                    Ok(plan) => plan,
+                let planned = async {
+                    match state.config.boss_mode {
+                        true => providers
+                            .level(&prompt)
+                            .await
+                            .map(|idea| (idea.plan, Some(idea.boss))),
+                        false => providers.plan(&prompt).await.map(|plan| (plan, None)),
+                    }
+                };
+                let planned = tokio::time::timeout(PLAN_WAIT, planned).await;
+                match planned.unwrap_or_else(|_| Err("no plan in time".into())) {
+                    Ok(planned) => planned,
                     Err(e) => {
                         eprintln!("FALLBACK: built-in rewrite of the prompt: {e}");
-                        ai::fallback_plan(&prompt)
+                        let nobody = Err("no language model answered".to_string());
+                        (ai::fallback_plan(&prompt), Some(nobody))
                     }
                 }
             }
             None => {
                 tokio::time::sleep(Duration::from_millis(state.config.mock_ai_delay_ms)).await;
-                ai::mock_plan(&prompt)
+                (ai::mock_plan(&prompt), None)
             }
         };
         let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm, "musicPrompt": plan.music_prompt, "fallback": plan.fallback });
@@ -1347,7 +1368,7 @@ async fn post_song(
         // The boss is written and voiced while the song is composed, which takes longer.
         let boss = state.config.boss_mode.then(|| {
             let (state, plan, prompt) = (state.clone(), plan.clone(), prompt.clone());
-            tokio::spawn(async move { boss_for_song(&state, &plan, &prompt).await })
+            tokio::spawn(async move { boss_for_song(&state, &plan, &prompt, written_boss).await })
         });
         let song = match live {
             Some(providers) => providers.compose_for(&mut plan, &prompt).await,

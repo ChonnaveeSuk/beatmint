@@ -488,7 +488,7 @@ ai-check:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- check
 
 # The real AI services, one at a time and timed, each step reported on its own:
-#   1 Gemini rewrites the prompt (asked again with less thinking if it took over 4 s)
+#   1 Gemini rewrites the prompt
 #   2 Claude rewrites three prompts with claude-opus-5-5 and claude-haiku-5-5, side by side
 #   3 ElevenLabs Music composes 45 s          4 the engine charts it (BPM, notes)
 #   5 a language model writes an announcer's line and ElevenLabs reads it
@@ -502,9 +502,9 @@ ai-smoke *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- smoke "$@"
 
 # One whole boss level with the real services, the way the server makes one, each step timed:
-#   1 a language model (Gemini, then Claude) writes the song's brief     2 and the boss
-#   3 ElevenLabs Music composes 45 s     4 the engine charts it with a rage phase
-#   5 ElevenLabs voices the boss's four lines
+#   1 a language model (Gemini, then Claude) writes the song's brief and the boss, in one request
+#   2 ElevenLabs Music composes 45 s     3 the engine charts it with a rage phase
+#   4 ElevenLabs voices the boss's four lines (no more than ELEVENLABS_MAX_CONCURRENCY at a time)
 # Never touches a chain: no RPC, no wallet, nothing minted. Costs ElevenLabs credits (one
 # song and four short lines, a little more than `just ai-smoke`). Results go to
 # fixtures/boss-smoke/ (not committed).
@@ -512,6 +512,13 @@ ai-smoke *args:
 [positional-arguments]
 boss-smoke *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- boss "$@"
+
+# Times Gemini alone (free; no ElevenLabs, no Claude, no chain) on the request a boss level
+# makes, once per round for each reasoning_effort. "default" sends none. 20 requests at most.
+#   just gemini-timing        just gemini-timing --efforts default,low,medium --rounds 3
+[positional-arguments]
+gemini-timing *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- gemini-timing "$@"
 
 # Every line and voice of the announcer (6 kinds of moment x 3), made ahead of time into
 # DATA_DIR so nothing is written or voiced on stage: about $0.20 once. Run it with the same

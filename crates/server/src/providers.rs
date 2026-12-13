@@ -5,10 +5,13 @@
 //! The language model is Gemini first, then Claude, then nothing (the callers have built-in
 //! stand-ins). Gemini gets 8 seconds and one try: a 429 (the free tier's quota), a 5xx, a
 //! timeout or a reply that is not the JSON asked for moves straight on to Claude.
+//! A boss level asks once for both the song's plan and the boss (`level`).
 //!
 //! Request shapes were taken from the providers' documentation on 2026-12-06:
-//! - Gemini (13 Dec, as given by the project owner; not yet tried against the real service):
-//!   the OpenAI-compatible `POST {base}/chat/completions` with `Authorization: Bearer`.
+//! - Gemini (13 Dec): the OpenAI-compatible `POST {base}/chat/completions` with
+//!   `Authorization: Bearer`. `reasoning_effort` for gemini-4-hydrogen is low, medium, high
+//!   (its default) or xhigh; thinking cannot be turned off. See docs/DECISIONS.md for the
+//!   timings behind `GEMINI_EFFORT`.
 //! - Claude: `POST /v1/messages`, JSON output through `output_config.format`.
 //! - Music: `POST /v1/music` (`music_v1` is removed on 2027-01-31, hence `music_v2_5`).
 //! - Speech: `POST /v1/text-to-speech/{voice_id}`. Thai needs `eleven_v3` or `eleven_v4`
@@ -36,8 +39,15 @@ const COMMENTARY_TIMEOUT: Duration = Duration::from_secs(20);
 const BOSS_TIMEOUT: Duration = Duration::from_secs(20);
 /// Gemini answers within this or the next provider is asked.
 const GEMINI_TIMEOUT: Duration = Duration::from_secs(8);
-/// A reply slower than this makes later requests ask for less thinking.
+/// A reply slower than this, with `reasoning_effort` set, makes the next request try without.
 const GEMINI_SLOW: Duration = Duration::from_secs(4);
+/// The `reasoning_effort` sent to Gemini unless `GEMINI_REASONING_EFFORT` says otherwise.
+/// `None` sends none, which is the model's own default.
+/// "none" was the quickest in the timings of 13 Dec (docs/DECISIONS.md).
+const GEMINI_EFFORT: Option<&str> = Some("none");
+/// How long a slow or failed request is held against the way it was asked. Gemini's speed
+/// swings from minute to minute, so nothing learnt from one request is kept for long.
+const GEMINI_MEMORY: Duration = Duration::from_secs(300);
 const GEMINI_MODEL: &str = "gemini-4-hydrogen";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// A spoken line longer than this would still be playing when the player has moved on.
@@ -203,6 +213,9 @@ pub struct Providers {
     gemini_url: String,
     gemini_timeout: Duration,
     gemini_slow: Duration,
+    /// The `reasoning_effort` to ask for, if any.
+    pub gemini_effort: Option<String>,
+    gemini_memory: Duration,
     /// What has been learnt about Gemini while running; shared by every copy.
     gemini_tuning: Arc<Mutex<GeminiTuning>>,
     anthropic_key: Option<String>,
@@ -230,15 +243,74 @@ impl std::fmt::Debug for Providers {
     }
 }
 
-/// What the requests to Gemini have taught us so far.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+/// How a request to Gemini went.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Went {
+    /// It answered after this many seconds.
+    Took(f32),
+    /// It did not answer in time.
+    Failed,
+}
+
+/// What the requests to Gemini have taught us lately: how the last one with
+/// `reasoning_effort` went and how the last one without it went. Each request goes the way
+/// that last looked better, and all of it is forgotten after a few minutes, so a single
+/// bad reply never settles how Gemini is asked for the rest of the run.
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct GeminiTuning {
-    /// A reply took longer than `GEMINI_SLOW`: ask for `reasoning_effort: low`.
-    pub low_effort: bool,
-    /// The API answered 400 to `reasoning_effort`: it is not sent again.
+    pub with_effort: Option<Went>,
+    pub plain: Option<Went>,
+    /// When the older of the two was learnt.
+    learnt_at: Option<Instant>,
+    /// The API answered 400 to the `reasoning_effort` value: it is not sent again.
     pub effort_refused: bool,
     /// The API answered 400 to `response_format`: it is not sent again.
     pub json_mode_refused: bool,
+}
+
+impl GeminiTuning {
+    /// Whether the next request should carry the configured `reasoning_effort`. It does
+    /// unless the last request with it failed or was slower than the last one without.
+    pub fn sends_effort(&self, slow: Duration) -> bool {
+        let seconds = |went: Went| match went {
+            Went::Took(seconds) => seconds,
+            Went::Failed => f32::INFINITY,
+        };
+        match (self.with_effort.map(seconds), self.plain.map(seconds)) {
+            _ if self.effort_refused => false,
+            (None, _) => true,
+            // Slow, and nothing to compare with yet: see whether leaving it out is quicker.
+            (Some(with), None) => with <= slow.as_secs_f32(),
+            (Some(with), Some(plain)) => with <= plain,
+        }
+    }
+
+    fn forget_if_older_than(&mut self, memory: Duration) {
+        if self.learnt_at.is_some_and(|at| at.elapsed() > memory) {
+            (self.with_effort, self.plain, self.learnt_at) = (None, None, None);
+        }
+    }
+}
+
+/// Why a request to Gemini failed, as far as the settings we send are concerned.
+enum Blame {
+    /// No reply in time: the way we asked may have made it slow.
+    Late,
+    /// A 400 that does not name `response_format`.
+    Refused,
+    /// The API named `response_format` in a 400.
+    JsonMode,
+    /// The quota, an overloaded server, the network: nothing a setting would change.
+    Other,
+}
+
+/// A level's plan and its boss, from one request.
+#[derive(Debug)]
+pub struct LevelIdea {
+    pub plan: SongPlan,
+    /// The plan is used even when the boss that came with it breaks a rule (too long, a
+    /// word a boss never says, a number); the caller then uses the built-in boss.
+    pub boss: Result<Boss, String>,
 }
 
 /// A language model's answer, with who gave it and how long the whole thing took.
@@ -400,6 +472,111 @@ struct PlanReply {
     difficulty: Difficulty,
 }
 
+#[derive(Deserialize)]
+struct BossReply {
+    name: String,
+    personality: String,
+    opening: String,
+    half: String,
+    victory: String,
+    defeat: String,
+}
+
+#[derive(Deserialize)]
+struct LevelReply {
+    plan: PlanReply,
+    boss: BossReply,
+}
+
+fn plan_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "music_prompt": { "type": "string" },
+            "title": { "type": "string" },
+            "bpm": { "type": "integer" },
+            "difficulty": { "type": "string", "enum": ["easy", "normal", "hard"] }
+        },
+        "required": ["music_prompt", "title", "bpm", "difficulty"],
+        "additionalProperties": false
+    })
+}
+
+fn boss_schema() -> Value {
+    let line = json!({ "type": "string" });
+    json!({
+        "type": "object",
+        "properties": {
+            "name": line, "personality": line,
+            "opening": line, "half": line, "victory": line, "defeat": line
+        },
+        "required": ["name", "personality", "opening", "half", "victory", "defeat"],
+        "additionalProperties": false
+    })
+}
+
+fn level_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "plan": plan_schema(), "boss": boss_schema() },
+        "required": ["plan", "boss"],
+        "additionalProperties": false
+    })
+}
+
+/// The instructions for a plan and a boss in one reply: both sets of rules, unchanged.
+fn level_system() -> String {
+    format!(
+        "You do two jobs for one level of BeatMint, from one text typed by a player, and \
+         answer both in a single JSON object with two parts, `plan` and `boss`.\n\n\
+         ===== Part `plan` =====\n{PLAN_SYSTEM}\n\n\
+         ===== Part `boss` =====\n{BOSS_SYSTEM}\n\n\
+         For the boss, what the player asked for is the same text, and the title of the \
+         level is the title you chose in `plan`."
+    )
+}
+
+fn read_plan(prompt: &str, plan: PlanReply) -> Result<SongPlan, String> {
+    let title: String = plan
+        .title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
+    let music_prompt = plan.music_prompt.trim().to_string();
+    if title.trim().is_empty() || music_prompt.is_empty() {
+        return Err("the plan is empty".to_string());
+    }
+    Ok(SongPlan {
+        id: ai::song_id(prompt),
+        title,
+        difficulty: plan.difficulty,
+        music_prompt,
+        bpm: plan.bpm.clamp(60, 200) as u32,
+        mock: false,
+        fallback: false,
+    })
+}
+
+fn read_boss(reply: BossReply) -> Result<Boss, String> {
+    let boss = crate::boss::checked(
+        &reply.name,
+        &reply.personality,
+        &reply.opening,
+        &reply.half,
+        &reply.victory,
+        &reply.defeat,
+    )
+    .map_err(|e| format!("the boss does not fit: {e}"))?;
+    let has_number = crate::boss::Line::ALL
+        .into_iter()
+        .any(|line| boss.line(line).chars().any(|c| c.is_ascii_digit()));
+    if has_number {
+        return Err("a line of the boss has a number".to_string());
+    }
+    Ok(boss)
+}
+
 impl Providers {
     pub fn from_env() -> Providers {
         Providers {
@@ -411,6 +588,13 @@ impl Providers {
                 .to_string(),
             gemini_timeout: GEMINI_TIMEOUT,
             gemini_slow: GEMINI_SLOW,
+            // "default" (or "off") in .env means: send none, whatever is built in here.
+            gemini_effort: match var("GEMINI_REASONING_EFFORT") {
+                Some(effort) if ["default", "off"].contains(&effort.as_str()) => None,
+                Some(effort) => Some(effort),
+                None => GEMINI_EFFORT.map(str::to_string),
+            },
+            gemini_memory: GEMINI_MEMORY,
             gemini_tuning: Default::default(),
             anthropic_key: var("ANTHROPIC_API_KEY"),
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
@@ -438,6 +622,8 @@ impl Providers {
             gemini_url: base_url.into(),
             gemini_timeout: GEMINI_TIMEOUT,
             gemini_slow: GEMINI_SLOW,
+            gemini_effort: None,
+            gemini_memory: GEMINI_MEMORY,
             gemini_tuning: Default::default(),
             anthropic_key: Some("test-anthropic".into()),
             elevenlabs_key: Some("test-eleven".into()),
@@ -464,6 +650,19 @@ impl Providers {
         self.gemini_key = Some("test-gemini".into());
         self.gemini_timeout = timeout;
         self.gemini_slow = slow;
+        self
+    }
+
+    /// For tests and timing runs: ask Gemini for this `reasoning_effort`.
+    pub fn with_gemini_effort(mut self, effort: Option<&str>) -> Providers {
+        self.gemini_effort = effort.map(str::to_string);
+        self.gemini_tuning = Default::default();
+        self
+    }
+
+    /// For timing runs: give Gemini this long instead of 8 seconds.
+    pub fn with_gemini_timeout(mut self, timeout: Duration) -> Providers {
+        self.gemini_timeout = timeout;
         self
     }
 
@@ -497,6 +696,19 @@ impl Providers {
 
     pub fn gemini_tuning(&self) -> GeminiTuning {
         *self.gemini_tuning.lock().expect("not poisoned")
+    }
+
+    /// For tests: forget what was learnt about Gemini after this long.
+    pub fn with_gemini_memory(mut self, memory: Duration) -> Providers {
+        self.gemini_memory = memory;
+        self
+    }
+
+    /// The `reasoning_effort` the next request to Gemini will carry, if any.
+    pub fn gemini_effort_now(&self) -> Option<&str> {
+        self.gemini_effort
+            .as_deref()
+            .filter(|_| self.gemini_tuning().sends_effort(self.gemini_slow))
     }
 
     /// The language models that will be asked, in order, for a log line.
@@ -539,20 +751,73 @@ impl Providers {
     }
 
     /// One request to Gemini, through its OpenAI-compatible endpoint, that must come back as
-    /// JSON. One try: the caller moves on to the next provider on any error.
+    /// JSON. One try: the caller moves on to the next provider on any error. How it went is
+    /// remembered, so that a `reasoning_effort` that fails or is slower than asking without
+    /// it is left out of the next request.
     async fn gemini_json(
         &self,
         system: &str,
         user: &str,
         schema: &Value,
     ) -> Result<String, String> {
+        let before = {
+            let mut tuning = self.gemini_tuning.lock().expect("not poisoned");
+            tuning.forget_if_older_than(self.gemini_memory);
+            *tuning
+        };
+        let effort = self.gemini_effort_now();
+        let started = Instant::now();
+        let asked = self
+            .gemini_once(system, user, schema, effort, !before.json_mode_refused)
+            .await;
+        let went = match &asked {
+            Ok(_) => Some(Went::Took(started.elapsed().as_secs_f32())),
+            Err((_, Blame::Late)) => Some(Went::Failed),
+            Err((_, Blame::Refused | Blame::JsonMode | Blame::Other)) => None,
+        };
+        let mut tuning = self.gemini_tuning.lock().expect("not poisoned");
+        match &asked {
+            Err((_, Blame::JsonMode)) => tuning.json_mode_refused = true,
+            Err((_, Blame::Refused)) if effort.is_some() => tuning.effort_refused = true,
+            _ => {}
+        }
+        match (went, effort) {
+            (Some(went), Some(_)) => tuning.with_effort = Some(went),
+            (Some(went), None) => tuning.plain = Some(went),
+            (None, _) => {}
+        }
+        if went.is_some() && tuning.learnt_at.is_none() {
+            tuning.learnt_at = Some(Instant::now());
+        }
+        if let Some(configured) = &self.gemini_effort {
+            let (was, is) = (
+                before.sends_effort(self.gemini_slow),
+                tuning.sends_effort(self.gemini_slow),
+            );
+            if was != is {
+                let now = if is { "sent again" } else { "left out" };
+                println!(
+                    "Gemini: reasoning_effort {configured} is {now} from here (with it: {:?}, without: {:?})",
+                    tuning.with_effort, tuning.plain
+                );
+            }
+        }
+        asked.map_err(|(why, _)| why)
+    }
+
+    /// The request itself, with the settings given and nothing remembered.
+    async fn gemini_once(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &Value,
+        effort: Option<&str>,
+        json_mode: bool,
+    ) -> Result<String, (String, Blame)> {
         let key = self
             .gemini_key
             .as_ref()
-            .ok_or("GEMINI_API_KEY is not set")?;
-        let tuning = self.gemini_tuning();
-        let effort = tuning.low_effort && !tuning.effort_refused;
-        let json_mode = !tuning.json_mode_refused;
+            .ok_or_else(|| ("GEMINI_API_KEY is not set".to_string(), Blame::Other))?;
         // JSON mode does not carry a schema, so the shape is spelt out in the instructions
         // and checked when the reply comes back.
         let system = format!(
@@ -568,11 +833,13 @@ impl Providers {
         if json_mode {
             body["response_format"] = json!({ "type": "json_object" });
         }
-        if effort {
-            body["reasoning_effort"] = json!("low");
+        if let Some(effort) = effort {
+            body["reasoning_effort"] = json!(effort);
         }
-        let started = Instant::now();
-        let seconds = self.gemini_timeout.as_secs_f32();
+        let late = || {
+            let seconds = self.gemini_timeout.as_secs_f32();
+            (format!("no reply within {seconds} s"), Blame::Late)
+        };
         let sent = self
             .http
             .post(format!("{}/chat/completions", self.gemini_url))
@@ -583,55 +850,40 @@ impl Providers {
             .await;
         let response = match sent {
             Ok(response) => response,
-            Err(e) if e.is_timeout() => return Err(format!("no reply within {seconds} s")),
-            Err(e) => return Err(e.without_url().to_string()),
+            Err(e) if e.is_timeout() => return Err(late()),
+            Err(e) => return Err((e.without_url().to_string(), Blame::Other)),
         };
-        let status = response.status();
-        if status == reqwest::StatusCode::BAD_REQUEST {
+        let status = response.status().as_u16();
+        if !response.status().is_success() {
             let text = response.text().await.unwrap_or_default();
-            // A setting this model does not take is not sent again. When the reply does not
-            // say which one it was, the thinking level goes first.
-            let mut tuning = self.gemini_tuning.lock().expect("not poisoned");
-            if effort && (text.contains("reasoning_effort") || !text.contains("response_format")) {
-                tuning.effort_refused = true;
-            } else if json_mode && text.contains("response_format") {
-                tuning.json_mode_refused = true;
-            }
-            return Err(brief(status.as_u16(), &text));
-        }
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            let said = brief(status.as_u16(), &text);
-            return Err(match status.as_u16() {
-                429 => format!("{said} (over the quota)"),
-                _ => said,
+            let said = brief(status, &text);
+            return Err(match status {
+                400 if json_mode && text.contains("response_format") => (said, Blame::JsonMode),
+                400 => (said, Blame::Refused),
+                429 => (format!("{said} (over the quota)"), Blame::Other),
+                _ => (said, Blame::Other),
             });
         }
         let reply: Value = match response.json().await {
             Ok(reply) => reply,
-            Err(e) if e.is_timeout() => return Err(format!("no reply within {seconds} s")),
-            Err(e) => return Err(format!("unreadable reply: {}", e.without_url())),
-        };
-        let took = started.elapsed();
-        if took > self.gemini_slow && !tuning.low_effort {
-            self.gemini_tuning.lock().expect("not poisoned").low_effort = true;
-            if !tuning.effort_refused {
-                println!(
-                    "Gemini took {:.1} s: asking for low reasoning effort from now on",
-                    took.as_secs_f32()
-                );
+            Err(e) if e.is_timeout() => return Err(late()),
+            Err(e) => {
+                let why = format!("unreadable reply: {}", e.without_url());
+                return Err((why, Blame::Other));
             }
-        }
+        };
         let choice = &reply["choices"][0];
         match choice["finish_reason"].as_str() {
             Some("stop") | None => {}
-            Some(other) => return Err(format!("the reply stopped early ({other})")),
+            Some(other) => {
+                return Err((format!("the reply stopped early ({other})"), Blame::Other));
+            }
         }
         choice["message"]["content"]
             .as_str()
             .map(|text| unfenced(text).to_string())
             .filter(|text| !text.is_empty())
-            .ok_or_else(|| "the reply has no text".to_string())
+            .ok_or_else(|| ("the reply has no text".to_string(), Blame::Other))
     }
 
     /// Asks the language models in order (Gemini, then Claude) until one gives an answer
@@ -784,42 +1036,54 @@ impl Providers {
     }
 
     async fn plan_asking(&self, model: &str, prompt: &str) -> Result<Answered<SongPlan>, String> {
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "music_prompt": { "type": "string" },
-                "title": { "type": "string" },
-                "bpm": { "type": "integer" },
-                "difficulty": { "type": "string", "enum": ["easy", "normal", "hard"] }
-            },
-            "required": ["music_prompt", "title", "bpm", "difficulty"],
-            "additionalProperties": false
-        });
         let read = |text: &str| {
             let plan: PlanReply = serde_json::from_str(text)
                 .map_err(|e| format!("the reply is not the plan asked for: {e}"))?;
-            let title: String = plan
-                .title
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(40)
-                .collect();
-            let music_prompt = plan.music_prompt.trim().to_string();
-            if title.trim().is_empty() || music_prompt.is_empty() {
-                return Err("the plan is empty".to_string());
-            }
-            Ok(SongPlan {
-                id: ai::song_id(prompt),
-                title,
-                difficulty: plan.difficulty,
-                music_prompt,
-                bpm: plan.bpm.clamp(60, 200) as u32,
-                mock: false,
-                fallback: false,
-            })
+            read_plan(prompt, plan)
         };
-        self.ask(model, PLAN_SYSTEM, prompt, schema, PLAN_TIMEOUT, read)
+        self.ask(
+            model,
+            PLAN_SYSTEM,
+            prompt,
+            plan_schema(),
+            PLAN_TIMEOUT,
+            read,
+        )
+        .await
+    }
+
+    /// The plan of a level and its boss from one request to a language model, which is
+    /// quicker than two and counts once against a quota. A reply whose plan is good is
+    /// used even if its boss breaks a rule: the caller has a built-in boss for that.
+    pub async fn level(&self, prompt: &str) -> Result<LevelIdea, String> {
+        Ok(self.level_traced(prompt).await?.value)
+    }
+
+    pub async fn level_traced(&self, prompt: &str) -> Result<Answered<LevelIdea>, String> {
+        let read = |text: &str| read_level(prompt, text);
+        let model = &self.plan_model;
+        let system = level_system();
+        self.ask(model, &system, prompt, level_schema(), PLAN_TIMEOUT, read)
             .await
+    }
+
+    /// For timing runs: the same request to Gemini alone, once, with exactly this
+    /// `reasoning_effort` (or none), remembering nothing. `Ok` when the reply is a level.
+    pub async fn gemini_level_once(
+        &self,
+        prompt: &str,
+        effort: Option<&str>,
+    ) -> Result<LevelIdea, String> {
+        let schema = level_schema();
+        let text = self
+            .gemini_once(&level_system(), prompt, &schema, effort, true)
+            .await
+            .map_err(|(why, _)| why)?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|e| format!("the reply is not JSON: {e}"))?;
+        fits_schema(&value, &schema)
+            .map_err(|e| format!("the reply is not the JSON asked for: {e}"))?;
+        read_level(prompt, &text)
     }
 
     /// A language model invents the boss of a level from the player's prompt and the level's
@@ -830,48 +1094,14 @@ impl Providers {
     }
 
     pub async fn boss_traced(&self, prompt: &str, title: &str) -> Result<Answered<Boss>, String> {
-        let line = json!({ "type": "string" });
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "name": line, "personality": line,
-                "opening": line, "half": line, "victory": line, "defeat": line
-            },
-            "required": ["name", "personality", "opening", "half", "victory", "defeat"],
-            "additionalProperties": false
-        });
         let ask = format!("What the player asked for: {prompt}\nTitle of the level: {title}");
-        #[derive(Deserialize)]
-        struct Reply {
-            name: String,
-            personality: String,
-            opening: String,
-            half: String,
-            victory: String,
-            defeat: String,
-        }
         let read = |text: &str| {
-            let reply: Reply =
+            let reply: BossReply =
                 serde_json::from_str(text).map_err(|e| format!("the reply is not a boss: {e}"))?;
-            let boss = crate::boss::checked(
-                &reply.name,
-                &reply.personality,
-                &reply.opening,
-                &reply.half,
-                &reply.victory,
-                &reply.defeat,
-            )
-            .map_err(|e| format!("the boss does not fit: {e}"))?;
-            let has_number = crate::boss::Line::ALL
-                .into_iter()
-                .any(|line| boss.line(line).chars().any(|c| c.is_ascii_digit()));
-            if has_number {
-                return Err("a line of the boss has a number".to_string());
-            }
-            Ok(boss)
+            read_boss(reply)
         };
         let model = &self.commentary_model;
-        self.ask(model, BOSS_SYSTEM, &ask, schema, BOSS_TIMEOUT, read)
+        self.ask(model, BOSS_SYSTEM, &ask, boss_schema(), BOSS_TIMEOUT, read)
             .await
     }
 
@@ -1041,6 +1271,15 @@ impl Providers {
     }
 }
 
+fn read_level(prompt: &str, text: &str) -> Result<LevelIdea, String> {
+    let reply: LevelReply =
+        serde_json::from_str(text).map_err(|e| format!("the reply is not a level: {e}"))?;
+    Ok(LevelIdea {
+        plan: read_plan(prompt, reply.plan)?,
+        boss: read_boss(reply.boss),
+    })
+}
+
 async fn audio(what: &str, response: reqwest::Response) -> Result<Vec<u8>, String> {
     let bytes = response
         .bytes()
@@ -1109,7 +1348,13 @@ mod tests {
         if user.contains("outage") {
             return refuse(StatusCode::SERVICE_UNAVAILABLE, "overloaded");
         }
-        if user.contains("slow") {
+        let thinking_less = body.get("reasoning_effort").is_some();
+        if user.contains("slow")
+            || (user.contains("worse when asked to think less") && thinking_less)
+        {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if user.contains("better when asked to think less") && !thinking_less {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         let plan = json!({
@@ -1120,8 +1365,19 @@ mod tests {
         });
         let line = "ลองดูสิว่านิ้วจะตามทันไหม";
         let mut finish = "stop";
-        let content = if system.contains("\"opening\"") {
-            json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line }).to_string()
+        let boss = json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line });
+        let content = if system.contains("===== Part `boss` =====") {
+            if user.contains("no boss part") {
+                json!({ "plan": plan }).to_string()
+            } else if user.contains("counting boss") {
+                let mut counting = boss.clone();
+                counting["half"] = json!("เหลือ 50 แล้วนะเนี่ย");
+                json!({ "plan": plan, "boss": counting }).to_string()
+            } else {
+                json!({ "plan": plan, "boss": boss }).to_string()
+            }
+        } else if system.contains("\"opening\"") {
+            boss.to_string()
         } else if user.contains("garbage") {
             "Sure! Here is the plan you asked for.".to_string()
         } else if user.contains("wrong shape") {
@@ -1191,6 +1447,19 @@ mod tests {
                     StatusCode::OK,
                     Json(
                         json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": text }] }),
+                    ),
+                );
+            }
+            if body["output_config"]["format"]["schema"]["properties"]["plan"].is_object() {
+                let line = "ลองดูสิว่านิ้วจะตามทันไหม";
+                let text = json!({
+                    "plan": { "music_prompt": "Instrumental luk thung, 128 BPM", "title": "จาก Claude", "bpm": 128, "difficulty": "normal" },
+                    "boss": { "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": line }
+                });
+                return (
+                    StatusCode::OK,
+                    Json(
+                        json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": text.to_string() }] }),
                     ),
                 );
             }
@@ -1305,7 +1574,7 @@ mod tests {
         assert_eq!((boss.by, boss.value.name.as_str()), ("Gemini", "เจ้าซินธ์"));
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 3);
-        // JSON mode is asked for; the thinking level is not touched until a reply is slow.
+        // JSON mode is asked for; no thinking level is sent unless one is configured.
         assert_eq!(seen[0]["response_format"]["type"], "json_object");
         assert!(
             seen.iter()
@@ -1388,40 +1657,151 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_slow_gemini_is_asked_to_think_less_until_the_api_refuses_that() {
+    async fn the_plan_and_the_boss_of_a_level_come_from_one_request() {
         let (url, seen) = services_seen().await;
-        let providers = Providers::at(&url).with_gemini(LONG, Duration::from_millis(100));
-        assert_eq!(providers.gemini_tuning(), GeminiTuning::default());
-        assert_eq!(providers.plan_traced("quick").await.unwrap().by, "Gemini");
+        let providers = Providers::at(&url).with_gemini(LONG, LONG);
+        let level = providers.level_traced("synthwave").await.unwrap();
+        assert_eq!(level.by, "Gemini");
+        assert_eq!(level.value.plan.title, "จาก Gemini");
+        assert_eq!(level.value.boss.unwrap().name, "เจ้าซินธ์");
+        assert_eq!(seen.lock().unwrap().len(), 1, "one request, not two");
+        // A boss that breaks a rule does not cost the plan, and nobody else is asked.
+        let level = providers.level_traced("counting boss").await.unwrap();
+        assert_eq!(level.by, "Gemini");
+        assert_eq!(level.value.plan.title, "จาก Gemini");
+        assert!(level.value.boss.unwrap_err().contains("number"));
+        // A reply without one of the two parts is not the JSON asked for: Claude is next.
+        let level = providers.level_traced("no boss part").await.unwrap();
+        assert_eq!(level.by, "Claude");
         assert!(
-            !providers.gemini_tuning().low_effort,
-            "a quick reply changes nothing"
+            level.skipped[0].contains("\"boss\" is missing"),
+            "{:?}",
+            level.skipped
         );
-        // Slower than the limit: the answer is used, and later requests ask for less thinking.
-        assert_eq!(providers.plan_traced("slow").await.unwrap().by, "Gemini");
-        assert!(providers.gemini_tuning().low_effort);
+        assert_eq!(level.value.plan.title, "จาก Claude");
+        assert_eq!(level.value.boss.unwrap().name, "เจ้าบีต");
+        // The timing run asks Gemini alone, with exactly the effort it is given.
+        let before = providers.gemini_tuning();
+        let timed = providers
+            .gemini_level_once("synthwave", Some("medium"))
+            .await;
+        assert_eq!(timed.unwrap().plan.title, "จาก Gemini");
         assert_eq!(
-            providers.clone().plan_traced("quick").await.unwrap().by,
-            "Gemini"
+            seen.lock().unwrap().last().unwrap()["reasoning_effort"],
+            "medium"
         );
-        assert_eq!(seen.lock().unwrap()[2]["reasoning_effort"], "low");
-        // The API says 400 to it: this request goes to Claude, and it is never sent again.
+        assert_eq!(providers.gemini_tuning(), before, "and remembers nothing");
+    }
+
+    #[tokio::test]
+    async fn an_effort_that_is_slower_than_asking_without_it_is_left_out() {
+        let (url, seen) = services_seen().await;
+        let slow = Duration::from_millis(100);
+        let providers = Providers::at(&url)
+            .with_gemini(LONG, slow)
+            .with_gemini_effort(Some("low"));
+        let efforts = |seen: &Seen| -> Vec<bool> {
+            let seen = seen.lock().unwrap();
+            seen.iter()
+                .map(|body| body.get("reasoning_effort").is_some())
+                .collect()
+        };
+        // Quick with it: it stays.
+        for _ in 0..2 {
+            assert_eq!(providers.plan_traced("quick").await.unwrap().by, "Gemini");
+        }
+        assert_eq!(efforts(&seen), [true, true]);
+        // Slow with it: the next request leaves it out to compare, finds that quicker,
+        // and it stays out. Copies of `Providers` share what was learnt.
+        let prompt = "worse when asked to think less";
+        for _ in 0..4 {
+            assert_eq!(
+                providers.clone().plan_traced(prompt).await.unwrap().by,
+                "Gemini"
+            );
+        }
+        assert_eq!(efforts(&seen)[2..], [true, false, false, false]);
+        assert_eq!(providers.gemini_effort_now(), None);
+
+        // The other way round: slow with it, slower still without, so it comes back.
+        let (url, seen) = services_seen().await;
+        let providers = Providers::at(&url)
+            .with_gemini(LONG, Duration::ZERO)
+            .with_gemini_effort(Some("low"));
+        let prompt = "better when asked to think less";
+        for _ in 0..4 {
+            assert_eq!(providers.plan_traced(prompt).await.unwrap().by, "Gemini");
+        }
+        assert_eq!(efforts(&seen), [true, false, true, true]);
+    }
+
+    #[tokio::test]
+    async fn an_effort_that_fails_is_never_sent_again_and_other_failures_change_nothing() {
+        // A timeout with the effort set: this request goes to Claude, the next goes without.
+        let (url, seen) = services_seen().await;
+        let providers = Providers::at(&url)
+            .with_gemini(Duration::from_millis(120), LONG)
+            .with_gemini_effort(Some("low"));
+        let late = providers
+            .plan_traced("worse when asked to think less")
+            .await
+            .unwrap();
+        assert_eq!(late.by, "Claude");
+        assert_eq!(providers.gemini_tuning().with_effort, Some(Went::Failed));
+        for _ in 0..2 {
+            let plan = providers
+                .plan_traced("worse when asked to think less")
+                .await;
+            assert_eq!(plan.unwrap().by, "Gemini");
+        }
+        // That is not held against it for ever: once it is old, the effort is tried again.
+        let forgetful = providers.clone().with_gemini_memory(Duration::ZERO);
+        assert_eq!(forgetful.plan_traced("quick").await.unwrap().by, "Gemini");
+        assert_eq!(forgetful.gemini_effort_now(), Some("low"));
+        // A 400 to it: it is not sent again, however long ago that was.
+        let providers = Providers::at(&url)
+            .with_gemini(LONG, LONG)
+            .with_gemini_effort(Some("none"));
         let refused = providers.plan_traced("no effort knob").await.unwrap();
         assert_eq!(refused.by, "Claude");
         assert!(
-            refused.skipped[0].contains("HTTP 400"),
+            refused.skipped[0].starts_with("Gemini: HTTP 400"),
             "{:?}",
             refused.skipped
         );
-        assert!(providers.gemini_tuning().effort_refused);
         assert_eq!(
             providers.plan_traced("no effort knob").await.unwrap().by,
             "Gemini"
         );
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 5);
-        assert_eq!(seen[3]["reasoning_effort"], "low");
-        assert!(seen[4].get("reasoning_effort").is_none());
+        assert!(providers.gemini_tuning().effort_refused);
+        // The quota or an overloaded server says nothing about the effort: it is kept.
+        let providers = Providers::at(&url)
+            .with_gemini(LONG, LONG)
+            .with_gemini_effort(Some("low"));
+        for prompt in ["quota", "outage"] {
+            assert_eq!(providers.plan_traced(prompt).await.unwrap().by, "Claude");
+        }
+        assert_eq!(providers.gemini_tuning(), GeminiTuning::default());
+        assert_eq!(providers.gemini_effort_now(), Some("low"));
+        let sent: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|body| body["reasoning_effort"].clone())
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                json!("low"),
+                Value::Null,
+                Value::Null,
+                json!("low"),
+                json!("none"),
+                Value::Null,
+                json!("low"),
+                json!("low")
+            ]
+        );
     }
 
     #[tokio::test]

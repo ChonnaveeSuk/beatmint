@@ -195,12 +195,14 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 6. เอา `MOCK_AI=1` ออกจาก `.env` แล้ว restart server: ต้องขึ้น `songs are made by … and ElevenLabs music_v2_5` (ถ้ายังมี `MOCK_AI=1` อยู่ server จะใช้ของจำลองต่อ เพื่อไม่ให้ซ้อมแล้วเสียเงินโดยไม่ตั้งใจ)
 7. `REAL_AI=1 just record-demo` อัดวิดีโอสำรองด้วยเพลงจริง
 
-### Gemini เป็น LLM ตัวแรก (13 ธ.ค.) ⏳ ยังไม่เคยเรียกของจริง
+### Gemini เป็น LLM ตัวแรก (13 ธ.ค.) · เรียกของจริงแล้ว ตอบได้แต่ความเร็วแกว่งมาก
 
 ลำดับ: Gemini → Claude → โหมดสำรองในตัว ใส่ `GEMINI_API_KEY` ใน `.env` (เปลี่ยนรุ่นด้วย `GEMINI_MODEL` ค่าเริ่มต้น `gemini-4-hydrogen`) มี key ตัวเดียวก็พอ ไม่ต้องมีเครดิต Claude
 
 - Gemini ได้เวลา 8 วินาที เรียกครั้งเดียว: 429 (โควตาแพ็กเกจฟรี), 5xx, timeout หรือ JSON ผิดรูปแบบ → ไป Claude ทันที log ของ server ขึ้น `FALLBACK: Gemini: …`
-- ถ้าตอบช้ากว่า 4 วินาที คำขอถัดไปจะขอ `reasoning_effort: low` เอง (log: `Gemini took … s`)
+- ส่ง `reasoning_effort: none` เป็นค่าเริ่มต้น (เร็วที่สุดจากการวัด 13 ธ.ค.: 3.7–5.1 วินาทีเมื่อตอบ แต่ยังเกิน 8 วินาที 2 ใน 5 ครั้ง) เปลี่ยนด้วย `GEMINI_REASONING_EFFORT` ใน `.env` ถ้าส่งค่าแล้ว timeout หรือช้ากว่าไม่ส่ง server จะสลับเองและลืมผลหลัง 5 นาที (log: `Gemini: reasoning_effort … is left out from here`)
+- ด่านบอสเรียก LLM ครั้งเดียวได้ทั้งแผนเพลงและบอส
+- `just gemini-timing` วัดเวลา Gemini อย่างเดียว (ฟรี ไม่เรียก ElevenLabs) เช่น `just gemini-timing --efforts none,default --rounds 3` ไม่เกิน 20 คำขอต่อครั้ง
 - `just ai-check` บอกว่ามี `GEMINI_API_KEY` หรือไม่ (set / not set เท่านั้น) และลำดับที่จะใช้
 - `just ai-smoke` ขั้นที่ 1 ทดสอบ Gemini และจับเวลา · `just ai-smoke --skip-claude` ถ้ายังไม่มีเครดิต Claude
 - `just boss-smoke` สร้างบอส 1 ตัวครบขั้นตอนด้วยของจริง (แผนเพลง, บอส, เพลง, ด่านพร้อม rage phase, เสียงบอส 4 ประโยค) พิมพ์เวลาแต่ละขั้น ไม่แตะ chain ผลอยู่ใน `fixtures/boss-smoke/` ใช้เครดิต ElevenLabs มากกว่า `ai-smoke` เล็กน้อย

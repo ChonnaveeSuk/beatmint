@@ -19,7 +19,7 @@ use beatmint_server::store::Store;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const SMOKE_PROMPT: &str = "synthwave ขับรถกลางคืน เร็ว มันส์";
 const BOSS_PROMPT: &str = "หมอลำซิ่ง 150 BPM งานวัด";
@@ -152,6 +152,10 @@ fn check(providers: &Providers) {
         providers.speech_model
     );
     println!(
+        "Gemini reasoning_effort: {} (GEMINI_REASONING_EFFORT)",
+        providers.gemini_effort.as_deref().unwrap_or("not sent")
+    );
+    println!(
         "ElevenLabs: at most {} requests at the same time (ELEVENLABS_MAX_CONCURRENCY)",
         providers.elevenlabs_at_once()
     );
@@ -229,24 +233,9 @@ async fn smoke(
                 println!("        {}", made.value.music_prompt);
                 report["gemini"] =
                     json!({ "seconds": took, "model": made.model, "plan": made.value });
-                let mut result = format!("ok · {took} s");
-                // Slower than 4 s: the server would ask for less thinking from then on. Asked
-                // once more here, to see what that buys.
-                if alone.gemini_tuning().low_effort {
-                    let started = Instant::now();
-                    let again = alone.plan_traced(prompt).await;
-                    let took_low = seconds(started);
-                    let refused = alone.gemini_tuning().effort_refused;
-                    let low = match (&again, refused) {
-                        (_, true) => "the API refused reasoning_effort (400): it will not be sent"
-                            .to_string(),
-                        (Ok(_), false) => format!("{took_low} s with reasoning_effort low"),
-                        (Err(e), false) => format!("with reasoning_effort low it FAILED: {e}"),
-                    };
-                    println!("    slower than 4 s, so asked again: {low}");
-                    report["gemini"]["lowEffort"] = json!(low);
-                    result = format!("{result} · {low}");
-                }
+                let effort = providers.gemini_effort.as_deref().unwrap_or("not sent");
+                report["gemini"]["reasoningEffort"] = json!(effort);
+                let result = format!("ok · {took} s · reasoning_effort {effort}");
                 gemini_plan = Some(made.value);
                 result
             }
@@ -496,6 +485,114 @@ async fn smoke(
     Ok(())
 }
 
+/// Times Gemini alone on the request a boss level makes (plan and boss in one reply), once
+/// per round for each `reasoning_effort`, in turn so that a slow minute hits them all alike.
+/// "default" sends none. Nothing but Gemini is called: no ElevenLabs, no Claude, no chain.
+async fn gemini_timing(
+    providers: &Providers,
+    efforts: &[String],
+    rounds: usize,
+    pause: Duration,
+) -> Result<(), String> {
+    const MOST_CALLS: usize = 20;
+    const SERVER_WAIT: f64 = 8.0;
+    if !providers.has_gemini() {
+        println!("not set in .env: GEMINI_API_KEY");
+        return Ok(());
+    }
+    let calls = efforts.len() * rounds;
+    if calls == 0 || calls > MOST_CALLS {
+        return Err(format!(
+            "{} efforts x {rounds} rounds is {calls} requests: it must be 1 to {MOST_CALLS}",
+            efforts.len()
+        ));
+    }
+    let prompts = [BOSS_PROMPT, SMOKE_PROMPT, COMPARE_PROMPTS[2]];
+    // Longer than the server waits, to see how long a slow reply really takes.
+    let patient = providers
+        .clone()
+        .with_gemini_timeout(Duration::from_secs(25));
+    println!(
+        "Gemini {} · plan and boss in one request · {calls} requests, {} s apart",
+        providers.gemini_model,
+        pause.as_secs()
+    );
+    let mut results: Vec<Vec<Result<f64, String>>> = vec![Vec::new(); efforts.len()];
+    let mut asked = 0;
+    for round in 0..rounds {
+        let prompt = prompts[round % prompts.len()];
+        for (e, effort) in efforts.iter().enumerate() {
+            // A value the API refuses outright is not asked again.
+            if results[e]
+                .iter()
+                .any(|r| r.as_ref().is_err_and(|e| e.starts_with("HTTP 400")))
+            {
+                continue;
+            }
+            if asked > 0 {
+                tokio::time::sleep(pause).await;
+            }
+            asked += 1;
+            let sent = (effort != "default").then_some(effort.as_str());
+            let started = Instant::now();
+            let made = patient.gemini_level_once(prompt, sent).await;
+            let took = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+            let result = match made {
+                Ok(idea) => {
+                    let boss = match &idea.boss {
+                        Ok(boss) => format!("boss \"{}\"", boss.name),
+                        Err(e) => format!("boss refused ({e})"),
+                    };
+                    println!(
+                        "  round {} {effort:<8} {took:>6.2} s  ok · \"{}\" · {} BPM · {boss}",
+                        round + 1,
+                        idea.plan.title,
+                        idea.plan.bpm
+                    );
+                    Ok(took)
+                }
+                Err(e) => {
+                    println!(
+                        "  round {} {effort:<8} {took:>6.2} s  FAILED · {e}",
+                        round + 1
+                    );
+                    Err(e)
+                }
+            };
+            results[e].push(result);
+        }
+    }
+    println!("\nRESULT ({asked} requests)");
+    println!("  effort    ok  median   fastest  slowest  over {SERVER_WAIT} s  failures");
+    for (effort, results) in efforts.iter().zip(&results) {
+        let mut times: Vec<f64> = results
+            .iter()
+            .filter_map(|r| r.as_ref().ok().copied())
+            .collect();
+        times.sort_by(f64::total_cmp);
+        let failures: Vec<&str> = results
+            .iter()
+            .filter_map(|r| r.as_ref().err().map(String::as_str))
+            .collect();
+        let (median, fastest, slowest) = match times.as_slice() {
+            [] => ("-".to_string(), "-".to_string(), "-".to_string()),
+            times => (
+                format!("{:.2}", times[times.len() / 2]),
+                format!("{:.2}", times[0]),
+                format!("{:.2}", times[times.len() - 1]),
+            ),
+        };
+        let late = times.iter().filter(|t| **t > SERVER_WAIT).count();
+        println!(
+            "  {effort:<8} {:>2}/{:<2} {median:>6}  {fastest:>7}  {slowest:>7}  {late:>10}  {}",
+            times.len(),
+            results.len(),
+            failures.join(" | ")
+        );
+    }
+    Ok(())
+}
+
 /// One whole boss level made by the real services, the way the server makes one, with the
 /// time each step took. Nothing here knows about a chain: no RPC, no wallet, no transaction.
 async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(), String> {
@@ -511,72 +608,64 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
     let mut rows: Vec<(&str, f64, String)> = Vec::new();
     let mut report = json!({ "prompt": prompt });
 
-    // ---- 1: the song's plan.
-    println!("1/5 A language model rewrites the prompt into a brief for the music");
+    // ---- 1: the song's plan and the boss, from one request as on the server.
+    println!(
+        "1/4 A language model writes the brief for the music and invents the boss, in one request"
+    );
     let started = Instant::now();
-    let mut plan = match providers.plan_traced(prompt).await {
+    let asked = match providers.can_plan() {
+        true => providers.level_traced(prompt).await,
+        false => Err("no language model key is set".to_string()),
+    };
+    let (mut plan, mut made_boss) = match asked {
         Ok(made) => {
             for skipped in &made.skipped {
                 println!("    skipped: {skipped}");
             }
+            let plan = made.value.plan;
             println!(
                 "    {} ({}) · \"{}\" · {} BPM · {:?}",
-                made.by, made.model, made.value.title, made.value.bpm, made.value.difficulty
+                made.by, made.model, plan.title, plan.bpm, plan.difficulty
             );
-            rows.push((
-                "Plan",
-                seconds(started),
-                format!("ok · {} {}", made.by, made.model),
-            ));
-            made.value
+            let (boss, result) = match made.value.boss {
+                Ok(boss) => (boss, format!("ok · {} {}", made.by, made.model)),
+                Err(e) => {
+                    println!("    the boss that came with it was refused ({e})");
+                    println!(
+                        "    using the built-in boss for this kind of music, as the server would"
+                    );
+                    let boss = boss::fallback(prompt, &plan.title);
+                    (
+                        boss,
+                        format!("ok · {} {} · BUILT-IN boss", made.by, made.model),
+                    )
+                }
+            };
+            rows.push(("Level", seconds(started), result));
+            (plan, boss)
         }
         Err(e) => {
             println!("    no language model answered ({e})");
-            println!("    using the built-in rewrite, as the server would");
+            println!("    using the built-in rewrite and the built-in boss, as the server would");
             rows.push((
-                "Plan",
+                "Level",
                 seconds(started),
                 "BUILT-IN · no language model answered".into(),
             ));
-            ai::fallback_plan(prompt)
+            let plan = ai::fallback_plan(prompt);
+            let boss = boss::fallback(prompt, &plan.title);
+            (plan, boss)
         }
     };
     println!("        {}", plan.music_prompt);
-
-    // ---- 2: the boss.
-    println!("2/5 A language model invents the boss");
-    let started = Instant::now();
-    let mut made_boss = match providers.boss_traced(prompt, &plan.title).await {
-        Ok(made) => {
-            for skipped in &made.skipped {
-                println!("    skipped: {skipped}");
-            }
-            rows.push((
-                "Boss",
-                seconds(started),
-                format!("ok · {} {}", made.by, made.model),
-            ));
-            made.value
-        }
-        Err(e) => {
-            println!("    no language model answered ({e})");
-            println!("    using the built-in boss for this kind of music, as the server would");
-            rows.push((
-                "Boss",
-                seconds(started),
-                "BUILT-IN · no language model answered".into(),
-            ));
-            boss::fallback(prompt, &plan.title)
-        }
-    };
     println!("    {} · {}", made_boss.name, made_boss.personality);
     for line in boss::Line::ALL {
         println!("      {:<8} {}", line.slug(), made_boss.line(line));
     }
 
-    // ---- 3: the song.
+    // ---- 2: the song.
     println!(
-        "3/5 ElevenLabs Music ({}) composes {} s",
+        "2/4 ElevenLabs Music ({}) composes {} s",
         providers.music_model,
         SONG_MS / 1000
     );
@@ -602,7 +691,7 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
     };
 
     // ---- 4: the level, with the boss's rage phase.
-    println!("4/5 The engine charts the boss level");
+    println!("3/4 The engine charts the boss level");
     let started = Instant::now();
     if have_song {
         match chart_as(&song_path, plan.difficulty, true) {
@@ -638,9 +727,10 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
         rows.push(("Engine", 0.0, "skipped · there is no song to chart".into()));
     }
 
-    // ---- 5: the boss's four lines, voiced at the same time as on the server.
+    // ---- 4: the boss's four lines, asked for together as on the server; the gate lets
+    // as many through at a time as the account allows.
     println!(
-        "5/5 ElevenLabs speech ({}) voices the boss's four lines at once",
+        "4/4 ElevenLabs speech ({}) voices the boss's four lines",
         providers.speech_model
     );
     let started = Instant::now();
@@ -699,7 +789,7 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
 
     report["plan"] = json!(plan);
     report["boss"] = json!(made_boss);
-    report["gemini"] = json!({ "lowEffort": providers.gemini_tuning().low_effort, "effortRefused": providers.gemini_tuning().effort_refused });
+    report["gemini"] = json!({ "reasoningEffort": providers.gemini_effort });
     report["steps"] = json!(
         rows.iter()
             .map(|(step, took, result)| json!({ "step": step, "seconds": took, "result": result }))
@@ -887,6 +977,13 @@ async fn main() -> ExitCode {
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
         }
+        Some("gemini-timing") => {
+            let text = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+            let efforts: Vec<String> = text("--efforts").unwrap_or_else(|| "default,low".into()).split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect();
+            let rounds = text("--rounds").and_then(|n| n.parse().ok()).unwrap_or(1);
+            let pause = text("--pause").and_then(|n| n.parse().ok()).unwrap_or(4);
+            gemini_timing(&providers, &efforts, rounds, Duration::from_secs(pause)).await
+        }
         Some("fallbacks") => {
             fallbacks(&providers, &option("--out").unwrap_or_else(|| "web/public/fallback".into()), flag("--force")).await
         }
@@ -894,7 +991,7 @@ async fn main() -> ExitCode {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -810,11 +810,18 @@ async fn fake_services_counted(
             body["output_config"]["format"]["schema"]["properties"]["line"].is_object();
         let wants_a_boss =
             body["output_config"]["format"]["schema"]["properties"]["opening"].is_object();
+        // A boss level asks for the plan and the boss in one request.
+        let wants_a_level =
+            body["output_config"]["format"]["schema"]["properties"]["plan"].is_object();
+        let boss = json!({ "name": "ดีเจนีออนตาเดียว", "personality": "ดีเจจอมโอ้อวดแห่งถนนกลางคืน", "opening": "ขึ้นรถมาเลย ดูซิว่าจะตามจังหวะข้าทันไหม", "half": "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว", "victory": "ข้าเข้าเส้นชัยก่อน ไว้มาแข่งใหม่นะ", "defeat": "ยอมแล้ว นิ้วพวกเจ้าเร็วกว่ารถข้าอีก" });
         let text = if wants_a_line {
             json!({ "line": "นิ้วไวมาก อีกนิดเดียวขึ้นแท่น" }).to_string()
+        } else if wants_a_level {
+            boss_paid.fetch_add(1, Ordering::Relaxed);
+            json!({ "plan": plan, "boss": boss }).to_string()
         } else if wants_a_boss {
             boss_paid.fetch_add(1, Ordering::Relaxed);
-            json!({ "name": "ดีเจนีออนตาเดียว", "personality": "ดีเจจอมโอ้อวดแห่งถนนกลางคืน", "opening": "ขึ้นรถมาเลย ดูซิว่าจะตามจังหวะข้าทันไหม", "half": "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว", "victory": "ข้าเข้าเส้นชัยก่อน ไว้มาแข่งใหม่นะ", "defeat": "ยอมแล้ว นิ้วพวกเจ้าเร็วกว่ารถข้าอีก" }).to_string()
+            boss.to_string()
         } else {
             plan.to_string()
         };
