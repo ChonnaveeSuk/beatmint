@@ -202,9 +202,10 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
 
 # `just e2e` with boss mode on (as it is by default), plus the boss fight itself at projector and phone size (win
 # and lose, rage phase, result screen), and the hit and miss effects (the same result with them on and off,
-# key-to-sound time, sparks, the boss flinching and bursting). Writes docs/screenshots/boss-*.png and docs/qa/juice/.
+# key-to-sound time, sparks, the boss flinching and bursting), and a Boss Rush of three forms closed round by round
+# from the host screen. Writes docs/screenshots/boss-*.png, docs/qa/juice/ and docs/qa/rush/.
 e2e-boss:
-    BOSS_MODE=1 just e2e flow.mjs mobile.mjs boss.mjs host-forge.mjs juice.mjs
+    BOSS_MODE=1 BOSS_TIERS=3 RAID_PARTY_SIZE=4 just e2e flow.mjs mobile.mjs boss.mjs host-forge.mjs juice.mjs rush.mjs
 
 # A local chain, the server (MOCK_AI) on :8797 and the web app on :5183, then `command` in web/.
 # Runs beside `just preview`, but not beside `just e2e` or `just dev-local`: one anvil on :8545.

@@ -1,0 +1,49 @@
+{
+  "levelId": 4,
+  "hitPoints": [
+    35880,
+    53820,
+    71760
+  ],
+  "forms": [
+    "ราชาแอมป์ระเบิด",
+    "ราชาแอมป์ระเบิด ร่างคลั่ง",
+    "ราชาแอมป์ระเบิด ร่างสุดท้าย"
+  ],
+  "plays": [
+    3,
+    4,
+    6
+  ],
+  "rush": [
+    {
+      "damage": 41400,
+      "player": "0x5560e3d9cda8935d0b6118466becc4a63820a581",
+      "plays": 3
+    },
+    {
+      "damage": 13800,
+      "player": "0x3bb349a144fc11507f5919d494c15753ee136aa0",
+      "plays": 1
+    },
+    {
+      "damage": 13800,
+      "player": "0x66f4ba51ccbcb681b8da28885247442a3d4ea13f",
+      "plays": 1
+    },
+    {
+      "damage": 13800,
+      "player": "0x7fe28ffc5c66957a088d43a69beea32eeaa6f64c",
+      "plays": 1
+    },
+    {
+      "damage": 13800,
+      "player": "0x87adcbc7ee0f26cac8bc8f688b6f1318edcd3681",
+      "plays": 1
+    }
+  ],
+  "phone": {
+    "score": 131920,
+    "presses": 132
+  }
+}
