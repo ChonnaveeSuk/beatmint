@@ -1,0 +1,3678 @@
+{
+  "1920x1080": {
+    "host-gate": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1720,
+        "main": 1684,
+        ".host-gate": 1684,
+        "main > *": 1684
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 142
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 141
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0xa52B…39A9",
+          "y": 144
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 134
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > label.eyebrow",
+          "px": 30,
+          "text": "หน้านี้สำหรับผู้จัด · ใส่รหัส host",
+          "y": 302
+        },
+        {
+          "where": "main > form.panel.host-gate > div.host-forge-row > button.btn",
+          "px": 30,
+          "text": "เข้า",
+          "y": 360
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.hint",
+          "px": 24,
+          "text": "ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล",
+          "y": 475
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 614
+        }
+      ]
+    },
+    "host-gate-wrong": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1720,
+        "main > *": 1684
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 142
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 141
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0xa52B…39A9",
+          "y": 144
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 134
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > label.eyebrow",
+          "px": 30,
+          "text": "หน้านี้สำหรับผู้จัด · ใส่รหัส host",
+          "y": 302
+        },
+        {
+          "where": "main > form.panel.host-gate > div.host-forge-row > button.btn",
+          "px": 30,
+          "text": "เข้า",
+          "y": 360
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.warn",
+          "px": 24,
+          "text": "รหัสไม่ถูกต้อง",
+          "y": 475
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.hint",
+          "px": 24,
+          "text": "ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล",
+          "y": 529
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 668
+        }
+      ]
+    },
+    "host-picker": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1720,
+        "main > *": 1684
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 142
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 141
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0xa52B…39A9",
+          "y": 144
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 134
+        },
+        {
+          "where": "section.host.host-start > div.host-forge > form.host-forge-form > label.eyebrow",
+          "px": 22,
+          "text": "สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง ",
+          "y": 233
+        },
+        {
+          "where": "div.host-forge > form.host-forge-form > div.host-forge-row > button.btn",
+          "px": 22,
+          "text": "สร้างด่าน + บอส",
+          "y": 272
+        },
+        {
+          "where": "main > section.host.host-start > div.host-forge > p.hint",
+          "px": 18,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 358
+        },
+        {
+          "where": "div > div.shell.shell-wide > main > p.hint.panel",
+          "px": 18,
+          "text": "เลือกด่านที่จะให้ทั้งห้องเล่นพร้อมกัน แล",
+          "y": 424
+        },
+        {
+          "where": "div.shell.shell-wide > main > section.panel > h2",
+          "px": 18,
+          "text": "ด่านทั้งหมด",
+          "y": 520
+        },
+        {
+          "where": "div.shell.shell-wide > main > section.panel > p.hint",
+          "px": 18,
+          "text": "ยังไม่มีด่าน สร้างด่านแรกได้ที่หน้า \"สร้",
+          "y": 561
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 649
+        }
+      ]
+    },
+    "host-making": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1720,
+        "main > *": 1684
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 142
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 141
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0xa52B…39A9",
+          "y": 144
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 134
+        },
+        {
+          "where": "section.host.host-start > div.host-forge > form.host-forge-form > label.eyebrow",
+          "px": 22,
+          "text": "สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง ",
+          "y": 233
+        },
+        {
+          "where": "div.host-forge > form.host-forge-form > div.host-forge-row > button.btn",
+          "px": 22,
+          "text": "สร้างด่าน + บอส",
+          "y": 272
+        },
+        {
+          "where": "main > section.host.host-start > div.host-forge > p.hint",
+          "px": 18,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 358
+        },
+        {
+          "where": "section.host.host-start > div.host-forge > div.host-forge-status > p.host-forge-now",
+          "px": 60,
+          "text": "กำลังแต่งเพลง \"หมอลำซิ่ง 150 bpm\" และปลุ",
+          "y": 429
+        },
+        {
+          "where": "section.host.host-start > div.host-forge > div.host-forge-status > p.host-forge-wait",
+          "px": 28,
+          "text": "รอมาแล้ว",
+          "y": 541
+        },
+        {
+          "where": "div.host-forge > div.host-forge-status > p.host-forge-wait > b",
+          "px": 39.2,
+          "text": "2",
+          "y": 544
+        },
+        {
+          "where": "div > div.shell.shell-wide > main > p.hint.panel",
+          "px": 18,
+          "text": "เลือกด่านที่จะให้ทั้งห้องเล่นพร้อมกัน แล",
+          "y": 667
+        },
+        {
+          "where": "div.shell.shell-wide > main > section.panel > h2",
+          "px": 18,
+          "text": "ด่านทั้งหมด",
+          "y": 763
+        },
+        {
+          "where": "div.shell.shell-wide > main > section.panel > p.hint",
+          "px": 18,
+          "text": "ยังไม่มีด่าน สร้างด่านแรกได้ที่หน้า \"สร้",
+          "y": 804
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 892
+        }
+      ]
+    },
+    "host-level": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1720,
+        "main > *": 1684,
+        ".host": 1684
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 142
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 141
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0xa52B…39A9",
+          "y": 144
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 134
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.eyebrow",
+          "px": 22,
+          "text": "BOSS RAID · ทุกคนในห้องช่วยกันตี",
+          "y": 230
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > h2 > span",
+          "px": 56,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 272
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.host-raid-personality",
+          "px": 22,
+          "text": "หมอลำอารมณ์ดีที่ชวนทุกคนม่วนไปด้วยกันแต่",
+          "y": 345
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > p.host-raid-numbers > span",
+          "px": 46,
+          "text": "HP",
+          "y": 450
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-top > p.eyebrow",
+          "px": 22,
+          "text": "TOP DAMAGE",
+          "y": 255
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-top > p.host-empty",
+          "px": 32,
+          "text": "ยังไม่มีใครตีโดน",
+          "y": 320
+        },
+        {
+          "where": "main > section.host > div.host-join > p.eyebrow",
+          "px": 22,
+          "text": "สแกนเพื่อเล่น · ไม่ต้องมี wallet",
+          "y": 556
+        },
+        {
+          "where": "main > section.host > div.host-join > p.host-url.mono",
+          "px": 28,
+          "text": "localhost:5183/#/level/1",
+          "y": 1023
+        },
+        {
+          "where": "main > section.host > div.host-join > p.warn",
+          "px": 20,
+          "text": "มือถือเปิด localhost ของเครื่องนี้ไม่ได้",
+          "y": 1077
+        },
+        {
+          "where": "main > section.host > div.host-board > p.eyebrow",
+          "px": 22,
+          "text": "LEVEL #",
+          "y": 556
+        },
+        {
+          "where": "main > section.host > div.host-board > h2",
+          "px": 56,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 603
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dt",
+          "px": 20,
+          "text": "เงินรางวัล",
+          "y": 699
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dd",
+          "px": 44,
+          "text": "0",
+          "y": 729
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-empty",
+          "px": 32,
+          "text": "ยังไม่มีคะแนน ใครจะเป็นคนแรก?",
+          "y": 827
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot",
+          "px": 16,
+          "text": "อัปเดตทุก",
+          "y": 987
+        },
+        {
+          "where": "main > section.host > div.host-board > button.btn.btn-small.btn-ghost",
+          "px": 17,
+          "text": "🔇 เสียงบอสและประกาศอันดับ 1: ปิด",
+          "y": 1011
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot.host-relayer",
+          "px": 16,
+          "text": "relayer",
+          "y": 1069
+        },
+        {
+          "where": "section.host > div.host-forge > form.host-forge-form > label.eyebrow",
+          "px": 22,
+          "text": "สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง ",
+          "y": 1190
+        },
+        {
+          "where": "div.host-forge > form.host-forge-form > div.host-forge-row > button.btn",
+          "px": 22,
+          "text": "สร้างด่าน + บอส",
+          "y": 1229
+        },
+        {
+          "where": "main > section.host > div.host-forge > p.hint",
+          "px": 18,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 1315
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 1387
+        }
+      ]
+    },
+    "play-countdown": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".play": 1920,
+        ".play-stage": 1920
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-title",
+          "px": 18,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 11
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-meta",
+          "px": 18,
+          "text": "NORMAL",
+          "y": 11
+        },
+        {
+          "where": "div.play.play-wide > div.play-bar > span.play-meta > span.keys-only",
+          "px": 18,
+          "text": "· ESC ออก",
+          "y": 12
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > button.play-quit",
+          "px": 22,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 28,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 77
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 19.6,
+          "text": "RAID",
+          "y": 85
+        },
+        {
+          "where": "div.play.play-wide > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 24,
+          "text": "HP",
+          "y": 151
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 24,
+          "text": "31,980 / 31,980",
+          "y": 157
+        },
+        {
+          "where": "div > div.play.play-wide > div.boss > p.boss-say",
+          "px": 22,
+          "text": "มาเด้อ ลายพิณมาแล้ว ไผนิ้วบ่ไวระวังตามบ่",
+          "y": 206
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-label",
+          "px": 17.3,
+          "text": "NOW PLAYING",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > h2.side-title",
+          "px": 48,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 170
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-prompt",
+          "px": 25.9,
+          "text": "“",
+          "y": 297
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.mono",
+          "px": 20.7,
+          "text": "0x14dC…9955",
+          "y": 409
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.nft-tag",
+          "px": 16,
+          "text": "NFT #",
+          "y": 406
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dt",
+          "px": 16,
+          "text": "LEVEL",
+          "y": 499
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dd",
+          "px": 26.9,
+          "text": "NORMAL",
+          "y": 529
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-label",
+          "px": 17.3,
+          "text": "COMBO",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-combo",
+          "px": 122.9,
+          "text": "0",
+          "y": 178
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-score",
+          "px": 55.7,
+          "text": "0000000",
+          "y": 388
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-accuracy",
+          "px": 40.3,
+          "text": "--.-%",
+          "y": 544
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dt",
+          "px": 17.3,
+          "text": "PERFECT",
+          "y": 669
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 657
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dt",
+          "px": 17.3,
+          "text": "GREAT",
+          "y": 734
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 722
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dt",
+          "px": 17.3,
+          "text": "GOOD",
+          "y": 799
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 787
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dt",
+          "px": 17.3,
+          "text": "MISS",
+          "y": 865
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 853
+        }
+      ]
+    },
+    "play": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".play": 1920,
+        ".play-stage": 1920
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-title",
+          "px": 18,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 11
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-meta",
+          "px": 18,
+          "text": "NORMAL",
+          "y": 11
+        },
+        {
+          "where": "div.play.play-wide > div.play-bar > span.play-meta > span.keys-only",
+          "px": 18,
+          "text": "· ESC ออก",
+          "y": 12
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > button.play-quit",
+          "px": 22,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 28,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 77
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 19.6,
+          "text": "RAID",
+          "y": 85
+        },
+        {
+          "where": "div.play.play-wide > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 24,
+          "text": "HP",
+          "y": 151
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 24,
+          "text": "31,110 / 31,980",
+          "y": 157
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-label",
+          "px": 17.3,
+          "text": "NOW PLAYING",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > h2.side-title",
+          "px": 48,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 170
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-prompt",
+          "px": 25.9,
+          "text": "“",
+          "y": 297
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.mono",
+          "px": 20.7,
+          "text": "0x14dC…9955",
+          "y": 409
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.nft-tag",
+          "px": 16,
+          "text": "NFT #",
+          "y": 406
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dt",
+          "px": 16,
+          "text": "LEVEL",
+          "y": 499
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dd",
+          "px": 26.9,
+          "text": "NORMAL",
+          "y": 529
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-label",
+          "px": 17.3,
+          "text": "COMBO",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-combo",
+          "px": 122.9,
+          "text": "9",
+          "y": 165
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-score",
+          "px": 55.7,
+          "text": "0009132",
+          "y": 388
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-accuracy",
+          "px": 40.3,
+          "text": "96.7%",
+          "y": 544
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dt",
+          "px": 17.3,
+          "text": "PERFECT",
+          "y": 669
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dd",
+          "px": 26.9,
+          "text": "8",
+          "y": 657
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dt",
+          "px": 17.3,
+          "text": "GREAT",
+          "y": 734
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dd",
+          "px": 26.9,
+          "text": "1",
+          "y": 722
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dt",
+          "px": 17.3,
+          "text": "GOOD",
+          "y": 799
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 787
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dt",
+          "px": 17.3,
+          "text": "MISS",
+          "y": 865
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 853
+        }
+      ]
+    },
+    "play-warning": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".play": 1920
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-title",
+          "px": 18,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 11
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-meta",
+          "px": 18,
+          "text": "NORMAL",
+          "y": 11
+        },
+        {
+          "where": "div.play.play-wide > div.play-bar > span.play-meta > span.keys-only",
+          "px": 18,
+          "text": "· ESC ออก",
+          "y": 12
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > button.play-quit",
+          "px": 22,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 28,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 77
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 19.6,
+          "text": "RAID",
+          "y": 85
+        },
+        {
+          "where": "div.play.play-wide > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 24,
+          "text": "HP",
+          "y": 151
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 24,
+          "text": "29,050 / 31,980",
+          "y": 157
+        },
+        {
+          "where": "div > div.play.play-wide > p.boss-lost",
+          "px": 26,
+          "text": "COMBO 10 หาย!",
+          "y": 245
+        },
+        {
+          "where": "div > div.play.play-wide > p.boss-warning",
+          "px": 30,
+          "text": "⚠ บอสกำลังคลั่ง! โน้ตจะถี่ขึ้น",
+          "y": 367
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-label",
+          "px": 17.3,
+          "text": "NOW PLAYING",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > h2.side-title",
+          "px": 48,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 170
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-prompt",
+          "px": 25.9,
+          "text": "“",
+          "y": 297
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.mono",
+          "px": 20.7,
+          "text": "0x14dC…9955",
+          "y": 409
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.nft-tag",
+          "px": 16,
+          "text": "NFT #",
+          "y": 406
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dt",
+          "px": 16,
+          "text": "LEVEL",
+          "y": 499
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dd",
+          "px": 26.9,
+          "text": "NORMAL",
+          "y": 529
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-label",
+          "px": 17.3,
+          "text": "COMBO",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-combo",
+          "px": 122.9,
+          "text": "2",
+          "y": 165
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-score",
+          "px": 55.7,
+          "text": "0030836",
+          "y": 388
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-accuracy",
+          "px": 40.3,
+          "text": "83.7%",
+          "y": 544
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dt",
+          "px": 17.3,
+          "text": "PERFECT",
+          "y": 669
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dd",
+          "px": 26.9,
+          "text": "23",
+          "y": 657
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dt",
+          "px": 17.3,
+          "text": "GREAT",
+          "y": 734
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dd",
+          "px": 26.9,
+          "text": "9",
+          "y": 722
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dt",
+          "px": 17.3,
+          "text": "GOOD",
+          "y": 799
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 787
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dt",
+          "px": 17.3,
+          "text": "MISS",
+          "y": 865
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dd",
+          "px": 26.9,
+          "text": "3",
+          "y": 853
+        }
+      ]
+    },
+    "play-rage": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".play": 1920
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-title",
+          "px": 18,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 11
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > span.play-meta",
+          "px": 18,
+          "text": "NORMAL",
+          "y": 11
+        },
+        {
+          "where": "div.play.play-wide > div.play-bar > span.play-meta > span.keys-only",
+          "px": 18,
+          "text": "· ESC ออก",
+          "y": 12
+        },
+        {
+          "where": "div > div.play.play-wide > div.play-bar > button.play-quit",
+          "px": 22,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 28,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 77
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 19.6,
+          "text": "RAID",
+          "y": 85
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-rage-tag",
+          "px": 18,
+          "text": "RAGE!",
+          "y": 84
+        },
+        {
+          "where": "div.play.play-wide > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 24,
+          "text": "HP",
+          "y": 151
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 24,
+          "text": "27,710 / 31,980",
+          "y": 157
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-label",
+          "px": 17.3,
+          "text": "NOW PLAYING",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > h2.side-title",
+          "px": 48,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 170
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-left > p.side-prompt",
+          "px": 25.9,
+          "text": "“",
+          "y": 297
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.mono",
+          "px": 20.7,
+          "text": "0x14dC…9955",
+          "y": 409
+        },
+        {
+          "where": "div.play.play-wide > aside.play-side.play-side-left > p.side-creator > span.nft-tag",
+          "px": 16,
+          "text": "NFT #",
+          "y": 406
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dt",
+          "px": 16,
+          "text": "LEVEL",
+          "y": 499
+        },
+        {
+          "where": "aside.play-side.play-side-left > dl.side-facts > div > dd",
+          "px": 26.9,
+          "text": "NORMAL",
+          "y": 529
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-label",
+          "px": 17.3,
+          "text": "COMBO",
+          "y": 134
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-combo",
+          "px": 122.9,
+          "text": "6",
+          "y": 165
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-score",
+          "px": 55.7,
+          "text": "0044945",
+          "y": 388
+        },
+        {
+          "where": "div > div.play.play-wide > aside.play-side.play-side-right > p.side-accuracy",
+          "px": 40.3,
+          "text": "85.4%",
+          "y": 544
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dt",
+          "px": 17.3,
+          "text": "PERFECT",
+          "y": 669
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-0 > dd",
+          "px": 26.9,
+          "text": "35",
+          "y": 657
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dt",
+          "px": 17.3,
+          "text": "GREAT",
+          "y": 734
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-1 > dd",
+          "px": 26.9,
+          "text": "11",
+          "y": 722
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dt",
+          "px": 17.3,
+          "text": "GOOD",
+          "y": 799
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-2 > dd",
+          "px": 26.9,
+          "text": "0",
+          "y": 787
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dt",
+          "px": 17.3,
+          "text": "MISS",
+          "y": 865
+        },
+        {
+          "where": "aside.play-side.play-side-right > dl.side-grades > div.grade-3 > dd",
+          "px": 26.9,
+          "text": "4",
+          "y": 853
+        }
+      ]
+    },
+    "result": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1560,
+        "main > *": 1524,
+        ".result": 1524
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div > div.shell > header.marquee > p",
+          "px": 20,
+          "text": "พิมพ์ · แต่งเพลง · เล่น · mint",
+          "y": 126
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 206
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 205
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0x58B3…44e4",
+          "y": 208
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 198
+        },
+        {
+          "where": "div.shell > main > section.panel.result > p.eyebrow",
+          "px": 28,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 311
+        },
+        {
+          "where": "main > section.panel.result > div.result-top > div.rank.rank-B",
+          "px": 104,
+          "text": "B",
+          "y": 367
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.score",
+          "px": 63.4,
+          "text": "0109516",
+          "y": 375
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.sub",
+          "px": 24,
+          "text": "ACC",
+          "y": 483
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-verdict",
+          "px": 30,
+          "text": "บอสยังยืนอยู่ ชวนเพื่อนมาช่วยตีต่อ",
+          "y": 572
+        },
+        {
+          "where": "div.boss-outcome.boss-lost-fight > div > p.boss-detail > b",
+          "px": 20,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 619
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-detail",
+          "px": 20,
+          "text": "· รอบนี้คุณทำดาเมจ 10,390 · HP กลางเหลือ",
+          "y": 617
+        },
+        {
+          "where": "main > section.panel.result > p.commentary > span",
+          "px": 24,
+          "text": "เล่นได้ดี! คอมโบ 11 อีกนิดเดียวก็ขึ้นอัน",
+          "y": 731
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-0 > b",
+          "px": 52,
+          "text": "86",
+          "y": 327
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-0",
+          "px": 16,
+          "text": "PERFECT",
+          "y": 311
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-1 > b",
+          "px": 52,
+          "text": "25",
+          "y": 327
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-1",
+          "px": 16,
+          "text": "GREAT",
+          "y": 311
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-2 > b",
+          "px": 52,
+          "text": "1",
+          "y": 327
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-2",
+          "px": 16,
+          "text": "GOOD",
+          "y": 311
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-3 > b",
+          "px": 52,
+          "text": "11",
+          "y": 327
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-3",
+          "px": 16,
+          "text": "MISS",
+          "y": 311
+        },
+        {
+          "where": "main > section.panel.result > div.timing > h3",
+          "px": 16,
+          "text": "TIMING",
+          "y": 457
+        },
+        {
+          "where": "section.panel.result > div.timing > div.histogram-axis > span",
+          "px": 16,
+          "text": "เร็ว −135",
+          "y": 625
+        },
+        {
+          "where": "main > section.panel.result > div.timing > p",
+          "px": 20,
+          "text": "เฉลี่ย",
+          "y": 659
+        },
+        {
+          "where": "section.panel.result > div.timing > p > b",
+          "px": 20,
+          "text": "-6.3 ms",
+          "y": 661
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > h3",
+          "px": 16,
+          "text": "LEADERBOARD · LEVEL #",
+          "y": 754
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > button.btn.btn-primary",
+          "px": 22,
+          "text": "ส่งคะแนนขึ้น chain",
+          "y": 788
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > button.btn",
+          "px": 22,
+          "text": "กลับไปหน้าด่าน",
+          "y": 788
+        },
+        {
+          "where": "main > section.panel.result > div.row > button.btn",
+          "px": 22,
+          "text": "บันทึกการ์ดผล (.png)",
+          "y": 876
+        },
+        {
+          "where": "div > div.shell > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 1002
+        }
+      ]
+    },
+    "result-submitted": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1560,
+        "main > *": 1524,
+        ".result": 1524
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div > div.shell > header.marquee > p",
+          "px": 20,
+          "text": "พิมพ์ · แต่งเพลง · เล่น · mint",
+          "y": 126
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 206
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 205
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0x58B3…44e4",
+          "y": 208
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 198
+        },
+        {
+          "where": "div.shell > main > section.panel.result > p.eyebrow",
+          "px": 28,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 311
+        },
+        {
+          "where": "main > section.panel.result > div.result-top > div.rank.rank-B",
+          "px": 104,
+          "text": "B",
+          "y": 367
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.score",
+          "px": 63.4,
+          "text": "0109516",
+          "y": 375
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.sub",
+          "px": 24,
+          "text": "ACC",
+          "y": 483
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-verdict",
+          "px": 30,
+          "text": "บอสยังยืนอยู่ ชวนเพื่อนมาช่วยตีต่อ",
+          "y": 572
+        },
+        {
+          "where": "div.boss-outcome.boss-lost-fight > div > p.boss-detail > b",
+          "px": 20,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 619
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-detail",
+          "px": 20,
+          "text": "· รอบนี้คุณทำดาเมจ 10,390 · HP กลางเหลือ",
+          "y": 617
+        },
+        {
+          "where": "main > section.panel.result > p.commentary > span",
+          "px": 24,
+          "text": "เล่นได้ดี! คอมโบ 11 อีกนิดเดียวก็ขึ้นอัน",
+          "y": 731
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-0 > b",
+          "px": 52,
+          "text": "86",
+          "y": 851
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-0",
+          "px": 16,
+          "text": "PERFECT",
+          "y": 835
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-1 > b",
+          "px": 52,
+          "text": "25",
+          "y": 851
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-1",
+          "px": 16,
+          "text": "GREAT",
+          "y": 835
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-2 > b",
+          "px": 52,
+          "text": "1",
+          "y": 851
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-2",
+          "px": 16,
+          "text": "GOOD",
+          "y": 835
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-3 > b",
+          "px": 52,
+          "text": "11",
+          "y": 851
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-3",
+          "px": 16,
+          "text": "MISS",
+          "y": 835
+        },
+        {
+          "where": "main > section.panel.result > div.timing > h3",
+          "px": 16,
+          "text": "TIMING",
+          "y": 311
+        },
+        {
+          "where": "section.panel.result > div.timing > div.histogram-axis > span",
+          "px": 16,
+          "text": "เร็ว −135",
+          "y": 479
+        },
+        {
+          "where": "main > section.panel.result > div.timing > p",
+          "px": 20,
+          "text": "เฉลี่ย",
+          "y": 513
+        },
+        {
+          "where": "section.panel.result > div.timing > p > b",
+          "px": 20,
+          "text": "-6.3 ms",
+          "y": 515
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > h3",
+          "px": 16,
+          "text": "LEADERBOARD · LEVEL #",
+          "y": 608
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > p.hint",
+          "px": 18,
+          "text": "คะแนนที่ server ยืนยัน:",
+          "y": 644
+        },
+        {
+          "where": "section.panel.result > section.panel.submit > p.hint > b",
+          "px": 18,
+          "text": "109516",
+          "y": 645
+        },
+        {
+          "where": "section.panel.result > section.panel.submit > p.tx.tx-success > b",
+          "px": 20,
+          "text": "ส่งคะแนน",
+          "y": 695
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > p.tx.tx-success",
+          "px": 20,
+          "text": "·",
+          "y": 681
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > button.btn",
+          "px": 22,
+          "text": "กลับไปหน้าด่าน",
+          "y": 735
+        },
+        {
+          "where": "main > section.panel.result > div.row > button.btn",
+          "px": 22,
+          "text": "บันทึกการ์ดผล (.png)",
+          "y": 823
+        },
+        {
+          "where": "div > div.shell > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 1020
+        }
+      ]
+    },
+    "host-after-play": {
+      "viewport": 1920,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 1720,
+        "main > *": 1684,
+        ".host": 1684
+      },
+      "smallest": 16,
+      "small": [],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 52,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 52,
+          "text": "MINT",
+          "y": 41
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 20,
+          "text": "สร้างด่าน",
+          "y": 142
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 16,
+          "text": "GUEST",
+          "y": 141
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 18,
+          "text": "0xa52B…39A9",
+          "y": 144
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 17,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 134
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.eyebrow",
+          "px": 22,
+          "text": "BOSS RAID · ทุกคนในห้องช่วยกันตี",
+          "y": 230
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > h2 > span",
+          "px": 56,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 272
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.host-raid-personality",
+          "px": 22,
+          "text": "หมอลำอารมณ์ดีที่ชวนทุกคนม่วนไปด้วยกันแต่",
+          "y": 345
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > p.host-raid-numbers > span",
+          "px": 46,
+          "text": "HP",
+          "y": 450
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-top > p.eyebrow",
+          "px": 22,
+          "text": "TOP DAMAGE",
+          "y": 321
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.board-rank",
+          "px": 20.8,
+          "text": "1",
+          "y": 376
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.mono",
+          "px": 23.4,
+          "text": "0x58b3…44e4",
+          "y": 374
+        },
+        {
+          "where": "div.host-raid-top > ol > li > b",
+          "px": 26,
+          "text": "10,390",
+          "y": 372
+        },
+        {
+          "where": "main > section.host > div.host-join > p.eyebrow",
+          "px": 22,
+          "text": "สแกนเพื่อเล่น · ไม่ต้องมี wallet",
+          "y": 556
+        },
+        {
+          "where": "main > section.host > div.host-join > p.host-url.mono",
+          "px": 28,
+          "text": "localhost:5183/#/level/1",
+          "y": 1023
+        },
+        {
+          "where": "main > section.host > div.host-join > p.warn",
+          "px": 20,
+          "text": "มือถือเปิด localhost ของเครื่องนี้ไม่ได้",
+          "y": 1077
+        },
+        {
+          "where": "main > section.host > div.host-board > p.eyebrow",
+          "px": 22,
+          "text": "LEVEL #",
+          "y": 556
+        },
+        {
+          "where": "main > section.host > div.host-board > h2",
+          "px": 56,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 603
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-announce",
+          "px": 40,
+          "text": "มีแชมป์คนใหม่แล้ว ใครจะโค่นได้บ้าง",
+          "y": 699
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dt",
+          "px": 20,
+          "text": "เงินรางวัล",
+          "y": 805
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dd",
+          "px": 44,
+          "text": "0.3",
+          "y": 835
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.board-rank",
+          "px": 30.4,
+          "text": "1",
+          "y": 936
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.mono",
+          "px": 34.2,
+          "text": "0x58B3…44e4",
+          "y": 933
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > b",
+          "px": 38,
+          "text": "109516",
+          "y": 931
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot",
+          "px": 16,
+          "text": "อัปเดตทุก",
+          "y": 1014
+        },
+        {
+          "where": "main > section.host > div.host-board > button.btn.btn-small.btn-ghost",
+          "px": 17,
+          "text": "🔇 เสียงบอสและประกาศอันดับ 1: ปิด",
+          "y": 1038
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot.host-relayer",
+          "px": 16,
+          "text": "relayer",
+          "y": 1096
+        },
+        {
+          "where": "section.host > div.host-forge > form.host-forge-form > label.eyebrow",
+          "px": 22,
+          "text": "สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง ",
+          "y": 1190
+        },
+        {
+          "where": "div.host-forge > form.host-forge-form > div.host-forge-row > button.btn",
+          "px": 22,
+          "text": "สร้างด่าน + บอส",
+          "y": 1229
+        },
+        {
+          "where": "main > section.host > div.host-forge > p.hint",
+          "px": 18,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 1315
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 16,
+          "text": "engine",
+          "y": 1387
+        }
+      ]
+    }
+  },
+  "390x844": {
+    "host-gate": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 390,
+        "main": 354,
+        ".host-gate": 354,
+        "main > *": 354
+      },
+      "smallest": 11.2,
+      "small": [
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 552
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.hint",
+          "px": 14,
+          "text": "ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล",
+          "y": 460
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 31.2,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 31.2,
+          "text": "MINT",
+          "y": 35
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 17,
+          "text": "สร้างด่าน",
+          "y": 99
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > label.eyebrow",
+          "px": 17,
+          "text": "หน้านี้สำหรับผู้จัด · ใส่รหัส host",
+          "y": 295
+        },
+        {
+          "where": "main > form.panel.host-gate > div.host-forge-row > button.btn",
+          "px": 16,
+          "text": "เข้า",
+          "y": 395
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.hint",
+          "px": 14,
+          "text": "ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล",
+          "y": 460
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 552
+        }
+      ]
+    },
+    "host-gate-wrong": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 390,
+        "main > *": 354
+      },
+      "smallest": 11.2,
+      "small": [
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 589
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.hint",
+          "px": 14,
+          "text": "ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล",
+          "y": 497
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 31.2,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 31.2,
+          "text": "MINT",
+          "y": 35
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 17,
+          "text": "สร้างด่าน",
+          "y": 99
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > label.eyebrow",
+          "px": 17,
+          "text": "หน้านี้สำหรับผู้จัด · ใส่รหัส host",
+          "y": 295
+        },
+        {
+          "where": "main > form.panel.host-gate > div.host-forge-row > button.btn",
+          "px": 16,
+          "text": "เข้า",
+          "y": 395
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.warn",
+          "px": 17,
+          "text": "รหัสไม่ถูกต้อง",
+          "y": 460
+        },
+        {
+          "where": "div.shell.shell-wide > main > form.panel.host-gate > p.hint",
+          "px": 14,
+          "text": "ผู้เล่นไม่ต้องใช้รหัสนี้: สแกน QR บนจอแล",
+          "y": 497
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 589
+        }
+      ]
+    },
+    "host-level": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 390,
+        "main > *": 354,
+        ".host": 354
+      },
+      "smallest": 11.2,
+      "small": [
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.board-rank",
+          "px": 11.2,
+          "text": "1",
+          "y": 561
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.mono",
+          "px": 12.6,
+          "text": "0x58b3…44e4",
+          "y": 560
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.board-rank",
+          "px": 12.8,
+          "text": "1",
+          "y": 1367
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot",
+          "px": 13,
+          "text": "อัปเดตทุก",
+          "y": 1413
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot.host-relayer",
+          "px": 13,
+          "text": "relayer",
+          "y": 1488
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 1862
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "div.host-raid-top > ol > li > b",
+          "px": 14,
+          "text": "10,390",
+          "y": 559
+        },
+        {
+          "where": "main > section.host > div.host-join > p.host-url.mono",
+          "px": 14,
+          "text": "localhost:5183/#/level/1",
+          "y": 1037
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dt",
+          "px": 14,
+          "text": "เงินรางวัล",
+          "y": 1289
+        },
+        {
+          "where": "main > section.host > div.host-board > button.btn.btn-small.btn-ghost",
+          "px": 14,
+          "text": "🔇 เสียงบอสและประกาศอันดับ 1: ปิด",
+          "y": 1432
+        },
+        {
+          "where": "main > section.host > div.host-forge > p.hint",
+          "px": 14,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 1775
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.mono",
+          "px": 14.4,
+          "text": "0x58B3…44e4",
+          "y": 1366
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 31.2,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 31.2,
+          "text": "MINT",
+          "y": 35
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 17,
+          "text": "สร้างด่าน",
+          "y": 99
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.eyebrow",
+          "px": 17,
+          "text": "BOSS RAID · ทุกคนในห้องช่วยกันตี",
+          "y": 255
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > h2 > span",
+          "px": 26,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 317
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.host-raid-personality",
+          "px": 17,
+          "text": "หมอลำอารมณ์ดีที่ชวนทุกคนม่วนไปด้วยกันแต่",
+          "y": 354
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > p.host-raid-numbers > span",
+          "px": 16,
+          "text": "HP",
+          "y": 445
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-top > p.eyebrow",
+          "px": 17,
+          "text": "TOP DAMAGE",
+          "y": 515
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.board-rank",
+          "px": 11.2,
+          "text": "1",
+          "y": 561
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.mono",
+          "px": 12.6,
+          "text": "0x58b3…44e4",
+          "y": 560
+        },
+        {
+          "where": "div.host-raid-top > ol > li > b",
+          "px": 14,
+          "text": "10,390",
+          "y": 559
+        },
+        {
+          "where": "main > section.host > div.host-join > p.eyebrow",
+          "px": 17,
+          "text": "สแกนเพื่อเล่น · ไม่ต้องมี wallet",
+          "y": 632
+        },
+        {
+          "where": "main > section.host > div.host-join > p.host-url.mono",
+          "px": 14,
+          "text": "localhost:5183/#/level/1",
+          "y": 1037
+        },
+        {
+          "where": "main > section.host > div.host-join > p.warn",
+          "px": 17,
+          "text": "มือถือเปิด localhost ของเครื่องนี้ไม่ได้",
+          "y": 1070
+        },
+        {
+          "where": "main > section.host > div.host-board > p.eyebrow",
+          "px": 17,
+          "text": "LEVEL #",
+          "y": 1204
+        },
+        {
+          "where": "main > section.host > div.host-board > h2",
+          "px": 22,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 1244
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dt",
+          "px": 14,
+          "text": "เงินรางวัล",
+          "y": 1289
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dd",
+          "px": 18,
+          "text": "0.3",
+          "y": 1310
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.board-rank",
+          "px": 12.8,
+          "text": "1",
+          "y": 1367
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.mono",
+          "px": 14.4,
+          "text": "0x58B3…44e4",
+          "y": 1366
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > b",
+          "px": 16,
+          "text": "109516",
+          "y": 1365
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot",
+          "px": 13,
+          "text": "อัปเดตทุก",
+          "y": 1413
+        },
+        {
+          "where": "main > section.host > div.host-board > button.btn.btn-small.btn-ghost",
+          "px": 14,
+          "text": "🔇 เสียงบอสและประกาศอันดับ 1: ปิด",
+          "y": 1432
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot.host-relayer",
+          "px": 13,
+          "text": "relayer",
+          "y": 1488
+        },
+        {
+          "where": "section.host > div.host-forge > form.host-forge-form > label.eyebrow",
+          "px": 17,
+          "text": "สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง ",
+          "y": 1560
+        },
+        {
+          "where": "div.host-forge > form.host-forge-form > div.host-forge-row > button.btn",
+          "px": 16,
+          "text": "สร้างด่าน + บอส",
+          "y": 1710
+        },
+        {
+          "where": "main > section.host > div.host-forge > p.hint",
+          "px": 14,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 1775
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 1862
+        }
+      ]
+    },
+    "play-countdown": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".play": 390,
+        ".play-stage": 390
+      },
+      "smallest": 9,
+      "small": [
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "21,590 / 31,980",
+          "y": 115
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        },
+        {
+          "where": "div > div.play > div.boss > p.boss-say",
+          "px": 15,
+          "text": "มาเด้อ ลายพิณมาแล้ว ไผนิ้วบ่ไวระวังตามบ่",
+          "y": 142
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > button.play-quit",
+          "px": 18,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "21,590 / 31,980",
+          "y": 115
+        },
+        {
+          "where": "div > div.play > div.boss > p.boss-say",
+          "px": 15,
+          "text": "มาเด้อ ลายพิณมาแล้ว ไผนิ้วบ่ไวระวังตามบ่",
+          "y": 142
+        }
+      ]
+    },
+    "play": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".play": 390,
+        ".play-stage": 390
+      },
+      "smallest": 9,
+      "small": [
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "20,720 / 31,980",
+          "y": 115
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > button.play-quit",
+          "px": 18,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "20,720 / 31,980",
+          "y": 115
+        }
+      ]
+    },
+    "play-warning": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".play": 390
+      },
+      "smallest": 9,
+      "small": [
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "18,660 / 31,980",
+          "y": 115
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > button.play-quit",
+          "px": 18,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "18,660 / 31,980",
+          "y": 115
+        },
+        {
+          "where": "div > div.play > p.boss-lost",
+          "px": 18,
+          "text": "COMBO 10 หาย!",
+          "y": 146
+        },
+        {
+          "where": "div > div.play > p.boss-warning",
+          "px": 20,
+          "text": "⚠ บอสกำลังคลั่ง! โน้ตจะถี่ขึ้น",
+          "y": 287
+        }
+      ]
+    },
+    "play-rage": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".play": 390
+      },
+      "smallest": 9,
+      "small": [
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "17,220 / 31,980",
+          "y": 115
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-rage-tag",
+          "px": 10,
+          "text": "RAGE!",
+          "y": 77
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.play > div.play-bar > span.play-title",
+          "px": 14,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > span.play-meta",
+          "px": 14,
+          "text": "NORMAL",
+          "y": 14
+        },
+        {
+          "where": "div > div.play > div.play-bar > button.play-quit",
+          "px": 18,
+          "text": "✕",
+          "y": 2
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > span",
+          "px": 15,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 74
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-raid-tag",
+          "px": 10.5,
+          "text": "RAID",
+          "y": 79
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-name > b.boss-rage-tag",
+          "px": 10,
+          "text": "RAGE!",
+          "y": 77
+        },
+        {
+          "where": "div.play > div.boss > div.boss-info > p.boss-hp-text",
+          "px": 9,
+          "text": "HP",
+          "y": 113
+        },
+        {
+          "where": "div.boss > div.boss-info > p.boss-hp-text > span",
+          "px": 9,
+          "text": "17,220 / 31,980",
+          "y": 115
+        }
+      ]
+    },
+    "result": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 390,
+        "main > *": 354,
+        ".result": 354
+      },
+      "smallest": 8,
+      "small": [
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-0",
+          "px": 8,
+          "text": "PERFECT",
+          "y": 750
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-1",
+          "px": 8,
+          "text": "GREAT",
+          "y": 750
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-2",
+          "px": 8,
+          "text": "GOOD",
+          "y": 844
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-3",
+          "px": 8,
+          "text": "MISS",
+          "y": 844
+        },
+        {
+          "where": "main > section.panel.result > div.timing > h3",
+          "px": 11,
+          "text": "TIMING",
+          "y": 968
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > h3",
+          "px": 11,
+          "text": "LEADERBOARD · LEVEL #",
+          "y": 1212
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 174
+        },
+        {
+          "where": "section.panel.result > div.timing > div.histogram-axis > span",
+          "px": 12,
+          "text": "เร็ว −135",
+          "y": 1068
+        },
+        {
+          "where": "div > div.shell > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 1535
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 209
+        },
+        {
+          "where": "div.boss-outcome.boss-lost-fight > div > p.boss-detail > b",
+          "px": 14,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 545
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-detail",
+          "px": 14,
+          "text": "· รอบนี้คุณทำดาเมจ 10,390 · HP กลางเหลือ",
+          "y": 544
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0x3164…6a5C",
+          "y": 174
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.shell > header.marquee > h1",
+          "px": 31.2,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell > header.marquee > h1 > span",
+          "px": 31.2,
+          "text": "MINT",
+          "y": 35
+        },
+        {
+          "where": "div > div.shell > header.marquee > p",
+          "px": 17,
+          "text": "พิมพ์ · แต่งเพลง · เล่น · mint",
+          "y": 87
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-links > button.link",
+          "px": 17,
+          "text": "สร้างด่าน",
+          "y": 140
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 174
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0x3164…6a5C",
+          "y": 174
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 209
+        },
+        {
+          "where": "div.shell > main > section.panel.result > p.eyebrow",
+          "px": 17,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 304
+        },
+        {
+          "where": "main > section.panel.result > div.result-top > div.rank.rank-B",
+          "px": 72,
+          "text": "B",
+          "y": 343
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.score",
+          "px": 23.4,
+          "text": "0109516",
+          "y": 350
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.sub",
+          "px": 17,
+          "text": "ACC",
+          "y": 397
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-verdict",
+          "px": 20,
+          "text": "บอสยังยืนอยู่ ชวนเพื่อนมาช่วยตีต่อ",
+          "y": 484
+        },
+        {
+          "where": "div.boss-outcome.boss-lost-fight > div > p.boss-detail > b",
+          "px": 14,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 545
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-detail",
+          "px": 14,
+          "text": "· รอบนี้คุณทำดาเมจ 10,390 · HP กลางเหลือ",
+          "y": 544
+        },
+        {
+          "where": "main > section.panel.result > p.commentary > span",
+          "px": 16.8,
+          "text": "เล่นได้ดี! คอมโบ 11 อีกนิดเดียวก็ขึ้นอัน",
+          "y": 667
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-0 > b",
+          "px": 28,
+          "text": "86",
+          "y": 762
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-0",
+          "px": 8,
+          "text": "PERFECT",
+          "y": 750
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-1 > b",
+          "px": 28,
+          "text": "25",
+          "y": 762
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-1",
+          "px": 8,
+          "text": "GREAT",
+          "y": 750
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-2 > b",
+          "px": 28,
+          "text": "1",
+          "y": 856
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-2",
+          "px": 8,
+          "text": "GOOD",
+          "y": 844
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-3 > b",
+          "px": 28,
+          "text": "11",
+          "y": 856
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-3",
+          "px": 8,
+          "text": "MISS",
+          "y": 844
+        },
+        {
+          "where": "main > section.panel.result > div.timing > h3",
+          "px": 11,
+          "text": "TIMING",
+          "y": 968
+        },
+        {
+          "where": "section.panel.result > div.timing > div.histogram-axis > span",
+          "px": 12,
+          "text": "เร็ว −135",
+          "y": 1068
+        },
+        {
+          "where": "main > section.panel.result > div.timing > p",
+          "px": 17,
+          "text": "เฉลี่ย",
+          "y": 1096
+        },
+        {
+          "where": "section.panel.result > div.timing > p > b",
+          "px": 17,
+          "text": "-6.3 ms",
+          "y": 1097
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > h3",
+          "px": 11,
+          "text": "LEADERBOARD · LEVEL #",
+          "y": 1212
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > button.btn.btn-primary",
+          "px": 16,
+          "text": "ส่งคะแนนขึ้น chain",
+          "y": 1239
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > button.btn",
+          "px": 16,
+          "text": "กลับไปหน้าด่าน",
+          "y": 1292
+        },
+        {
+          "where": "main > section.panel.result > div.row > button.btn",
+          "px": 16,
+          "text": "บันทึกการ์ดผล (.png)",
+          "y": 1368
+        },
+        {
+          "where": "div > div.shell > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 1535
+        }
+      ]
+    },
+    "result-submitted": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 390,
+        "main > *": 354,
+        ".result": 354
+      },
+      "smallest": 8,
+      "small": [
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-0",
+          "px": 8,
+          "text": "PERFECT",
+          "y": 0
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-1",
+          "px": 8,
+          "text": "GREAT",
+          "y": 0
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-2",
+          "px": 8,
+          "text": "GOOD",
+          "y": 94
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-3",
+          "px": 8,
+          "text": "MISS",
+          "y": 94
+        },
+        {
+          "where": "main > section.panel.result > div.timing > h3",
+          "px": 11,
+          "text": "TIMING",
+          "y": 218
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > h3",
+          "px": 11,
+          "text": "LEADERBOARD · LEVEL #",
+          "y": 462
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": -576
+        },
+        {
+          "where": "section.panel.result > div.timing > div.histogram-axis > span",
+          "px": 12,
+          "text": "เร็ว −135",
+          "y": 318
+        },
+        {
+          "where": "div > div.shell > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 806
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": -541
+        },
+        {
+          "where": "div.boss-outcome.boss-lost-fight > div > p.boss-detail > b",
+          "px": 14,
+          "text": "ขุนแคนม่วนคัก",
+          "y": -205
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-detail",
+          "px": 14,
+          "text": "· รอบนี้คุณทำดาเมจ 10,390 · HP กลางเหลือ",
+          "y": -206
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > p.hint",
+          "px": 14,
+          "text": "คะแนนที่ server ยืนยัน:",
+          "y": 491
+        },
+        {
+          "where": "section.panel.result > section.panel.submit > p.hint > b",
+          "px": 14,
+          "text": "109516",
+          "y": 492
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0x3164…6a5C",
+          "y": -576
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.shell > header.marquee > h1",
+          "px": 31.2,
+          "text": "BEAT",
+          "y": -722
+        },
+        {
+          "where": "div.shell > header.marquee > h1 > span",
+          "px": 31.2,
+          "text": "MINT",
+          "y": -715
+        },
+        {
+          "where": "div > div.shell > header.marquee > p",
+          "px": 17,
+          "text": "พิมพ์ · แต่งเพลง · เล่น · mint",
+          "y": -663
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-links > button.link",
+          "px": 17,
+          "text": "สร้างด่าน",
+          "y": -610
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": -576
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0x3164…6a5C",
+          "y": -576
+        },
+        {
+          "where": "div.shell > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": -541
+        },
+        {
+          "where": "div.shell > main > section.panel.result > p.eyebrow",
+          "px": 17,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": -446
+        },
+        {
+          "where": "main > section.panel.result > div.result-top > div.rank.rank-B",
+          "px": 72,
+          "text": "B",
+          "y": -407
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.score",
+          "px": 23.4,
+          "text": "0109516",
+          "y": -400
+        },
+        {
+          "where": "section.panel.result > div.result-top > div > div.sub",
+          "px": 17,
+          "text": "ACC",
+          "y": -353
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-verdict",
+          "px": 20,
+          "text": "บอสยังยืนอยู่ ชวนเพื่อนมาช่วยตีต่อ",
+          "y": -266
+        },
+        {
+          "where": "div.boss-outcome.boss-lost-fight > div > p.boss-detail > b",
+          "px": 14,
+          "text": "ขุนแคนม่วนคัก",
+          "y": -205
+        },
+        {
+          "where": "section.panel.result > div.boss-outcome.boss-lost-fight > div > p.boss-detail",
+          "px": 14,
+          "text": "· รอบนี้คุณทำดาเมจ 10,390 · HP กลางเหลือ",
+          "y": -206
+        },
+        {
+          "where": "main > section.panel.result > p.commentary > span",
+          "px": 16.8,
+          "text": "เล่นได้ดี! คอมโบ 11 อีกนิดเดียวก็ขึ้นอัน",
+          "y": -83
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-0 > b",
+          "px": 28,
+          "text": "86",
+          "y": 12
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-0",
+          "px": 8,
+          "text": "PERFECT",
+          "y": 0
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-1 > b",
+          "px": 28,
+          "text": "25",
+          "y": 12
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-1",
+          "px": 8,
+          "text": "GREAT",
+          "y": 0
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-2 > b",
+          "px": 28,
+          "text": "1",
+          "y": 106
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-2",
+          "px": 8,
+          "text": "GOOD",
+          "y": 94
+        },
+        {
+          "where": "section.panel.result > ul.tally > li.grade-3 > b",
+          "px": 28,
+          "text": "11",
+          "y": 106
+        },
+        {
+          "where": "main > section.panel.result > ul.tally > li.grade-3",
+          "px": 8,
+          "text": "MISS",
+          "y": 94
+        },
+        {
+          "where": "main > section.panel.result > div.timing > h3",
+          "px": 11,
+          "text": "TIMING",
+          "y": 218
+        },
+        {
+          "where": "section.panel.result > div.timing > div.histogram-axis > span",
+          "px": 12,
+          "text": "เร็ว −135",
+          "y": 318
+        },
+        {
+          "where": "main > section.panel.result > div.timing > p",
+          "px": 17,
+          "text": "เฉลี่ย",
+          "y": 346
+        },
+        {
+          "where": "section.panel.result > div.timing > p > b",
+          "px": 17,
+          "text": "-6.3 ms",
+          "y": 347
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > h3",
+          "px": 11,
+          "text": "LEADERBOARD · LEVEL #",
+          "y": 462
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > p.hint",
+          "px": 14,
+          "text": "คะแนนที่ server ยืนยัน:",
+          "y": 491
+        },
+        {
+          "where": "section.panel.result > section.panel.submit > p.hint > b",
+          "px": 14,
+          "text": "109516",
+          "y": 492
+        },
+        {
+          "where": "section.panel.result > section.panel.submit > p.tx.tx-success > b",
+          "px": 17,
+          "text": "ส่งคะแนน",
+          "y": 531
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > p.tx.tx-success",
+          "px": 17,
+          "text": "·",
+          "y": 522
+        },
+        {
+          "where": "main > section.panel.result > section.panel.submit > button.btn",
+          "px": 16,
+          "text": "กลับไปหน้าด่าน",
+          "y": 563
+        },
+        {
+          "where": "main > section.panel.result > div.row > button.btn",
+          "px": 16,
+          "text": "บันทึกการ์ดผล (.png)",
+          "y": 639
+        },
+        {
+          "where": "div > div.shell > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 806
+        }
+      ]
+    },
+    "host-after-play": {
+      "viewport": 390,
+      "overflowX": 0,
+      "widths": {
+        ".shell": 390,
+        "main > *": 354,
+        ".host": 354
+      },
+      "smallest": 11.2,
+      "small": [
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.board-rank",
+          "px": 11.2,
+          "text": "1",
+          "y": 643
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.mono",
+          "px": 12.6,
+          "text": "0x3164…6a5c",
+          "y": 642
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.board-rank",
+          "px": 12.8,
+          "text": "1",
+          "y": 1478
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot",
+          "px": 13,
+          "text": "อัปเดตทุก",
+          "y": 1578
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot.host-relayer",
+          "px": 13,
+          "text": "relayer",
+          "y": 1653
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 2027
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "div.host-raid-top > ol > li > b",
+          "px": 14,
+          "text": "10,390",
+          "y": 641
+        },
+        {
+          "where": "main > section.host > div.host-join > p.host-url.mono",
+          "px": 14,
+          "text": "localhost:5183/#/level/1",
+          "y": 1148
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dt",
+          "px": 14,
+          "text": "เงินรางวัล",
+          "y": 1400
+        },
+        {
+          "where": "main > section.host > div.host-board > button.btn.btn-small.btn-ghost",
+          "px": 14,
+          "text": "🔇 เสียงบอสและประกาศอันดับ 1: ปิด",
+          "y": 1597
+        },
+        {
+          "where": "main > section.host > div.host-forge > p.hint",
+          "px": 14,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 1940
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.mono",
+          "px": 14.4,
+          "text": "0x58B3…44e4",
+          "y": 1477
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        }
+      ],
+      "all": [
+        {
+          "where": "div > div.shell.shell-wide > header.marquee > h1",
+          "px": 31.2,
+          "text": "BEAT",
+          "y": 28
+        },
+        {
+          "where": "div.shell.shell-wide > header.marquee > h1 > span",
+          "px": 31.2,
+          "text": "MINT",
+          "y": 35
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-links > button.link",
+          "px": 17,
+          "text": "สร้างด่าน",
+          "y": 99
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.guest-tag",
+          "px": 11.2,
+          "text": "GUEST",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > span.mono",
+          "px": 15.3,
+          "text": "0xA701…2c84",
+          "y": 132
+        },
+        {
+          "where": "div.shell.shell-wide > nav.walletbar > div.walletbar-account > button.btn.btn-small",
+          "px": 14,
+          "text": "ใช้ wallet ทดสอบ (anvil)",
+          "y": 167
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.eyebrow",
+          "px": 17,
+          "text": "BOSS RAID · ทุกคนในห้องช่วยกันตี",
+          "y": 255
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > h2 > span",
+          "px": 26,
+          "text": "ขุนแคนม่วนคัก",
+          "y": 317
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.host-raid-personality",
+          "px": 17,
+          "text": "หมอลำอารมณ์ดีที่ชวนทุกคนม่วนไปด้วยกันแต่",
+          "y": 354
+        },
+        {
+          "where": "div.host-raid > div.host-raid-info > p.host-raid-numbers > span",
+          "px": 16,
+          "text": "HP",
+          "y": 445
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-info > p.host-raid-say",
+          "px": 16,
+          "text": "“",
+          "y": 513
+        },
+        {
+          "where": "section.host > div.host-raid > div.host-raid-top > p.eyebrow",
+          "px": 17,
+          "text": "TOP DAMAGE",
+          "y": 597
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.board-rank",
+          "px": 11.2,
+          "text": "1",
+          "y": 643
+        },
+        {
+          "where": "div.host-raid-top > ol > li > span.mono",
+          "px": 12.6,
+          "text": "0x3164…6a5c",
+          "y": 642
+        },
+        {
+          "where": "div.host-raid-top > ol > li > b",
+          "px": 14,
+          "text": "10,390",
+          "y": 641
+        },
+        {
+          "where": "main > section.host > div.host-join > p.eyebrow",
+          "px": 17,
+          "text": "สแกนเพื่อเล่น · ไม่ต้องมี wallet",
+          "y": 743
+        },
+        {
+          "where": "main > section.host > div.host-join > p.host-url.mono",
+          "px": 14,
+          "text": "localhost:5183/#/level/1",
+          "y": 1148
+        },
+        {
+          "where": "main > section.host > div.host-join > p.warn",
+          "px": 17,
+          "text": "มือถือเปิด localhost ของเครื่องนี้ไม่ได้",
+          "y": 1181
+        },
+        {
+          "where": "main > section.host > div.host-board > p.eyebrow",
+          "px": 17,
+          "text": "LEVEL #",
+          "y": 1315
+        },
+        {
+          "where": "main > section.host > div.host-board > h2",
+          "px": 22,
+          "text": "หมอลำซิ่ง 150 bpm",
+          "y": 1355
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dt",
+          "px": 14,
+          "text": "เงินรางวัล",
+          "y": 1400
+        },
+        {
+          "where": "div.host-board > dl.host-stats > div > dd",
+          "px": 18,
+          "text": "0.6",
+          "y": 1421
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.board-rank",
+          "px": 12.8,
+          "text": "1",
+          "y": 1478
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > span.mono",
+          "px": 14.4,
+          "text": "0x58B3…44e4",
+          "y": 1477
+        },
+        {
+          "where": "div.host-board > ol.host-ranks > li > b",
+          "px": 16,
+          "text": "109516",
+          "y": 1476
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot",
+          "px": 13,
+          "text": "อัปเดตทุก",
+          "y": 1578
+        },
+        {
+          "where": "main > section.host > div.host-board > button.btn.btn-small.btn-ghost",
+          "px": 14,
+          "text": "🔇 เสียงบอสและประกาศอันดับ 1: ปิด",
+          "y": 1597
+        },
+        {
+          "where": "main > section.host > div.host-board > p.host-foot.host-relayer",
+          "px": 13,
+          "text": "relayer",
+          "y": 1653
+        },
+        {
+          "where": "section.host > div.host-forge > form.host-forge-form > label.eyebrow",
+          "px": 17,
+          "text": "สร้างด่านใหม่ให้ทั้งห้อง · พิมพ์แนวเพลง ",
+          "y": 1725
+        },
+        {
+          "where": "div.host-forge > form.host-forge-form > div.host-forge-row > button.btn",
+          "px": 16,
+          "text": "สร้างด่าน + บอส",
+          "y": 1875
+        },
+        {
+          "where": "main > section.host > div.host-forge > p.hint",
+          "px": 14,
+          "text": "server เป็นคน mint ให้ ไม่ต้องใช้ wallet",
+          "y": 1940
+        },
+        {
+          "where": "div > div.shell.shell-wide > footer.foot",
+          "px": 13,
+          "text": "engine",
+          "y": 2027
+        }
+      ]
+    }
+  }
+}
