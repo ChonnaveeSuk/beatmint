@@ -108,9 +108,9 @@ export function songErrorText(error: unknown): string {
     const wait = seconds === null ? 'รอสักครู่' : `รออีก ${seconds.toLocaleString('en-US')} วินาที${seconds >= 120 ? ` (ราว ${Math.ceil(seconds / 60)} นาที)` : ''}`
     switch (error.code) {
       case 'song_cooldown':
-        return `คุณเพิ่งสร้างด่านไป ${wait}แล้วสร้างด่านใหม่ได้ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
+        return `คุณเพิ่งสร้างด่านไป ${wait} แล้วสร้างด่านใหม่ได้ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
       case 'songs_full':
-        return `ชั่วโมงนี้ผู้เล่นสร้างด่านครบจำนวนแล้ว ${wait}แล้วลองใหม่ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
+        return `ชั่วโมงนี้ผู้เล่นสร้างด่านครบจำนวนแล้ว ${wait} แล้วลองใหม่ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
       case 'public_create_off':
         return PUBLIC_CREATE_OFF_TEXT
       case 'bad_prompt':

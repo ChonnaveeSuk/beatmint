@@ -108,7 +108,7 @@ describe('songErrorText', () => {
     const full = songErrorText(new SongRefused("players have made all of this hour's songs", 'songs_full', 2999.2))
     expect(full).toContain('รออีก 3,000 วินาที')
     expect(full).toContain('ราว 50 นาที')
-    expect(songErrorText(new SongRefused('soon', 'song_cooldown', 42))).toContain('รออีก 42 วินาทีแล้ว')
+    expect(songErrorText(new SongRefused('soon', 'song_cooldown', 42))).toContain('รออีก 42 วินาที แล้ว')
     expect(songErrorText(new SongRefused('HTTP 429', 'song_cooldown', null))).toContain('รอสักครู่')
     expect(songErrorText(new SongRefused('levels are made at the host screen today', 'public_create_off', null))).toBe(PUBLIC_CREATE_OFF_TEXT)
     expect(songErrorText(new SongRefused('the prompt must be 3 to 300 characters', 'bad_prompt', null))).toContain('อย่างน้อย 3 ตัวอักษร')
