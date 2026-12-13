@@ -5,6 +5,7 @@ import { type Voice, speak } from '../voice'
 import { BossSprite } from '../BossSprite'
 import { type Level, LiveJudge, type Summary, bossHp, hitDamage } from '../engine'
 import { OpeningMisses, formatAccuracy, shortAddress, songProgress } from '../game/hud'
+import { Haptics } from '../game/haptics'
 import { PauseGuard } from '../game/pause'
 import { SongClock } from '../game/clock'
 import { GRADE_LABELS, LANE_KEYS } from '../game/lanes'
@@ -110,6 +111,13 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
     sfxOn.current = settings.sfx
     sfxRef.current?.setEnabled(settings.sfx)
   }, [settings.sfx])
+  // The buzz on a hit, likewise.
+  const vibrateOn = useRef(settings.vibrate)
+  const hapticsRef = useRef<Haptics | null>(null)
+  useEffect(() => {
+    vibrateOn.current = settings.vibrate
+    hapticsRef.current?.setEnabled(settings.vibrate)
+  }, [settings.vibrate])
   const [recent, setRecent] = useState<HitRecord[]>([])
   const [allDeltas, setAllDeltas] = useState<number[]>([])
   const [renderer, setRenderer] = useState('')
@@ -147,6 +155,8 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         const clock = new SongClock(context, settings.preciseClock)
         const sfx = new Sfx(context, sfxOn.current)
         sfxRef.current = sfx
+        const haptics = new Haptics(vibrateOn.current)
+        hapticsRef.current = haptics
         // The visualiser listens to the song only; it is never part of what is heard or judged.
         const analyser = motion ? context.createAnalyser() : null
         if (analyser) {
@@ -336,14 +346,15 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
         const meter = new ClockStepMeter()
         let frames = 0
 
-        const press = (lane: number, tMs: number) => {
+        /** Judges a press; returns the grade of the note it hit, or -1 for a stray tap. */
+        const press = (lane: number, tMs: number): number => {
           inputLog.push({ tMs, lane })
           stage.press(lane, tMs)
           const hit = judge.press(tMs, lane)
           if (!hit) {
             // A stray tap: nothing is spent, a few points come off.
             if (settings.debug) setStrays(judge.strays)
-            return
+            return -1
           }
           const record = { lane, grade: hit.grade, deltaMs: hit.deltaMs }
           const note = hit.note
@@ -372,6 +383,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             setRecent(hits.slice(-10).reverse())
             setAllDeltas(hits.map((h) => h.deltaMs))
           }
+          return record.grade
         }
 
         const onKeyDown = (event: KeyboardEvent) => {
@@ -400,7 +412,8 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           const lane = event.pointerType === 'touch' ? stage.laneNear(x) : stage.laneAt(x)
           if (lane === undefined) return
           arrived('touch', event)
-          press(lane, Math.round(songNow(event.timeStamp)))
+          // A finger that hits a note feels it, after its sound has started.
+          if (press(lane, Math.round(songNow(event.timeStamp))) >= 0) haptics.buzz()
         }
         // Keep the browser's own touch gestures (scroll, pinch, double-tap zoom, long-press
         // menu) from firing in the middle of a song.
@@ -564,6 +577,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
           stage.destroy()
           sfx.dispose()
           if (sfxRef.current === sfx) sfxRef.current = null
+          if (hapticsRef.current === haptics) hapticsRef.current = null
           judge.free()
         }
         if (disposed) cleanup()

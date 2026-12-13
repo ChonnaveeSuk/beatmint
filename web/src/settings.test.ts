@@ -8,8 +8,8 @@ describe('parseSettings', () => {
   })
 
   it('keeps valid values and clamps out-of-range ones', () => {
-    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false, sfx: true, voice: true, calibrateAsked: false })
-    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false, sfx: true, voice: true, calibrateAsked: false })
+    expect(parseSettings('{"offsetMs":42,"travelMs":900,"debug":true}')).toEqual({ offsetMs: 42, calibrated: true, travelMs: 900, debug: true, preciseClock: false, sfx: true, voice: true, vibrate: true, calibrateAsked: false })
+    expect(parseSettings('{"offsetMs":9999,"travelMs":1}')).toEqual({ offsetMs: 300, calibrated: true, travelMs: 500, debug: false, preciseClock: false, sfx: true, voice: true, vibrate: true, calibrateAsked: false })
   })
 
   it('keeps the precise clock off unless it was switched on', () => {
@@ -22,6 +22,8 @@ describe('parseSettings', () => {
     expect(parseSettings('{"sfx":"no"}').sfx).toBe(true)
     expect(parseSettings('{}').voice).toBe(true)
     expect(parseSettings('{"voice":false}').voice).toBe(false)
+    expect(parseSettings('{}').vibrate).toBe(true)
+    expect(parseSettings('{"vibrate":false}').vibrate).toBe(false)
   })
 
   it('ignores fields of the wrong type', () => {

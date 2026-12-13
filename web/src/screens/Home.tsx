@@ -1,5 +1,6 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { DIFFICULTIES, type Difficulty, type Level } from '../engine'
+import { canVibrate } from '../game/haptics'
 import { LANE_KEYS } from '../game/lanes'
 import type { FallbackLevel } from '../fallback'
 import type { Settings } from '../settings'
@@ -61,6 +62,7 @@ export function Home(props: Props) {
   const { track, level, difficulty, busy, error, settings } = props
   const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  const [vibrates] = useState(canVibrate)
   const prompt = props.draft
   const setPrompt = props.onDraft
   const beatmap = level?.beatmap
@@ -300,6 +302,10 @@ export function Home(props: Props) {
         <label className="option">
           <span>เสียง effect (เสียงตอนกดโดน, combo, นับถอยหลัง)</span>
           <input type="checkbox" checked={settings.sfx} onChange={(event) => props.onSettings({ sfx: event.target.checked })} />
+        </label>
+        <label className="option">
+          <span>สั่นเบาๆ ตอนกดโดน{vibrates ? '' : ' (เครื่องนี้สั่นไม่ได้)'}</span>
+          <input type="checkbox" data-testid="vibrate-setting" checked={settings.vibrate} onChange={(event) => props.onSettings({ vibrate: event.target.checked })} />
         </label>
         <label className="option">
           <span>เสียงพากย์หลังเล่นจบ</span>

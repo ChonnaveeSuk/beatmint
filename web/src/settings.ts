@@ -15,11 +15,13 @@ export interface Settings {
   sfx: boolean
   /** The announcer's spoken line after a run. The line is still shown when this is off. */
   voice: boolean
+  /** A very short buzz on each hit, on phones that can vibrate. */
+  vibrate: boolean
   /** True once the player has been offered calibration before a first play (taken or skipped). */
   calibrateAsked: boolean
 }
 
-export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, voice: true, calibrateAsked: false }
+export const DEFAULT_SETTINGS: Settings = { offsetMs: 0, calibrated: false, travelMs: 1100, debug: false, preciseClock: false, sfx: true, voice: true, vibrate: true, calibrateAsked: false }
 const STORAGE_KEY = 'beatmint.settings.v1'
 
 export function clampOffset(ms: number): number {
@@ -53,6 +55,7 @@ export function parseSettings(raw: string | null): Settings {
       preciseClock: saved.preciseClock === true,
       sfx: saved.sfx !== false,
       voice: saved.voice !== false,
+      vibrate: saved.vibrate !== false,
       calibrateAsked: saved.calibrateAsked === true,
       calibrated: saved.calibrated === true || (saved.calibrated === undefined && typeof saved.offsetMs === 'number' && saved.offsetMs !== 0),
     }
