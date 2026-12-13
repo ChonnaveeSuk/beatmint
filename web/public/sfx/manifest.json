@@ -1,5 +1,53 @@
 {
-  "note": "Written by `just make-sfx`. With no sounds listed the game plays sounds it makes itself.",
-  "model": null,
-  "sounds": []
+  "model": "eleven_text_to_sound_v3",
+  "sounds": [
+    {
+      "file": "hit-perfect.mp3",
+      "gain": 0.851,
+      "name": "hit-perfect",
+      "seconds": 0.48
+    },
+    {
+      "file": "hit-great.mp3",
+      "gain": 0.841,
+      "name": "hit-great",
+      "seconds": 0.48
+    },
+    {
+      "file": "hit-good.mp3",
+      "gain": 0.923,
+      "name": "hit-good",
+      "seconds": 0.48
+    },
+    {
+      "file": "miss.mp3",
+      "gain": 1.047,
+      "name": "miss",
+      "seconds": 0.48
+    },
+    {
+      "file": "boss-hurt.mp3",
+      "gain": 0.822,
+      "name": "boss-hurt",
+      "seconds": 0.48
+    },
+    {
+      "file": "boss-rage.mp3",
+      "gain": 3.311,
+      "name": "boss-rage",
+      "seconds": 1.821
+    },
+    {
+      "file": "boss-defeated.mp3",
+      "gain": 0.861,
+      "name": "boss-defeated",
+      "seconds": 2.0
+    },
+    {
+      "file": "combo.mp3",
+      "gain": 1.175,
+      "name": "combo",
+      "seconds": 0.48
+    }
+  ]
 }
