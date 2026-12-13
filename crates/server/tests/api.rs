@@ -2028,3 +2028,37 @@ async fn fifty_players_at_once_add_up_exactly_and_the_stream_reports_it() {
             && pair[0]["seq"].as_u64() < pair[1]["seq"].as_u64()
     ));
 }
+
+#[tokio::test]
+async fn a_title_with_pieces_of_json_never_reaches_the_nft_metadata() {
+    // What `just make-fallbacks` stored on 13 Dec 2026 as the title of the lo-fi level.
+    let leaked = "ฝนตกชิลๆ อ่านหนังสือ','difficulty':'easy";
+    let prompt = "lo-fi ฝนตก ชิลๆ อ่านหนังสือ";
+    let h = Harness::build(false, false);
+    let path = format!("/api/levels/{}/beatmap", h.hash);
+    let body = json!({ "title": leaked, "prompt": prompt, "beatmap": beatmap() });
+    let (status, _) = h.json("PUT", &path, body).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, meta) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!(null),
+        )
+        .await;
+    assert_eq!(meta["name"], prompt);
+
+    // A level from the player's own file has no prompt, and keeps the name they gave it.
+    let h = Harness::build(false, false);
+    let body = json!({ "title": "Don't Stop: Live", "beatmap": beatmap() });
+    let (status, _) = h.json("PUT", &path, body).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, meta) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!(null),
+        )
+        .await;
+    assert_eq!(meta["name"], "Don't Stop: Live");
+}

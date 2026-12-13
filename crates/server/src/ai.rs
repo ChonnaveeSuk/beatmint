@@ -12,6 +12,12 @@ use beatmint_engine::Difficulty;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_PROMPT_CHARS: usize = 300;
+/// The longest title of a level made from a prompt. The language model is told this limit.
+pub const MAX_PLAN_TITLE_CHARS: usize = 40;
+/// Characters and words a level's title never has: they are what a reply that has leaked
+/// its own JSON into the title looks like ("...','difficulty':'easy").
+const TITLE_BAD_CHARS: [char; 5] = ['\'', '"', '{', '}', ':'];
+const TITLE_BAD_WORDS: [&str; 3] = ["difficulty", "bpm", "title"];
 const SAMPLE_RATE: u32 = 22_050;
 const SONG_SECONDS: u32 = 32;
 
@@ -43,6 +49,64 @@ pub fn clean_prompt(raw: &str) -> Option<String> {
     let prompt = words.join(" ");
     let length = prompt.chars().count();
     (1..=MAX_PROMPT_CHARS).contains(&length).then_some(prompt)
+}
+
+/// Why a title written by a language model cannot be used, or `None` when it can. The
+/// title goes into the level's NFT metadata, so it is checked before anything keeps it.
+pub fn title_fault(title: &str) -> Option<String> {
+    let length = title.chars().count();
+    if title.trim().is_empty() {
+        return Some("it is empty".into());
+    }
+    if length > MAX_PLAN_TITLE_CHARS {
+        return Some(format!(
+            "it is {length} characters long (at most {MAX_PLAN_TITLE_CHARS})"
+        ));
+    }
+    if let Some(bad) = title
+        .chars()
+        .find(|c| TITLE_BAD_CHARS.contains(c) || c.is_control())
+    {
+        return Some(format!("it has the character {bad:?}"));
+    }
+    let lower = title.to_lowercase();
+    TITLE_BAD_WORDS
+        .into_iter()
+        .find(|word| lower.contains(word))
+        .map(|word| format!("it has the word \"{word}\""))
+}
+
+/// A title made from the player's own prompt: its first 40 characters, without the
+/// characters a title never has. The words are the player's, so none is refused.
+pub fn title_from_prompt(prompt: &str) -> String {
+    let kept: String = prompt
+        .chars()
+        .map(|c| match TITLE_BAD_CHARS.contains(&c) || c.is_control() {
+            true => ' ',
+            false => c,
+        })
+        .collect();
+    let words: Vec<&str> = kept.split_whitespace().collect();
+    let title: String = words.join(" ").chars().take(MAX_PLAN_TITLE_CHARS).collect();
+    match title.trim() {
+        "" => "BeatMint level".to_string(),
+        title => title.to_string(),
+    }
+}
+
+/// `title` if it is fit to be a level's title, else the title made from `prompt`.
+pub fn safe_title(title: &str, prompt: &str) -> String {
+    let title = title.trim();
+    match title_fault(title) {
+        None => title.to_string(),
+        Some(fault) => {
+            let instead = title_from_prompt(prompt);
+            eprintln!(
+                "FALLBACK: the title from the language model was refused ({fault}); using \"{instead}\""
+            );
+            instead
+        }
+    }
 }
 
 /// Same prompt, same id: generated songs are cached under it.
@@ -298,7 +362,7 @@ pub fn fallback_plan(prompt: &str) -> SongPlan {
     let (music_prompt, bpm, difficulty) = fallback_brief(prompt, true);
     SongPlan {
         id: song_id(prompt),
-        title: prompt.chars().take(40).collect(),
+        title: title_from_prompt(prompt),
         difficulty,
         music_prompt,
         bpm,
@@ -521,7 +585,7 @@ pub fn mock_leader_line(variant: u32) -> &'static str {
 }
 
 #[cfg(test)]
-mod fallback_tests {
+pub(crate) mod fallback_tests {
     use super::*;
 
     #[test]
@@ -553,6 +617,63 @@ mod fallback_tests {
         let hard = fallback_plan("HARD ROCK โหดๆ");
         assert_eq!(hard.difficulty, Difficulty::Hard);
         assert!(hard.music_prompt.contains("rock"));
+    }
+
+    /// What `just make-fallbacks` stored as the title of the lo-fi level on 13 Dec 2026:
+    /// the first 40 characters of the title in the language model's reply. The reply was
+    /// valid JSON; the debris was inside the title's own string, and the cut at 40
+    /// characters kept it. (What followed the 40th character was not recorded.)
+    pub(crate) const LEAKED_TITLE: &str = "ฝนตกชิลๆ อ่านหนังสือ','difficulty':'easy";
+
+    #[test]
+    fn a_title_with_pieces_of_json_in_it_is_replaced_by_one_from_the_prompt() {
+        let prompt = "lo-fi ฝนตก ชิลๆ อ่านหนังสือ";
+        assert_eq!(LEAKED_TITLE.chars().count(), 40);
+        assert_eq!(
+            title_fault(LEAKED_TITLE).unwrap(),
+            "it has the character '\\''"
+        );
+        assert_eq!(safe_title(LEAKED_TITLE, prompt), prompt);
+        for (bad, why) in [
+            ("Night \"Drive\"", "character '\"'"),
+            ("{Night Drive}", "character '{'"),
+            ("Night Drive}", "character '}'"),
+            ("title: Night Drive", "character ':'"),
+            ("Night Drive difficulty easy", "word \"difficulty\""),
+            ("Night Drive 140 BPM", "word \"bpm\""),
+            ("Title Night Drive", "word \"title\""),
+            ("Night\nDrive", "character '\\n'"),
+            ("   ", "empty"),
+            ("ก".repeat(41).as_str(), "41 characters long"),
+        ] {
+            let fault = title_fault(bad).unwrap_or_else(|| panic!("{bad:?} was accepted"));
+            assert!(fault.contains(why), "{bad:?}: {fault}");
+            assert_eq!(safe_title(bad, prompt), prompt);
+        }
+        for good in [
+            "ฝนตกชิลๆ อ่านหนังสือ",
+            "Night Drive",
+            "ลูกทุ่ง-นีออน (2099)!",
+            &"ก".repeat(40),
+        ] {
+            assert_eq!(title_fault(good), None, "{good}");
+            assert_eq!(safe_title(&format!(" {good} "), prompt), good);
+        }
+    }
+
+    #[test]
+    fn a_title_made_from_the_prompt_is_itself_free_of_those_characters() {
+        assert_eq!(
+            title_from_prompt("lo-fi: \"rain\" {chill} it's 84 BPM"),
+            "lo-fi rain chill it s 84 BPM"
+        );
+        assert_eq!(title_from_prompt(&"ก".repeat(300)).chars().count(), 40);
+        assert_eq!(title_from_prompt("':{}\""), "BeatMint level");
+        let from_prompt = fallback_plan("it's \"my\" song: remix").title;
+        assert!(
+            !from_prompt.contains(['\'', '"', '{', '}', ':']),
+            "{from_prompt}"
+        );
     }
 
     #[test]

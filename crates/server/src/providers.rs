@@ -587,16 +587,15 @@ fn level_system() -> String {
 }
 
 fn read_plan(prompt: &str, plan: PlanReply) -> Result<SongPlan, String> {
-    let title: String = plan
-        .title
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(40)
-        .collect();
     let music_prompt = plan.music_prompt.trim().to_string();
-    if title.trim().is_empty() || music_prompt.is_empty() {
+    if plan.title.trim().is_empty() || music_prompt.is_empty() {
         return Err("the plan is empty".to_string());
     }
+    // The title ends up in the level's NFT. One that is too long, or that carries pieces
+    // of the reply's own JSON, is replaced by a title made from the player's prompt; it
+    // used to be cut at 40 characters, which hid the fault and kept the debris.
+    let tidy = plan.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = ai::safe_title(&tidy, prompt);
     Ok(SongPlan {
         id: ai::song_id(prompt),
         title,
@@ -1458,6 +1457,14 @@ mod tests {
             }
         } else if system.contains("\"opening\"") {
             boss.to_string()
+        } else if user.contains("อ่านหนังสือ") {
+            // The reply that put pieces of JSON into a level's title (13 Dec 2026), as far
+            // as it was recorded: the title, the tempo in the brief, and the difficulty.
+            let mut leaky = plan.clone();
+            leaky["title"] = json!(format!("{}','bpm':84}}", ai::fallback_tests::LEAKED_TITLE));
+            leaky["bpm"] = json!(84);
+            leaky["difficulty"] = json!("easy");
+            leaky.to_string()
         } else if user.contains("garbage") {
             "Sure! Here is the plan you asked for.".to_string()
         } else if user.contains("wrong shape") {
@@ -1734,6 +1741,30 @@ mod tests {
             error.contains("Gemini: HTTP 429") && error.contains("Claude: the boss does not fit"),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_reply_whose_title_carries_its_own_json_keeps_the_plan_and_loses_the_title() {
+        let (url, _) = services_seen().await;
+        let providers = Providers::at(&url).with_gemini(LONG, LONG);
+        let prompt = "lo-fi ฝนตก ชิลๆ อ่านหนังสือ";
+        let made = providers.plan_traced(prompt).await.unwrap();
+        // The rest of the plan is good and is used; nobody else is asked.
+        assert_eq!(made.by, "Gemini");
+        assert_eq!(
+            (made.value.bpm, made.value.difficulty),
+            (84, Difficulty::Easy)
+        );
+        // The title is the player's own words, not the first 40 characters of the debris.
+        assert_eq!(made.value.title, prompt);
+        assert_ne!(made.value.title, ai::fallback_tests::LEAKED_TITLE);
+        // The same guard on the request a boss level makes.
+        let level = providers.level_traced(prompt).await.unwrap();
+        assert_eq!(level.value.plan.title, "จาก Gemini");
+        // A good title with a stray line break is tidied and kept.
+        let providers = Providers::at(&url);
+        let plan = providers.plan("ลูกทุ่ง cyberpunk").await.unwrap();
+        assert_eq!(plan.title, "ลูกทุ่งนีออน");
     }
 
     #[tokio::test]

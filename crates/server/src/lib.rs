@@ -513,7 +513,7 @@ async fn put_beatmap(
         return Err(bad("bad_title", "the level needs a title"));
     }
     // Kept as typed, minus control characters; a prompt that is too long is cut, not refused.
-    let prompt = upload
+    let prompt: Option<String> = upload
         .prompt
         .map(|p| {
             p.trim()
@@ -523,6 +523,13 @@ async fn put_beatmap(
                 .collect::<String>()
         })
         .filter(|p| !p.is_empty());
+    // A level made from a prompt carries the title a language model wrote, sent back by
+    // the browser. It is checked once more here, where it is about to be stored for the
+    // NFT's metadata. (A level from the player's own file is named by the player.)
+    let title = match &prompt {
+        Some(prompt) => ai::safe_title(&title, prompt),
+        None => title,
+    };
     // The boss made with the level's song, found by the prompt; a level whose song has none
     // (an uploaded file, a song made before boss mode) gets the built-in boss for its music.
     let boss = if state.config.boss_mode {
@@ -1299,7 +1306,9 @@ async fn post_song(
             )
         };
         match state.store.song_plan(&id).await {
-            Ok(Some(plan)) => {
+            Ok(Some(mut plan)) => {
+                // A plan stored before titles were checked.
+                plan.title = ai::safe_title(&plan.title, &prompt);
                 let boss = match state.config.boss_mode {
                     true => Some(boss_for_song(&state, &plan, &prompt, None).await),
                     false => None,
