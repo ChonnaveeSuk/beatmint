@@ -146,6 +146,8 @@ function App() {
     setForge({ stage: 'planning', since: performance.now() })
     let song
     try {
+      // The guest wallet, when the wallet code is loaded and this browser has one.
+      const guest = chainUi ? (await import('./chain/guest')).guestAddress() : null
       song = await generateSong(
         prompt,
         (status) => {
@@ -154,7 +156,7 @@ function App() {
         },
         undefined,
         undefined,
-        chainUi?.guestAddress(),
+        guest,
       )
     } catch (reason) {
       setBusy('')

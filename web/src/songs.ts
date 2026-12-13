@@ -86,14 +86,15 @@ export function statusText(status: SongStatus): string {
 
 /** The server would not start on a song. `code` is its stable reason, when it gave one. */
 export class SongRefused extends Error {
-  constructor(
-    message: string,
-    readonly code: string | null,
-    /** Seconds until asking again can work, when the server set a wait. */
-    readonly retryAfterSeconds: number | null,
-  ) {
+  readonly code: string | null
+  /** Seconds until asking again can work, when the server set a wait. */
+  readonly retryAfterSeconds: number | null
+
+  constructor(message: string, code: string | null, retryAfterSeconds: number | null) {
     super(message)
     this.name = 'SongRefused'
+    this.code = code
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
