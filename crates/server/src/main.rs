@@ -103,6 +103,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "song generation is off: set GEMINI_API_KEY or ANTHROPIC_API_KEY, and ELEVENLABS_API_KEY, or MOCK_AI=1"
         ),
     }
+    if config.public_create {
+        println!(
+            "players may make levels: one new song per player every {} s, {} an hour for everyone (PUBLIC_SONG_COOLDOWN_SECS, PUBLIC_SONGS_PER_HOUR); the host screen is not limited",
+            config.public_song_cooldown_secs, config.public_songs_per_hour
+        );
+    } else {
+        println!("players cannot make levels (PUBLIC_CREATE=0): only the host screen does");
+    }
     if config.boss_mode {
         println!("boss mode is on (the default; BOSS_MODE=0 switches it off)");
     } else {
@@ -123,6 +131,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         host,
         minter,
         minted: Default::default(),
+        song_limits: beatmint_server::song_limits::SongLimits::new(
+            config.public_song_cooldown_secs,
+            config.public_songs_per_hour,
+        ),
         config,
         scoring: tokio::sync::Mutex::new(()),
     });

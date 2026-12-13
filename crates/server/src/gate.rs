@@ -2,8 +2,9 @@
 //!
 //! The account allows only a few requests at the same time (3 on the Starter plan); one more
 //! is answered 429 `concurrent_limit_exceeded`. The gate lets `ELEVENLABS_MAX_CONCURRENCY`
-//! (default 3) run and makes the rest wait. When there is a queue, the show goes first: a
-//! song or a boss's voice is let in before the announcer's line about one player's result.
+//! (default 3) run and makes the rest wait. When there is a queue, the host goes first: a
+//! level made from the host screen is what the whole room is waiting for. Then the levels
+//! players make themselves, and last the announcer's line about one player's result.
 //! Such a line is only worth hearing right after the run, so it waits three seconds at most
 //! and is then dropped instead of being spoken late, over the next thing in the game.
 
@@ -21,9 +22,12 @@ pub const COMMENTARY_PATIENCE: Duration = Duration::from_secs(3);
 pub const FIRST_RETRY: Duration = Duration::from_millis(400);
 pub const RETRIES: u32 = 3;
 
-/// Who is asking. `Show` (music, a boss's voice) is let in before `Commentary`.
+/// Who is asking. `Host` (the music and the boss's voice of a level made from the host
+/// screen) is let in before `Show` (the same for a level a player makes), and both before
+/// `Commentary`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
+    Host,
     Show,
     Commentary,
 }
@@ -31,6 +35,7 @@ pub enum Priority {
 #[derive(Default)]
 struct Line {
     running: usize,
+    host: VecDeque<oneshot::Sender<()>>,
     show: VecDeque<oneshot::Sender<()>>,
     commentary: VecDeque<oneshot::Sender<()>>,
 }
@@ -113,6 +118,7 @@ impl Gate {
             }
             let (give, place) = oneshot::channel();
             match priority {
+                Priority::Host => line.host.push_back(give),
                 Priority::Show => line.show.push_back(give),
                 Priority::Commentary => line.commentary.push_back(give),
             }
@@ -124,7 +130,7 @@ impl Gate {
         };
         let place = waiting.place.as_mut().expect("just set");
         let given = match priority {
-            Priority::Show => place.await.is_ok(),
+            Priority::Host | Priority::Show => place.await.is_ok(),
             Priority::Commentary => {
                 matches!(tokio::time::timeout(self.patience, place).await, Ok(Ok(())))
             }
@@ -141,13 +147,15 @@ impl Gate {
         Ok(Permit(self.clone()))
     }
 
-    /// A request has ended: its place goes to the next in the queue, the show first.
+    /// A request has ended: its place goes to the next in the queue: the host's, then a
+    /// player's level, then commentary.
     fn leave(&self) {
         let mut line = self.line.lock().expect("not poisoned");
         loop {
             let next = line
-                .show
+                .host
                 .pop_front()
+                .or_else(|| line.show.pop_front())
                 .or_else(|| line.commentary.pop_front());
             match next {
                 // Someone who has stopped waiting cannot take it: try the one after.
@@ -228,6 +236,42 @@ mod tests {
         assert_eq!(
             *order.lock().unwrap(),
             ["music", "boss voice", "line 1", "line 2"]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_host_is_let_in_before_players_levels_that_queued_earlier() {
+        let gate = Gate::with(1, LONG, FIRST_RETRY);
+        let first = gate.enter(Priority::Show).await.unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut jobs = Vec::new();
+        for (name, priority) in [
+            ("line", Priority::Commentary),
+            ("player music 1", Priority::Show),
+            ("player music 2", Priority::Show),
+            ("host music", Priority::Host),
+            ("host boss voice", Priority::Host),
+        ] {
+            let (gate, order) = (gate.clone(), order.clone());
+            jobs.push(tokio::spawn(async move {
+                let _permit = gate.enter(priority).await.unwrap();
+                order.lock().unwrap().push(name);
+            }));
+            settle().await;
+        }
+        drop(first);
+        for job in jobs {
+            job.await.unwrap();
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            [
+                "host music",
+                "host boss voice",
+                "player music 1",
+                "player music 2",
+                "line"
+            ]
         );
     }
 

@@ -4,7 +4,7 @@ import { LANE_KEYS } from '../game/lanes'
 import type { FallbackLevel } from '../fallback'
 import type { Settings } from '../settings'
 import { formatMs } from '../game/timing'
-import { MAX_PROMPT_CHARS } from '../songs'
+import { MAX_PROMPT_CHARS, PUBLIC_CREATE_OFF_TEXT } from '../songs'
 import { type ForgeState, ForgeSteps, ForgeWait, LevelPreview } from './Forge'
 
 /** One tap fills the prompt box; shown under it. */
@@ -30,6 +30,8 @@ interface Props {
   offsetMs: number
   /** Set when the server can make a song from a prompt. */
   onPrompt?: (prompt: string) => void
+  /** True when the server makes levels at the host screen only (PUBLIC_CREATE=0). */
+  createClosed?: boolean
   /**
    * What is typed in the prompt box. Kept by the app, not here: this screen is mounted again
    * when the wallet code arrives a moment after the page, and must not lose the text.
@@ -120,6 +122,11 @@ export function Home(props: Props) {
               ))}
             </div>
           </form>
+        )}
+        {props.createClosed && (
+          <p className="hero-closed" role="status">
+            {PUBLIC_CREATE_OFF_TEXT}
+          </p>
         )}
         <div className="hero-quick">
           <button type="button" className="btn btn-now" onClick={props.onPlayNow} disabled={!!busy}>

@@ -2,14 +2,19 @@
 export interface Features {
   /** BOSS_MODE on the server: every level has a boss to fight. */
   bossMode: boolean
+  /**
+   * PUBLIC_CREATE on the server: players may make levels from the home screen. False only
+   * when the server says so: then levels are made at the host screen alone.
+   */
+  publicCreate: boolean
 }
 
-export const NO_FEATURES: Features = { bossMode: false }
+export const NO_FEATURES: Features = { bossMode: false, publicCreate: true }
 
 /** Reads the flags from an `/api/config` body. Anything missing or malformed counts as off. */
 export function featuresFrom(body: unknown): Features {
-  const config = (body ?? {}) as { bossMode?: unknown }
-  return { bossMode: config.bossMode === true }
+  const config = (body ?? {}) as { bossMode?: unknown; publicCreate?: unknown }
+  return { bossMode: config.bossMode === true, publicCreate: config.publicCreate !== false }
 }
 
 /**

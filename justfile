@@ -61,6 +61,19 @@ doctor:
     else
         echo "  WARNING  no CREATOR_PRIVATE_KEY or DEPLOYER_PRIVATE_KEY in .env: /host can only mint from a browser wallet"
     fi
+    # Who may make levels, and how many. Not secrets: these three are shown as they are set
+    # (in .env or the shell); the server falls back to the same defaults.
+    cooldown="${PUBLIC_SONG_COOLDOWN_SECS:-180}"; per_hour="${PUBLIC_SONGS_PER_HOUR:-20}"
+    case "${PUBLIC_CREATE:-1}" in
+        1) echo "  ok       PUBLIC_CREATE=1: players make levels from the home screen" ;;
+        0) echo "  ok       PUBLIC_CREATE=0: only /host makes levels; the home screen says so and POST /api/songs answers 403" ;;
+        *) echo "  WARNING  PUBLIC_CREATE=${PUBLIC_CREATE} is neither 0 nor 1: the server will not start" ;;
+    esac
+    for pair in "PUBLIC_SONG_COOLDOWN_SECS=$cooldown" "PUBLIC_SONGS_PER_HOUR=$per_hour"; do
+        case "${pair#*=}" in ''|*[!0-9]*) echo "  WARNING  $pair is not a whole number: the server will not start" ;; esac
+    done
+    echo "  ok       PUBLIC_SONG_COOLDOWN_SECS=$cooldown: one new song per player (network address, guest wallet) every $cooldown s"
+    echo "  ok       PUBLIC_SONGS_PER_HOUR=$per_hour: at most $per_hour new songs an hour from all players together (/host is not counted)"
     [ "$missing" = 0 ] && echo "all required tools are installed" || { echo "install what is MISSING above, then run just doctor again"; exit 1; }
 
 # tKUB held by the deployer, score signer and relayer wallets on KUB testnet. The addresses
@@ -144,6 +157,8 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     export E2E_WEB_URL="http://localhost:$DEV_WEB_PORT" E2E_SERVER_URL="http://localhost:$DEV_SERVER_PORT"
     # The tests use a passcode of their own, never the one in .env.
     export HOST_PASSCODE=e2e-host-passcode
+    # And the usual rules for players' levels, whatever .env says for the day of the show.
+    export PUBLIC_CREATE=1 PUBLIC_SONG_COOLDOWN_SECS=180 PUBLIC_SONGS_PER_HOUR=20
     for port in 8545 "$DEV_SERVER_PORT" "$DEV_WEB_PORT"; do
         if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
             echo "port $port is in use; stop whatever is running there first"; exit 1

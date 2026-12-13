@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchCommentary, generateSong, loadAiMode, parseEvents, statusText } from './songs'
+import { PUBLIC_CREATE_OFF_TEXT, SongRefused, fetchCommentary, generateSong, loadAiMode, parseEvents, songErrorText, statusText } from './songs'
 
 describe('parseEvents', () => {
   it('returns complete events and keeps the unfinished tail', () => {
@@ -74,6 +74,47 @@ describe('generateSong', () => {
   it('fails with the error body on a refused request', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'bad_prompt', message: 'the prompt must be 1 to 300 characters' }), { status: 400 })))
     await expect(generateSong('', () => {})).rejects.toThrow('1 to 300')
+  })
+
+  it('passes on why the server refused and how long to wait', async () => {
+    const reply = { error: 'song_cooldown', message: 'you made a song a moment ago; try again in 171 seconds', retryAfterSeconds: 171 }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(reply), { status: 429, headers: { 'retry-after': '171' } })))
+    const refused = await generateSong('another song', () => {}).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(SongRefused)
+    expect(refused).toMatchObject({ code: 'song_cooldown', retryAfterSeconds: 171 })
+    // A reply that is not the server's own (a proxy's page) still has the header to go by.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>slow down</html>', { status: 429, headers: { 'retry-after': '30' } })))
+    expect(await generateSong('another song', () => {}).catch((error: unknown) => error)).toMatchObject({ code: null, retryAfterSeconds: 30 })
+  })
+
+  it('names the guest wallet only when the browser has one', async () => {
+    const bodies: string[] = []
+    const fetched = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(String(init.body))
+      return new Response('{}', { status: 400 })
+    })
+    vi.stubGlobal('fetch', fetched)
+    await generateSong('a song', () => {}).catch(() => {})
+    await generateSong('a song', () => {}, undefined, undefined, '0xabc').catch(() => {})
+    expect(bodies.map((body) => JSON.parse(body))).toEqual([{ prompt: 'a song' }, { prompt: 'a song', player: '0xabc' }])
+  })
+})
+
+describe('songErrorText', () => {
+  it('says in Thai how many seconds to wait, and nothing of the raw reply', () => {
+    const cooldown = songErrorText(new SongRefused('you made a song a moment ago; try again in 171 seconds', 'song_cooldown', 171))
+    expect(cooldown).toContain('รออีก 171 วินาที')
+    expect(cooldown).toContain('ราว 3 นาที')
+    const full = songErrorText(new SongRefused("players have made all of this hour's songs", 'songs_full', 2999.2))
+    expect(full).toContain('รออีก 3,000 วินาที')
+    expect(full).toContain('ราว 50 นาที')
+    expect(songErrorText(new SongRefused('soon', 'song_cooldown', 42))).toContain('รออีก 42 วินาทีแล้ว')
+    expect(songErrorText(new SongRefused('HTTP 429', 'song_cooldown', null))).toContain('รอสักครู่')
+    expect(songErrorText(new SongRefused('levels are made at the host screen today', 'public_create_off', null))).toBe(PUBLIC_CREATE_OFF_TEXT)
+    expect(songErrorText(new SongRefused('the prompt must be 3 to 300 characters', 'bad_prompt', null))).toContain('อย่างน้อย 3 ตัวอักษร')
+    for (const text of [cooldown, full, songErrorText(new Error('Failed to fetch')), songErrorText(new SongRefused('HTTP 502', null, null))]) {
+      expect(text).not.toMatch(/[A-Za-z]{4,}/)
+    }
   })
 })
 

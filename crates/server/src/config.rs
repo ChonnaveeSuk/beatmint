@@ -43,6 +43,15 @@ pub struct Config {
     /// Every level has a boss to fight. On by default; with BOSS_MODE=0 nothing of the boss
     /// is shown and new levels are charted exactly as before.
     pub boss_mode: bool,
+    /// PUBLIC_CREATE: players may make levels from the home screen. On by default; with
+    /// PUBLIC_CREATE=0 only the host screen makes levels and `POST /api/songs` answers 403.
+    pub public_create: bool,
+    /// PUBLIC_SONG_COOLDOWN_SECS: seconds one player (a network address, a guest wallet)
+    /// waits between two new songs made from the home screen. 0 means no wait.
+    pub public_song_cooldown_secs: u64,
+    /// PUBLIC_SONGS_PER_HOUR: new songs all players together may have made in an hour.
+    /// Songs made from the host screen are not counted.
+    pub public_songs_per_hour: usize,
     /// How long the mock pretends to spend reading the prompt.
     pub mock_ai_delay_ms: u64,
     /// How long the mock pretends to spend composing; real music generation takes far longer than planning.
@@ -205,6 +214,20 @@ impl Config {
                 None | Some("1") => true,
                 Some(_) => return Err("BOSS_MODE must be 0 or 1".into()),
             },
+            // On unless switched off: a player making a level and earning from it is the game.
+            public_create: match var("PUBLIC_CREATE").as_deref() {
+                Some("0") => false,
+                None | Some("1") => true,
+                Some(_) => return Err("PUBLIC_CREATE must be 0 or 1".into()),
+            },
+            public_song_cooldown_secs: number(
+                "PUBLIC_SONG_COOLDOWN_SECS",
+                crate::song_limits::DEFAULT_COOLDOWN_SECS,
+            )?,
+            public_songs_per_hour: number(
+                "PUBLIC_SONGS_PER_HOUR",
+                crate::song_limits::DEFAULT_PER_HOUR as u64,
+            )? as usize,
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
             // Measured on 6 Dec 2026: the music service took 6.4 s for a 45 s song. With the
             // 1.5 s above, a mock level takes about as long as a real one made without waiting

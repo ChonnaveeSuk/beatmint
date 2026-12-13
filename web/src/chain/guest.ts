@@ -34,6 +34,19 @@ export function loadBurner(store: Store | undefined = safeStorage()): Burner | n
   }
 }
 
+/**
+ * The address of this browser's guest wallet if it has one already; never makes one. Sent
+ * along when a song is asked for, so the server can count songs per player.
+ */
+export function guestAddress(store: Pick<Storage, 'getItem'> | undefined = safeStorage()): Hex | null {
+  try {
+    const privateKey = store?.getItem(KEY)
+    return privateKey && /^0x[0-9a-f]{64}$/.test(privateKey) ? privateKeyToAccount(privateKey as Hex).address : null
+  } catch {
+    return null
+  }
+}
+
 function safeStorage(): Store | undefined {
   try {
     return window.localStorage

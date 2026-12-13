@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hashTypedData, recoverTypedDataAddress } from 'viem'
 import type { ChainInfo } from './api'
-import { loadBurner, permitTypedData, playTypedData, signPermit, signPlay, splitSignature } from './guest'
+import { guestAddress, loadBurner, permitTypedData, playTypedData, signPermit, signPlay, splitSignature } from './guest'
 
 const info = {
   chainId: 25925,
@@ -91,5 +91,16 @@ describe('guest signatures', () => {
     const signature = `0x${'11'.repeat(32)}${'22'.repeat(32)}01` as const
     expect(splitSignature(signature)).toEqual({ r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 28 })
     expect(() => splitSignature('0x1234')).toThrow()
+  })
+})
+
+describe('guestAddress', () => {
+  it('is the address of the wallet this browser already has, and never makes one', () => {
+    const store = memoryStore()
+    expect(guestAddress(store)).toBeNull()
+    expect(store.getItem('beatmint.guest.key')).toBeNull()
+    const burner = loadBurner(store)
+    expect(guestAddress(store)).toBe(burner?.address)
+    expect(guestAddress(undefined)).toBeNull()
   })
 })

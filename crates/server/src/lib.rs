@@ -11,6 +11,7 @@ pub mod providers;
 pub mod raid;
 pub mod relayer;
 pub mod signer;
+pub mod song_limits;
 pub mod store;
 pub mod transcode;
 
@@ -71,6 +72,8 @@ pub struct AppState {
     pub minted: tokio::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// One score request at a time, so two requests for one play cannot both be signed.
     pub scoring: tokio::sync::Mutex<()>,
+    /// How many new songs players have had made from the home screen, and when.
+    pub song_limits: song_limits::SongLimits,
 }
 
 /// An error the browser can show: a stable `error` code and a readable `message`.
@@ -357,8 +360,9 @@ async fn host_song(
 ) -> Result<Response, ApiError> {
     // The passcode is looked at before the body, so a stranger learns nothing from either.
     host_only(&state, &headers, &peer)?;
-    let request = serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send a prompt"))?;
-    post_song(state, Json(request)).await
+    let request: SongRequest =
+        serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send a prompt"))?;
+    make_song(state.0, request.prompt, Asker::Host).await
 }
 
 #[derive(Deserialize)]
@@ -449,6 +453,8 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
         "chain": chain,
         "ai": ai,
         "bossMode": state.config.boss_mode,
+        // False when only the host screen makes levels today (PUBLIC_CREATE=0).
+        "publicCreate": state.config.public_create,
     }))
 }
 
@@ -782,6 +788,7 @@ async fn boss_for_song(
     plan: &ai::SongPlan,
     prompt: &str,
     written: Option<Result<boss::Boss, String>>,
+    priority: gate::Priority,
 ) -> boss::Boss {
     if let Ok(Some(boss)) = state.store.song_boss(&plan.id).await {
         return boss;
@@ -804,11 +811,8 @@ async fn boss_for_song(
         let speak = |line: boss::Line| {
             let text = boss.line(line).to_string();
             async move {
-                let spoken = tokio::time::timeout(
-                    BOSS_VOICE_WAIT,
-                    providers.speak(&text, gate::Priority::Show),
-                )
-                .await;
+                let spoken =
+                    tokio::time::timeout(BOSS_VOICE_WAIT, providers.speak(&text, priority)).await;
                 (
                     line,
                     spoken.unwrap_or_else(|_| Err("ElevenLabs speech: no voice in time".into())),
@@ -1271,65 +1275,166 @@ fn ai_off() -> ApiError {
 #[derive(Deserialize)]
 struct SongRequest {
     prompt: String,
+    /// The guest wallet of the browser that asks, when it has one. Only ever used to make
+    /// the limits stricter: naming someone else's or none gains nothing.
+    #[serde(default)]
+    player: Option<String>,
 }
+
+/// Who wants a song made.
+enum Asker {
+    /// The host screen, with the passcode: no limits, and first in the ElevenLabs queue.
+    Host,
+    /// Anyone, from the home screen.
+    Player {
+        ip: std::net::IpAddr,
+        guest: Option<Address>,
+    },
+}
+
+/// A prompt shorter than this many letters says too little to make a song from.
+const MIN_PROMPT_LETTERS: usize = 3;
 
 fn song_event(name: &str, data: serde_json::Value) -> Result<Event, Infallible> {
     Ok(Event::default().event(name).data(data.to_string()))
 }
 
+/// 429 with how long to wait, in the body (`retryAfterSeconds`) and as `Retry-After`.
+fn wait_first(code: &'static str, seconds: u64, message: String) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, seconds.to_string())],
+        Json(json!({ "error": code, "message": message, "retryAfterSeconds": seconds })),
+    )
+        .into_response()
+}
+
+/// `POST /api/songs`: a song for a player, from the home screen. Open to everyone, within
+/// the limits of `song_limits`; closed altogether with PUBLIC_CREATE=0.
+async fn post_song(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+    Json(request): Json<SongRequest>,
+) -> Result<Response, ApiError> {
+    if !state.config.public_create {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "public_create_off",
+            "levels are made at the host screen today".into(),
+        ));
+    }
+    let asker = Asker::Player {
+        ip: client_ip(&headers, peer.0),
+        guest: request
+            .player
+            .as_deref()
+            .and_then(|player| player.trim().parse().ok()),
+    };
+    make_song(state, request.prompt, asker).await
+}
+
 /// Makes a song from a prompt. The reply is a stream of events, each sent when that stage
 /// really starts: `status` {stage: "planning" | "composing"}, then `done` with the plan and
 /// the audio URL, or `failed`. A prompt that was generated before answers with `done` at once.
-async fn post_song(
-    State(state): State<Arc<AppState>>,
-    Json(request): Json<SongRequest>,
+async fn make_song(
+    state: Arc<AppState>,
+    prompt: String,
+    asker: Asker,
 ) -> Result<Response, ApiError> {
     if !state.config.mock_ai && state.providers.is_none() {
         return Err(ai_off());
     }
-    let prompt = ai::clean_prompt(&request.prompt).ok_or_else(|| {
-        bad(
-            "bad_prompt",
-            format!(
-                "the prompt must be 1 to {} characters",
-                ai::MAX_PROMPT_CHARS
-            ),
-        )
-    })?;
+    // Refused here, before anything is counted or queued.
+    let prompt = ai::clean_prompt(&prompt)
+        .filter(|prompt| ai::letters(prompt) >= MIN_PROMPT_LETTERS)
+        .ok_or_else(|| {
+            bad(
+                "bad_prompt",
+                format!(
+                    "the prompt must be {MIN_PROMPT_LETTERS} to {} characters",
+                    ai::MAX_PROMPT_CHARS
+                ),
+            )
+        })?;
+    let priority = match asker {
+        Asker::Host => gate::Priority::Host,
+        Asker::Player { .. } => gate::Priority::Show,
+    };
+    let id = ai::song_id(&prompt);
+    let stored = match state.store.song_plan(&id).await {
+        Ok(stored) => stored,
+        Err(e) => {
+            eprintln!("song cache unreadable, generating again: {e}");
+            None
+        }
+    };
+    // Only a song that has to be made now costs anything: one that exists is not counted.
+    let place = match (&stored, &asker) {
+        (None, Asker::Player { ip, guest }) => {
+            let now = std::time::Instant::now();
+            match state.song_limits.admit(*ip, *guest, now) {
+                Ok(place) => Some(place),
+                Err(song_limits::Refusal::Cooldown(seconds)) => {
+                    return Ok(wait_first(
+                        "song_cooldown",
+                        seconds,
+                        format!("you made a song a moment ago; try again in {seconds} seconds"),
+                    ));
+                }
+                Err(song_limits::Refusal::Full(seconds)) => {
+                    eprintln!(
+                        "song limit: {} songs from players in the last hour; {ip} is refused for {seconds} s",
+                        state.song_limits.per_hour()
+                    );
+                    return Ok(wait_first(
+                        "songs_full",
+                        seconds,
+                        format!(
+                            "players have made all of this hour's songs; try again in {seconds} seconds"
+                        ),
+                    ));
+                }
+            }
+        }
+        _ => None,
+    };
     let (events, stream) = tokio::sync::mpsc::channel(8);
     tokio::spawn(async move {
-        let id = ai::song_id(&prompt);
         let done = |plan: &ai::SongPlan, boss: Option<boss::Boss>| {
             song_event(
                 "done",
                 json!({ "plan": plan, "audioUrl": format!("/api/songs/{}/audio", plan.id), "cached": false, "boss": boss }),
             )
         };
-        match state.store.song_plan(&id).await {
-            Ok(Some(mut plan)) => {
-                // A plan stored before titles were checked.
-                plan.title = ai::safe_title(&plan.title, &prompt);
-                let boss = match state.config.boss_mode {
-                    true => Some(boss_for_song(&state, &plan, &prompt, None).await),
-                    false => None,
-                };
-                let _ = events
-                    .send(song_event(
-                        "done",
-                        json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true, "boss": boss }),
-                    ))
-                    .await;
-                return;
-            }
-            Ok(None) => {}
-            Err(e) => eprintln!("song cache unreadable, generating again: {e}"),
+        if let Some(mut plan) = stored {
+            // A plan stored before titles were checked.
+            plan.title = ai::safe_title(&plan.title, &prompt);
+            let boss = match state.config.boss_mode {
+                true => Some(boss_for_song(&state, &plan, &prompt, None, priority).await),
+                false => None,
+            };
+            let _ = events
+                .send(song_event(
+                    "done",
+                    json!({ "plan": plan, "audioUrl": format!("/api/songs/{id}/audio"), "cached": true, "boss": boss }),
+                ))
+                .await;
+            return;
         }
+        // The song was not made: the player may ask again without waiting.
+        let give_back = || {
+            if let Some(place) = place {
+                state.song_limits.forgive(place);
+            }
+        };
         // A closed channel means the browser went away; stop working for it.
         if events
             .send(song_event("status", json!({ "stage": "planning" })))
             .await
             .is_err()
         {
+            give_back();
             return;
         }
         let failed = |stage: &str, error: String| {
@@ -1372,15 +1477,18 @@ async fn post_song(
         };
         let composing = json!({ "stage": "composing", "title": plan.title, "bpm": plan.bpm, "musicPrompt": plan.music_prompt, "fallback": plan.fallback });
         if events.send(song_event("status", composing)).await.is_err() {
+            give_back();
             return;
         }
         // The boss is written and voiced while the song is composed, which takes longer.
         let boss = state.config.boss_mode.then(|| {
             let (state, plan, prompt) = (state.clone(), plan.clone(), prompt.clone());
-            tokio::spawn(async move { boss_for_song(&state, &plan, &prompt, written_boss).await })
+            tokio::spawn(async move {
+                boss_for_song(&state, &plan, &prompt, written_boss, priority).await
+            })
         });
         let song = match live {
-            Some(providers) => providers.compose_for(&mut plan, &prompt).await,
+            Some(providers) => providers.compose_for_as(&mut plan, &prompt, priority).await,
             None => {
                 tokio::time::sleep(Duration::from_millis(state.config.mock_ai_compose_delay_ms))
                     .await;
@@ -1404,7 +1512,10 @@ async fn post_song(
         };
         let last = match saved {
             Ok(()) => done(&plan, boss),
-            Err(e) => failed("composing", e),
+            Err(e) => {
+                give_back();
+                failed("composing", e)
+            }
         };
         let _ = events.send(last).await;
     });

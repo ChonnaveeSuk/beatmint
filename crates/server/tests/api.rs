@@ -10,6 +10,7 @@ use beatmint_engine::{Beatmap, Difficulty, Note, judge_log};
 use beatmint_server::chain::{Chain, PlayInfo};
 use beatmint_server::config::{ChainConfig, Config};
 use beatmint_server::signer::{ScoreSigner, ScoreTicket, claim_digest, digest, log_hash};
+use beatmint_server::song_limits::SongLimits;
 use beatmint_server::store::Store;
 use beatmint_server::{AppState, app};
 use http_body_util::BodyExt;
@@ -175,6 +176,9 @@ impl Harness {
                 relayer_max_tx_per_minute: 8,
                 relayer_max_tx_per_minute_total: 600,
                 relayer_low_balance_wei: alloy_primitives::U256::ZERO,
+                public_create: true,
+                public_song_cooldown_secs: 180,
+                public_songs_per_hour: 20,
                 mock_ai_delay_ms: 0,
                 mock_ai_compose_delay_ms: 0,
                 chain: with_chain.then_some(chain),
@@ -190,6 +194,7 @@ impl Harness {
             minter: None,
             minted: Default::default(),
             scoring: tokio::sync::Mutex::new(()),
+            song_limits: SongLimits::new(180, 20),
         });
         Harness {
             state,
@@ -709,15 +714,329 @@ fn events(bytes: &[u8]) -> Vec<(String, Value)> {
         .collect()
 }
 
+/// Asks for a song from the home screen. Each call is another player, from an address of
+/// their own, so the limits on one player do not come into it.
 async fn make_song(h: &Harness, prompt: &str) -> (StatusCode, Vec<(String, Value)>) {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let ip = format!("192.0.2.{}", n % 250 + 1);
+    let (status, bytes) = song_from(h, &ip, json!({ "prompt": prompt })).await;
+    (status, events(&bytes))
+}
+
+/// `POST /api/songs` from the player at `ip`, as a tunnel reports them.
+async fn song_from(h: &Harness, ip: &str, body: Value) -> (StatusCode, Vec<u8>) {
     let request = Request::builder()
         .method("POST")
         .uri("/api/songs")
         .header("content-type", "application/json")
-        .body(Body::from(json!({ "prompt": prompt }).to_string()))
+        .header("cf-connecting-ip", ip)
+        .body(Body::from(body.to_string()))
         .unwrap();
-    let (status, bytes) = h.send(request).await;
-    (status, events(&bytes))
+    h.send(request).await
+}
+
+/// The same, read as the refusal it is expected to be: the status and the JSON body.
+async fn refused_song(h: &Harness, ip: &str, body: Value) -> (StatusCode, Value) {
+    let (status, bytes) = song_from(h, ip, body).await;
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// The harness with other limits on players' songs.
+fn with_song_limits(mut h: Harness, cooldown_secs: u64, per_hour: usize) -> Harness {
+    Arc::get_mut(&mut h.state).unwrap().song_limits = SongLimits::new(cooldown_secs, per_hour);
+    h
+}
+
+#[tokio::test]
+async fn one_player_asking_again_is_told_how_long_to_wait() {
+    let h = Harness::new(false);
+    let alice = json!(ALICE);
+    let ip = "198.51.100.20";
+    let (status, first) =
+        song_from(&h, ip, json!({ "prompt": "first song", "player": alice })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events(&first).last().unwrap().0, "done");
+
+    // Straight away again, from the same address: refused before anything is made.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/songs")
+        .header("content-type", "application/json")
+        .header("cf-connecting-ip", ip)
+        .body(Body::from(json!({ "prompt": "second song" }).to_string()))
+        .unwrap();
+    let response = app(h.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let reply: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(reply["error"], "song_cooldown");
+    let seconds = reply["retryAfterSeconds"].as_u64().unwrap();
+    assert!((170..=180).contains(&seconds), "{seconds}");
+    assert_eq!(retry_after, seconds);
+    let id = beatmint_server::ai::song_id("second song");
+    assert_eq!(
+        h.get(&format!("/api/songs/{id}/audio")).await.0,
+        StatusCode::NOT_FOUND,
+        "the refused song was not made"
+    );
+
+    // The same guest wallet from another network is the same player.
+    let (status, reply) = refused_song(
+        &h,
+        "198.51.100.21",
+        json!({ "prompt": "third song", "player": alice }),
+    )
+    .await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("song_cooldown"))
+    );
+    // Someone else is not held up by them, and a wallet that is not one is just ignored.
+    let (status, _) = song_from(
+        &h,
+        "198.51.100.22",
+        json!({ "prompt": "third song", "player": "not a wallet" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // A song that already exists costs nothing: the waiting player gets it at once.
+    let (status, again) = song_from(&h, ip, json!({ "prompt": "First  SONG" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events(&again)[0].1["cached"], true);
+}
+
+#[tokio::test]
+async fn players_from_many_addresses_share_the_hours_songs() {
+    let h = with_song_limits(Harness::new(false), 180, 3);
+    for n in 0..3 {
+        let (status, _) = song_from(
+            &h,
+            &format!("203.0.113.{n}"),
+            json!({ "prompt": format!("song number {n}") }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "song {n}");
+    }
+    for n in 3..6 {
+        let (status, reply) = refused_song(
+            &h,
+            &format!("203.0.113.{n}"),
+            json!({ "prompt": format!("song number {n}") }),
+        )
+        .await;
+        assert_eq!(
+            (status, reply["error"].as_str()),
+            (StatusCode::TOO_MANY_REQUESTS, Some("songs_full")),
+            "song {n}"
+        );
+        let seconds = reply["retryAfterSeconds"].as_u64().unwrap();
+        assert!((3590..=3600).contains(&seconds), "{seconds}");
+        let id = beatmint_server::ai::song_id(&format!("song number {n}"));
+        assert_eq!(
+            h.get(&format!("/api/songs/{id}/audio")).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    // The songs that were made can still be fetched by anyone.
+    let (status, again) = song_from(&h, "203.0.113.9", json!({ "prompt": "song number 1" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events(&again)[0].1["cached"], true);
+}
+
+#[tokio::test]
+async fn the_host_is_not_limited_and_does_not_use_up_the_players_songs() {
+    let h = with_song_limits(Harness::new(false), 180, 1);
+    let host = "198.51.100.30";
+    for n in 0..4 {
+        let (status, _) = host_request(
+            &h,
+            "/api/host/songs",
+            host,
+            Some(HOST_PASSCODE),
+            json!({ "prompt": format!("host song {n}") }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "host song {n}");
+        let id = beatmint_server::ai::song_id(&format!("host song {n}"));
+        assert_eq!(
+            h.get(&format!("/api/songs/{id}/audio")).await.0,
+            StatusCode::OK
+        );
+    }
+    // The hour's one song for players is still there, even from the host's own address.
+    let (status, _) = song_from(&h, host, json!({ "prompt": "a player's song" })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, reply) = refused_song(&h, "198.51.100.31", json!({ "prompt": "one more" })).await;
+    assert_eq!(
+        (status, reply["error"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("songs_full"))
+    );
+    // And the host goes on making songs after players have used theirs up.
+    let (status, _) = host_request(
+        &h,
+        "/api/host/songs",
+        host,
+        Some(HOST_PASSCODE),
+        json!({ "prompt": "host song after the limit" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn with_public_create_off_only_the_host_makes_songs() {
+    let mut h = Harness::new(false);
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["publicCreate"], true);
+    Arc::get_mut(&mut h.state).unwrap().config.public_create = false;
+    let (_, config) = h.json("GET", "/api/config", json!({})).await;
+    assert_eq!(config["publicCreate"], false);
+
+    for prompt in ["a song from the home screen", ""] {
+        let (status, reply) = refused_song(&h, "198.51.100.40", json!({ "prompt": prompt })).await;
+        assert_eq!(
+            (status, reply["error"].as_str()),
+            (StatusCode::FORBIDDEN, Some("public_create_off")),
+            "prompt {prompt:?}"
+        );
+    }
+    let id = beatmint_server::ai::song_id("a song from the home screen");
+    assert_eq!(
+        h.get(&format!("/api/songs/{id}/audio")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = host_request(
+        &h,
+        "/api/host/songs",
+        "198.51.100.41",
+        Some(HOST_PASSCODE),
+        json!({ "prompt": "a song from the host screen" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_prompt_that_says_too_little_is_refused_before_it_counts() {
+    let h = Harness::new(false);
+    let ip = "198.51.100.50";
+    for prompt in ["", "  ", "a", "ab", " ก ", "กี่"] {
+        let (status, reply) = refused_song(&h, ip, json!({ "prompt": prompt })).await;
+        assert_eq!(
+            (status, reply["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_prompt")),
+            "prompt {prompt:?}"
+        );
+        let (status, _) = host_request(
+            &h,
+            "/api/host/songs",
+            ip,
+            Some(HOST_PASSCODE),
+            json!({ "prompt": prompt }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "host, prompt {prompt:?}");
+    }
+    // None of those used the player's turn; three letters are enough.
+    for (ip, prompt) in [(ip, "edm"), ("198.51.100.51", "หมอลำ")] {
+        let (status, _) = song_from(&h, ip, json!({ "prompt": prompt })).await;
+        assert_eq!(status, StatusCode::OK, "prompt {prompt:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_song_that_could_not_be_made_does_not_start_the_players_wait() {
+    let mut h = Harness::build(false, false);
+    let providers = beatmint_server::providers::Providers::at(&fake_services(500).await);
+    Arc::get_mut(&mut h.state).unwrap().providers = Some(providers);
+    let ip = "198.51.100.60";
+    for prompt in ["a song that fails", "another that fails"] {
+        let (status, stream) = song_from(&h, ip, json!({ "prompt": prompt })).await;
+        assert_eq!(status, StatusCode::OK, "{prompt}: not told to wait");
+        assert_eq!(events(&stream).last().unwrap().0, "failed");
+    }
+}
+
+#[tokio::test]
+async fn a_song_from_the_host_screen_is_composed_before_a_players_that_queued_first() {
+    use beatmint_server::gate::{Gate, Priority};
+    // A music service that notes the order it is asked in, and a language model that is
+    // out, so each brief quotes the words of whoever asked.
+    let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let noting = asked.clone();
+    let router = axum::Router::new()
+        .route(
+            "/v1/messages",
+            axum::routing::post(|| async { StatusCode::BAD_REQUEST }),
+        )
+        .route(
+            "/v1/music",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+                let brief = body["prompt"].as_str().unwrap_or("").to_string();
+                noting.lock().unwrap().push(brief);
+                let mut mp3 = b"ID3".to_vec();
+                mp3.resize(5000, 0);
+                mp3
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut h = Harness::build(false, false);
+    let gate = Gate::new(1);
+    let providers = beatmint_server::providers::Providers::at(&url).with_gate(gate.clone());
+    Arc::get_mut(&mut h.state).unwrap().providers = Some(providers);
+    let h = Arc::new(h);
+    // The one place at ElevenLabs is taken, so every song has to queue.
+    let busy = gate.enter(Priority::Show).await.unwrap();
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(300));
+    let mut waiting = Vec::new();
+    for (path, prompt) in [
+        ("/api/songs", "polka for the first player"),
+        ("/api/songs", "tango for the second player"),
+        ("/api/host/songs", "waltz for the whole room"),
+    ] {
+        let h = h.clone();
+        waiting.push(tokio::spawn(async move {
+            let request = Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .header(
+                    "cf-connecting-ip",
+                    format!("198.51.100.{}", 70 + prompt.len()),
+                )
+                .header("x-host-passcode", HOST_PASSCODE)
+                .body(Body::from(json!({ "prompt": prompt }).to_string()))
+                .unwrap();
+            let (status, bytes) = h.send(request).await;
+            (status, events(&bytes).last().unwrap().0.clone())
+        }));
+        pause().await;
+    }
+    assert!(asked.lock().unwrap().is_empty(), "all three are queued");
+    drop(busy);
+    for song in waiting {
+        assert_eq!(song.await.unwrap(), (StatusCode::OK, "done".to_string()));
+    }
+    let asked = asked.lock().unwrap();
+    let order: Vec<&str> = ["polka", "tango", "waltz"]
+        .into_iter()
+        .map(|word| (asked.iter().position(|brief| brief.contains(word)), word))
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .into_values()
+        .collect();
+    assert_eq!(order, ["waltz", "polka", "tango"], "{asked:?}");
 }
 
 #[tokio::test]
@@ -757,7 +1076,7 @@ async fn a_prompt_becomes_a_song_with_each_stage_reported() {
 #[tokio::test]
 async fn bad_song_requests_are_refused() {
     let h = Harness::new(false);
-    for prompt in ["", "   ", &"x".repeat(301)] {
+    for prompt in ["", "   ", "xy", &"x".repeat(301)] {
         let (status, _) = make_song(&h, prompt).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "prompt {prompt:?}");
     }
@@ -1333,6 +1652,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         minter: None,
         minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
+        song_limits: SongLimits::new(180, 20),
     });
 
     for (path, expected) in [
@@ -1485,6 +1805,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         minter: None,
         minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
+        song_limits: SongLimits::new(180, 20),
     });
     h
 }
@@ -1629,6 +1950,7 @@ async fn without_an_opus_copy_the_original_is_served() {
         minter: None,
         minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
+        song_limits: SongLimits::new(180, 20),
     });
     h.upload_level().await;
     let path = format!("/api/levels/{}/audio", h.hash);

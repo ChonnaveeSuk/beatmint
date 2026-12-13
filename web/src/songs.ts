@@ -84,6 +84,46 @@ export function statusText(status: SongStatus): string {
   return status.title ? `กำลังแต่งเพลง "${status.title}"${status.bpm ? ` · ${status.bpm} BPM` : ''}…` : 'กำลังแต่งเพลง…'
 }
 
+/** The server would not start on a song. `code` is its stable reason, when it gave one. */
+export class SongRefused extends Error {
+  constructor(
+    message: string,
+    readonly code: string | null,
+    /** Seconds until asking again can work, when the server set a wait. */
+    readonly retryAfterSeconds: number | null,
+  ) {
+    super(message)
+    this.name = 'SongRefused'
+  }
+}
+
+/** A prompt shorter than this says too little; the server refuses it (MIN_PROMPT_LETTERS). */
+export const MIN_PROMPT_LETTERS = 3
+
+/** What to tell the player in place of `error`: the reason in Thai, never the raw reply. */
+export function songErrorText(error: unknown): string {
+  if (error instanceof SongRefused) {
+    const seconds = error.retryAfterSeconds === null ? null : Math.max(1, Math.ceil(error.retryAfterSeconds))
+    const wait = seconds === null ? 'รอสักครู่' : `รออีก ${seconds.toLocaleString('en-US')} วินาที${seconds >= 120 ? ` (ราว ${Math.ceil(seconds / 60)} นาที)` : ''}`
+    switch (error.code) {
+      case 'song_cooldown':
+        return `คุณเพิ่งสร้างด่านไป ${wait}แล้วสร้างด่านใหม่ได้ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
+      case 'songs_full':
+        return `ชั่วโมงนี้ผู้เล่นสร้างด่านครบจำนวนแล้ว ${wait}แล้วลองใหม่ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
+      case 'public_create_off':
+        return PUBLIC_CREATE_OFF_TEXT
+      case 'bad_prompt':
+        return `พิมพ์บอกเพลงที่อยากฟังอย่างน้อย ${MIN_PROMPT_LETTERS} ตัวอักษร และไม่เกิน ${MAX_PROMPT_CHARS} ตัวอักษร`
+      case 'ai_not_configured':
+        return 'server นี้ยังไม่ได้เปิดระบบแต่งเพลง ใช้ไฟล์เพลงหรือด่านสำรองแทนได้'
+    }
+  }
+  return 'แต่งเพลงไม่สำเร็จ ลองใหม่อีกครั้ง หรือใช้ไฟล์เพลง/ด่านสำรอง'
+}
+
+/** Shown on the home screen in place of the prompt box when PUBLIC_CREATE=0. */
+export const PUBLIC_CREATE_OFF_TEXT = 'วันนี้สร้างด่านได้ที่จอหลัก เลือกด่านที่มีอยู่หรือด่านสำรองมาเล่นได้เลย'
+
 /** Asks the server for a song and reports each stage as the server reaches it. */
 export async function generateSong(
   prompt: string,
@@ -91,16 +131,24 @@ export async function generateSong(
   signal?: AbortSignal,
   /** The host screen asks its own route, with the host's passcode. */
   via: { url: string; headers: Record<string, string> } = { url: '/api/songs', headers: {} },
+  /** The guest wallet of this browser, when it has one: the server limits songs per player. */
+  player?: string | null,
 ): Promise<GeneratedSong> {
   const response = await fetch(via.url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...via.headers },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(player ? { prompt, player } : { prompt }),
     signal,
   })
   if (!response.ok || !response.body) {
-    const body = (await response.json().catch(() => null)) as { message?: string } | null
-    throw new Error(body?.message ?? `HTTP ${response.status}`)
+    const body = (await response.json().catch(() => null)) as { error?: unknown; message?: unknown; retryAfterSeconds?: unknown } | null
+    const header = Number(response.headers.get('retry-after'))
+    const seconds = typeof body?.retryAfterSeconds === 'number' ? body.retryAfterSeconds : header > 0 ? header : null
+    throw new SongRefused(
+      typeof body?.message === 'string' ? body.message : `HTTP ${response.status}`,
+      typeof body?.error === 'string' ? body.error : null,
+      seconds,
+    )
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''

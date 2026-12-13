@@ -1949,6 +1949,17 @@ html.playing body {
   vertical-align: 2px;
 }
 
+/* In place of the prompt box when levels are made at the host screen only. */
+.hero-closed {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 2px solid var(--panel-edge);
+  background: var(--panel);
+  font-size: clamp(16px, 2.8vw, 19px);
+  line-height: 1.6;
+  color: var(--ink);
+}
+
 .hero-prompt {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

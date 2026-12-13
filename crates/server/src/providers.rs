@@ -1358,6 +1358,15 @@ impl Providers {
 
     /// ElevenLabs Music composes `SONG_MS` of instrumental music. Returns an MP3.
     pub async fn compose(&self, music_prompt: &str) -> Result<Vec<u8>, ComposeError> {
+        self.compose_as(music_prompt, Priority::Show).await
+    }
+
+    /// The same, queued as `priority`: `Priority::Host` for a level made from the host screen.
+    pub async fn compose_as(
+        &self,
+        music_prompt: &str,
+        priority: Priority,
+    ) -> Result<Vec<u8>, ComposeError> {
         let body = json!({
             "prompt": music_prompt,
             "music_length_ms": SONG_MS,
@@ -1365,21 +1374,25 @@ impl Providers {
             "force_instrumental": true,
         });
         let path = "/v1/music?output_format=mp3_44100_128";
-        self.elevenlabs(
-            "ElevenLabs Music",
-            Priority::Show,
-            MUSIC_TIMEOUT,
-            path,
-            body,
-        )
-        .await
+        self.elevenlabs("ElevenLabs Music", priority, MUSIC_TIMEOUT, path, body)
+            .await
     }
 
     /// The song for `plan`. A brief from the built-in rewrite quotes the player's own words;
     /// if the music service refuses it, it is asked once more without them, and `plan` then
     /// holds the brief that was really used.
     pub async fn compose_for(&self, plan: &mut SongPlan, prompt: &str) -> Result<Vec<u8>, String> {
-        match self.compose(&plan.music_prompt).await {
+        self.compose_for_as(plan, prompt, Priority::Show).await
+    }
+
+    /// The same, queued as `priority`.
+    pub async fn compose_for_as(
+        &self,
+        plan: &mut SongPlan,
+        prompt: &str,
+        priority: Priority,
+    ) -> Result<Vec<u8>, String> {
+        match self.compose_as(&plan.music_prompt, priority).await {
             Err(e) if e.refused && plan.fallback => {
                 let plain = ai::fallback_brief_without_the_request(prompt);
                 if plain == plan.music_prompt {
@@ -1387,7 +1400,7 @@ impl Providers {
                 }
                 eprintln!("FALLBACK: asking for the music again without the player's words: {e}");
                 plan.music_prompt = plain;
-                Ok(self.compose(&plan.music_prompt).await?)
+                Ok(self.compose_as(&plan.music_prompt, priority).await?)
             }
             made => Ok(made?),
         }

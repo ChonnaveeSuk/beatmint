@@ -16,7 +16,7 @@ import { Home, type Track } from './screens/Home'
 import type { LevelInfo, PlayResult } from './screens/Play'
 import { Result } from './screens/Result'
 import { resolveOffsetMs, shouldOfferCalibration, useSettings } from './settings'
-import { type AiMode, type Commentary, fetchCommentary, generateSong, loadAiMode, statusText } from './songs'
+import { type AiMode, type Commentary, SongRefused, fetchCommentary, generateSong, loadAiMode, songErrorText, statusText } from './songs'
 
 // The game screen pulls in PixiJS; loading it separately lets the first screen appear sooner.
 const loadPlay = () => import('./screens/Play')
@@ -146,14 +146,24 @@ function App() {
     setForge({ stage: 'planning', since: performance.now() })
     let song
     try {
-      song = await generateSong(prompt, (status) => {
-        setBusy(statusText(status))
-        setForge({ ...status, since: performance.now() })
-      })
+      song = await generateSong(
+        prompt,
+        (status) => {
+          setBusy(statusText(status))
+          setForge({ ...status, since: performance.now() })
+        },
+        undefined,
+        undefined,
+        chainUi?.guestAddress(),
+      )
     } catch (reason) {
       setBusy('')
       setForge(null)
-      setError(`แต่งเพลงไม่สำเร็จ (${reason instanceof Error ? reason.message : String(reason)}) ลองใหม่ หรือใช้ไฟล์เพลง/ด่านสำรอง`)
+      // A refusal has a reason the player can act on (wait, type more): that is shown in
+      // Thai. Anything else keeps its detail, for whoever is running the server.
+      setError(reason instanceof SongRefused && reason.code ? songErrorText(reason) : `แต่งเพลงไม่สำเร็จ (${reason instanceof Error ? reason.message : String(reason)}) ลองใหม่ หรือใช้ไฟล์เพลง/ด่านสำรอง`)
+      // The server has just said that players do not make levels today: hide the box too.
+      if (reason instanceof SongRefused && reason.code === 'public_create_off') setFeatures((now) => ({ ...now, publicCreate: false }))
       return
     }
     const { plan, audioUrl } = song
@@ -387,7 +397,8 @@ function App() {
         error={error}
         settings={settings}
         offsetMs={offsetMs}
-        onPrompt={aiMode ? compose : undefined}
+        onPrompt={aiMode && features.publicCreate ? compose : undefined}
+        createClosed={!!aiMode && !features.publicCreate}
         draft={promptDraft}
         onDraft={setPromptDraft}
         mockAi={aiMode === 'mock'}

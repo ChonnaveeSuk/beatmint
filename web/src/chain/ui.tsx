@@ -29,6 +29,7 @@ import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
 
 export { ChainProvider } from './ChainProvider'
+export { guestAddress } from './guest'
 
 /** A paid play on its way through the game and back to the chain. */
 export interface ChainRun {
