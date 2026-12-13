@@ -104,8 +104,7 @@ export const MIN_PROMPT_LETTERS = 3
 /** What to tell the player in place of `error`: the reason in Thai, never the raw reply. */
 export function songErrorText(error: unknown): string {
   if (error instanceof SongRefused) {
-    const seconds = error.retryAfterSeconds === null ? null : Math.max(1, Math.ceil(error.retryAfterSeconds))
-    const wait = seconds === null ? 'รอสักครู่' : `รออีก ${seconds.toLocaleString('en-US')} วินาที${seconds >= 120 ? ` (ราว ${Math.ceil(seconds / 60)} นาที)` : ''}`
+    const wait = waitText(error.retryAfterSeconds)
     switch (error.code) {
       case 'song_cooldown':
         return `คุณเพิ่งสร้างด่านไป ${wait} แล้วสร้างด่านใหม่ได้ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
@@ -120,6 +119,13 @@ export function songErrorText(error: unknown): string {
     }
   }
   return 'แต่งเพลงไม่สำเร็จ ลองใหม่อีกครั้ง หรือใช้ไฟล์เพลง/ด่านสำรอง'
+}
+
+/** "Wait 171 seconds" in Thai, from the wait the server set; "wait a moment" without one. */
+export function waitText(retryAfterSeconds: number | null): string {
+  if (retryAfterSeconds === null) return 'รอสักครู่'
+  const seconds = Math.max(1, Math.ceil(retryAfterSeconds))
+  return `รออีก ${seconds.toLocaleString('en-US')} วินาที${seconds >= 120 ? ` (ราว ${Math.ceil(seconds / 60)} นาที)` : ''}`
 }
 
 /** Shown on the home screen in place of the prompt box when PUBLIC_CREATE=0. */

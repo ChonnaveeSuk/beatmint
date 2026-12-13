@@ -73,6 +73,15 @@ pub fn hit_damage(grade: u8) -> u32 {
     })
 }
 
+/// The beatmap tied to its song: `audio` is the file exactly as it will be uploaded. Its
+/// keccak256 goes into the JSON as `audioHash`, and so into the beatmap's hash.
+#[wasm_bindgen(js_name = withAudio)]
+pub fn with_audio(beatmap_json: &str, audio: &[u8]) -> Result<String, JsError> {
+    let mut beatmap = parse_beatmap(beatmap_json)?;
+    beatmap.audio_hash = Some(crate::beatmap::AudioHash::of(audio));
+    Ok(serde_json::to_string(&beatmap)?)
+}
+
 /// keccak256 of the beatmap as a 0x-prefixed hex string.
 #[wasm_bindgen(js_name = beatmapHash)]
 pub fn beatmap_hash(beatmap_json: &str) -> Result<String, JsError> {

@@ -6,9 +6,10 @@ use alloy_signer_local::PrivateKeySigner;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use beatmint_engine::beatmap::FORMAT;
-use beatmint_engine::{Beatmap, Difficulty, Note, judge_log};
+use beatmint_engine::{AudioHash, Beatmap, Difficulty, Note, judge_log};
 use beatmint_server::chain::{Chain, PlayInfo};
 use beatmint_server::config::{ChainConfig, Config};
+use beatmint_server::level_limits::LevelLimits;
 use beatmint_server::signer::{ScoreSigner, ScoreTicket, claim_digest, digest, log_hash};
 use beatmint_server::song_limits::SongLimits;
 use beatmint_server::store::Store;
@@ -31,7 +32,16 @@ const BOB_KEY: &str = "0x0000000000000000000000000000000000000000000000000000000
 const VAULT: Address = address!("0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0");
 const CHAIN_TIME: u64 = 1_900_000_000;
 
+/// The song file of the level `beatmap()`.
+const SONG: &[u8] = b"the level's song";
+
+/// The test level: its beatmap names `SONG`.
 fn beatmap() -> Beatmap {
+    beatmap_for(SONG)
+}
+
+/// The test level's notes, for another song file.
+fn beatmap_for(song: &[u8]) -> Beatmap {
     let beatmap = Beatmap {
         format: FORMAT,
         difficulty: Difficulty::Normal,
@@ -45,6 +55,7 @@ fn beatmap() -> Beatmap {
             })
             .collect(),
         rage: None,
+        audio_hash: Some(AudioHash::of(song)),
     };
     beatmap.validate().unwrap();
     beatmap
@@ -179,6 +190,8 @@ impl Harness {
                 public_create: true,
                 public_song_cooldown_secs: 180,
                 public_songs_per_hour: 20,
+                public_levels_per_hour: 20,
+                public_levels_max_mb: 2048,
                 mock_ai_delay_ms: 0,
                 mock_ai_compose_delay_ms: 0,
                 chain: with_chain.then_some(chain),
@@ -195,6 +208,7 @@ impl Harness {
             minted: Default::default(),
             scoring: tokio::sync::Mutex::new(()),
             song_limits: SongLimits::new(180, 20),
+            level_limits: LevelLimits::new(20, u64::MAX),
         });
         Harness {
             state,
@@ -246,6 +260,22 @@ impl Harness {
             )
             .await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    /// Stores the test level's notes made for `song`, a level of its own; returns its hash.
+    async fn upload_level_for(&self, song: &[u8]) -> String {
+        let level = beatmap_for(song);
+        let hash = level.hash_hex();
+        let path = format!("/api/levels/{hash}/beatmap");
+        let (status, _) = self
+            .json(
+                "PUT",
+                &path,
+                json!({ "title": "Test Level", "beatmap": level }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        hash
     }
 
     /// Asks for a score the way the browser does: signed by `player`'s own key.
@@ -324,19 +354,41 @@ async fn level_upload_round_trip() {
         h.send(upload("audio/mpeg", b"")).await.0,
         StatusCode::BAD_REQUEST
     );
+    // Any file but the one the beatmap names is refused, before and after the song is stored.
+    let (status, body) = h.send(upload("audio/mpeg", b"another song")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        h.send(upload("audio/mpeg", b"first")).await.0,
+        serde_json::from_slice::<Value>(&body).unwrap()["error"],
+        "audio_mismatch"
+    );
+    let (status, _) = h.get(&format!("{base}/audio")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "nothing was stored");
+    assert_eq!(
+        h.send(upload("audio/mpeg", SONG)).await.0,
         StatusCode::NO_CONTENT
     );
-    // A second upload cannot replace the audio of an existing level.
+    // The same file again (a retry) is fine; another cannot replace it.
     assert_eq!(
-        h.send(upload("audio/wav", b"second")).await.0,
+        h.send(upload("audio/wav", SONG)).await.0,
         StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        h.send(upload("audio/wav", b"another song")).await.0,
+        StatusCode::BAD_REQUEST
     );
     let (status, bytes) = h.get(&format!("{base}/audio")).await;
+    assert_eq!((status, bytes.as_slice()), (StatusCode::OK, SONG));
     assert_eq!(
-        (status, bytes.as_slice()),
-        (StatusCode::OK, b"first".as_slice())
+        h.state
+            .store
+            .meta(&h.hash)
+            .await
+            .unwrap()
+            .unwrap()
+            .audio_type
+            .as_deref(),
+        Some("audio/mpeg"),
+        "the type of the first upload stays too"
     );
 
     let (_, bytes) = h.get(&format!("{base}/metadata.json")).await;
@@ -1653,6 +1705,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
+        level_limits: LevelLimits::new(20, u64::MAX),
     });
 
     for (path, expected) in [
@@ -1806,6 +1859,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
+        level_limits: LevelLimits::new(20, u64::MAX),
     });
     h
 }
@@ -1881,19 +1935,19 @@ async fn a_level_song_gets_a_smaller_opus_copy_and_keeps_the_original() {
         return;
     }
     let h = Harness::new(true);
-    h.upload_level().await;
     let wav = beatmint_server::ai::mock_song(&beatmint_server::ai::mock_plan("opus test"));
+    let hash = h.upload_level_for(&wav).await;
     let put = |bytes: Vec<u8>| {
         Request::builder()
             .method("PUT")
-            .uri(format!("/api/levels/{}/audio", h.hash))
+            .uri(format!("/api/levels/{hash}/audio"))
             .header("content-type", "audio/wav")
             .body(Body::from(bytes))
             .unwrap()
     };
     assert_eq!(h.send(put(wav.clone())).await.0, StatusCode::NO_CONTENT);
 
-    let path = format!("/api/levels/{}/audio", h.hash);
+    let path = format!("/api/levels/{hash}/audio");
     let (status, original) = h.get(&path).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(original, wav, "the original is served untouched by default");
@@ -1951,9 +2005,10 @@ async fn without_an_opus_copy_the_original_is_served() {
         minted: Default::default(),
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
+        level_limits: LevelLimits::new(20, u64::MAX),
     });
-    h.upload_level().await;
-    let path = format!("/api/levels/{}/audio", h.hash);
+    let hash = h.upload_level_for(b"not really audio").await;
+    let path = format!("/api/levels/{hash}/audio");
     let put = |bytes: &[u8]| {
         Request::builder()
             .method("PUT")
@@ -1981,9 +2036,9 @@ async fn without_an_opus_copy_the_original_is_served() {
     }
 
     let on = Harness::new(true);
-    on.upload_level().await;
     let playlist = b"ffconcat version 1.0\nfile /etc/hostname\n";
-    let path = format!("/api/levels/{}/audio", on.hash);
+    let hash = on.upload_level_for(playlist).await;
+    let path = format!("/api/levels/{hash}/audio");
     let request = Request::builder()
         .method("PUT")
         .uri(&path)
@@ -2383,4 +2438,204 @@ async fn a_title_with_pieces_of_json_never_reaches_the_nft_metadata() {
         )
         .await;
     assert_eq!(meta["name"], "Don't Stop: Live");
+}
+
+/// A level stored by a build from before beatmaps named their song.
+async fn store_old_level(h: &Harness) -> String {
+    let mut old = beatmap();
+    old.audio_hash = None;
+    let hash = old.hash_hex();
+    assert!(
+        h.state
+            .store
+            .save_level(&hash, "Old Level", None, &old, None)
+            .await
+            .unwrap()
+    );
+    hash
+}
+
+fn audio_request(hash: &str, bytes: Vec<u8>, headers: &[(&str, &str)]) -> Request<Body> {
+    let mut request = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/levels/{hash}/audio"))
+        .header("content-type", "audio/mpeg");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    request.body(Body::from(bytes)).unwrap()
+}
+
+/// Sends the test level's notes made for `song`, as a browser at `headers` would.
+async fn put_level_from(h: &Harness, song: &[u8], headers: &[(&str, &str)]) -> (StatusCode, Value) {
+    let level = beatmap_for(song);
+    let mut request = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/levels/{}/beatmap", level.hash_hex()))
+        .header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let body = json!({ "title": "Mine", "beatmap": level }).to_string();
+    let (status, bytes) = h.send(request.body(Body::from(body)).unwrap()).await;
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_new_level_must_name_its_song_and_an_old_one_keeps_its_first_song() {
+    let h = Harness::new(false);
+    let mut unnamed = beatmap();
+    unnamed.audio_hash = None;
+    let hash = unnamed.hash_hex();
+    let path = format!("/api/levels/{hash}/beatmap");
+    let (status, body) = h
+        .json("PUT", &path, json!({ "title": "x", "beatmap": unnamed }))
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("no_audio_hash"))
+    );
+    assert!(h.state.store.meta(&hash).await.unwrap().is_none());
+
+    // A level stored before then is still answered as it was, and is not changed.
+    assert_eq!(store_old_level(&h).await, hash);
+    let (status, _) = h
+        .json(
+            "PUT",
+            &path,
+            json!({ "title": "Another title", "beatmap": unnamed }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let meta = h.state.store.meta(&hash).await.unwrap().unwrap();
+    assert_eq!(meta.title, "Old Level");
+    // Its song is the first one sent: the same file again is fine, another is refused.
+    assert_eq!(
+        h.send(audio_request(&hash, b"first".to_vec(), &[])).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        h.send(audio_request(&hash, b"first".to_vec(), &[])).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = h.send(audio_request(&hash, b"second".to_vec(), &[])).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"],
+        "audio_taken"
+    );
+    let (_, stored) = h.get(&format!("/api/levels/{hash}/audio")).await;
+    assert_eq!(stored, b"first");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn songs_sent_at_the_same_moment_cannot_both_be_the_first() {
+    let h = Harness::new(false);
+    let hash = store_old_level(&h).await;
+    let tasks: Vec<_> = (0..8u8)
+        .map(|i| {
+            let request = audio_request(&hash, vec![i; 256 * 1024], &[]);
+            tokio::spawn(app(h.state.clone()).oneshot(request))
+        })
+        .collect();
+    let mut first = Vec::new();
+    for (i, task) in tasks.into_iter().enumerate() {
+        match task.await.unwrap().unwrap().status() {
+            StatusCode::NO_CONTENT => first.push(i as u8),
+            StatusCode::CONFLICT => {}
+            other => panic!("upload {i}: {other}"),
+        }
+    }
+    assert_eq!(first.len(), 1, "stored by uploads {first:?}");
+    let (_, stored) = h.get(&format!("/api/levels/{hash}/audio")).await;
+    assert_eq!(stored, vec![first[0]; 256 * 1024]);
+}
+
+#[tokio::test]
+async fn one_address_adds_only_so_many_new_levels_an_hour_and_the_host_is_not_counted() {
+    let mut h = Harness::new(false);
+    Arc::get_mut(&mut h.state).unwrap().level_limits = LevelLimits::new(2, u64::MAX);
+    let alice = [("cf-connecting-ip", "203.0.113.7")];
+    let bob = [("cf-connecting-ip", "203.0.113.8")];
+    assert_eq!(put_level_from(&h, b"one", &alice).await.0, StatusCode::OK);
+    assert_eq!(put_level_from(&h, b"two", &alice).await.0, StatusCode::OK);
+    // A stored level sent again adds nothing and is not counted.
+    assert_eq!(put_level_from(&h, b"one", &alice).await.0, StatusCode::OK);
+    let (status, body) = put_level_from(&h, b"three", &alice).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["error"], "level_limit");
+    assert!(body["retryAfterSeconds"].as_u64().unwrap() > 3500, "{body}");
+    let three = beatmap_for(b"three").hash_hex();
+    assert!(h.state.store.meta(&three).await.unwrap().is_none());
+
+    assert_eq!(
+        put_level_from(&h, b"three", &bob).await.0,
+        StatusCode::OK,
+        "another address is not held up"
+    );
+    let host = [
+        ("cf-connecting-ip", "203.0.113.7"),
+        ("x-host-passcode", HOST_PASSCODE),
+    ];
+    assert_eq!(
+        put_level_from(&h, b"four", &host).await.0,
+        StatusCode::OK,
+        "the host is not counted"
+    );
+    let guess = [
+        ("cf-connecting-ip", "203.0.113.9"),
+        ("x-host-passcode", "guess"),
+    ];
+    assert_eq!(
+        put_level_from(&h, b"five", &guess).await.0,
+        StatusCode::UNAUTHORIZED,
+        "a wrong passcode is refused, not taken for a player"
+    );
+}
+
+#[tokio::test]
+async fn once_the_levels_fill_their_room_only_the_host_adds_more() {
+    let mut h = Harness::new(false);
+    let song_a = vec![1u8; 3000];
+    let a = h.upload_level_for(&song_a).await;
+    assert_eq!(
+        h.send(audio_request(&a, song_a.clone(), &[])).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let used = h.state.store.levels_bytes().await.unwrap();
+    assert!(used > 3000, "{used}");
+    Arc::get_mut(&mut h.state).unwrap().level_limits = LevelLimits::new(20, used);
+
+    let (status, body) = put_level_from(&h, b"b", &[]).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::INSUFFICIENT_STORAGE, Some("levels_full"))
+    );
+    // What is stored already is still answered.
+    assert_eq!(put_level_from(&h, &song_a, &[]).await.0, StatusCode::OK);
+    assert_eq!(
+        h.send(audio_request(&a, song_a.clone(), &[])).await.0,
+        StatusCode::NO_CONTENT
+    );
+    // The host adds more.
+    let host = [("x-host-passcode", HOST_PASSCODE)];
+    let song_b = vec![2u8; 3000];
+    assert_eq!(put_level_from(&h, &song_b, &host).await.0, StatusCode::OK);
+    let b = beatmap_for(&song_b).hash_hex();
+    assert_eq!(
+        h.send(audio_request(&b, song_b, &host)).await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    // Room for a beatmap but not for its song: the song is refused.
+    let used = h.state.store.levels_bytes().await.unwrap();
+    Arc::get_mut(&mut h.state).unwrap().level_limits = LevelLimits::new(20, used + 1000);
+    let song_c = vec![3u8; 3000];
+    assert_eq!(put_level_from(&h, &song_c, &[]).await.0, StatusCode::OK);
+    let c = beatmap_for(&song_c).hash_hex();
+    let (status, _) = h.send(audio_request(&c, song_c, &[])).await;
+    assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
 }

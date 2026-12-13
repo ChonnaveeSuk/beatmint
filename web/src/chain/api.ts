@@ -1,5 +1,6 @@
 import type { BossData } from '../boss'
 import type { Beatmap, Summary } from '../engine'
+import { waitText } from '../songs'
 
 /** What `/api/config` reports about the deployment. */
 export interface ChainInfo {
@@ -42,26 +43,46 @@ export async function loadChainInfo(): Promise<ChainInfo | null> {
 async function failure(response: Response): Promise<Error & { code?: string }> {
   let code: string | undefined
   let message = `HTTP ${response.status}`
+  let retryAfterSeconds: number | null = null
   try {
-    const body = (await response.json()) as { error?: string; message?: string }
+    const body = (await response.json()) as { error?: string; message?: string; retryAfterSeconds?: number }
     code = body.error
     if (body.message) message = body.message
+    if (typeof body.retryAfterSeconds === 'number') retryAfterSeconds = body.retryAfterSeconds
   } catch {
     // not JSON
   }
-  return Object.assign(new Error(message), { code })
+  return Object.assign(new Error(uploadRefusalText(code, retryAfterSeconds) ?? message), { code })
 }
 
-/** Stores the level on the server and returns the token URI to mint with. */
-export async function uploadLevel(hash: string, title: string, beatmap: Beatmap, audio: { bytes: ArrayBuffer; type: string }, prompt?: string): Promise<string> {
+/** The player's reason, in Thai, when the server will not store a level; null for anything else. */
+export function uploadRefusalText(code: string | undefined, retryAfterSeconds: number | null): string | null {
+  switch (code) {
+    case 'level_limit':
+      return `เครือข่ายนี้สร้างด่านใหม่ครบจำนวนของชั่วโมงนี้แล้ว ${waitText(retryAfterSeconds)} แล้วลองใหม่ ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย`
+    case 'levels_full':
+      return 'ที่เก็บด่านของ server เต็มแล้ว ตอนนี้สร้างด่านใหม่ได้ที่จอหลักเท่านั้น ระหว่างนี้เล่นด่านที่มีอยู่หรือด่านสำรองได้เลย'
+    case 'no_audio_hash':
+    case 'audio_mismatch':
+    case 'audio_taken':
+      return 'เพลงไม่ตรงกับด่านที่ส่งไป โหลดหน้านี้ใหม่แล้วสร้างด่านอีกครั้ง'
+  }
+  return null
+}
+
+/**
+ * Stores the level on the server and returns the token URI to mint with. `headers`: the host
+ * screen sends its passcode, so its levels are not counted against the players' limits.
+ */
+export async function uploadLevel(hash: string, title: string, beatmap: Beatmap, audio: { bytes: ArrayBuffer; type: string }, prompt?: string, headers: Record<string, string> = {}): Promise<string> {
   const saved = await fetch(`/api/levels/${hash}/beatmap`, {
     method: 'PUT',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify({ title, prompt, beatmap }),
   })
   if (!saved.ok) throw await failure(saved)
   const { tokenUri } = (await saved.json()) as { tokenUri: string }
-  const stored = await fetch(`/api/levels/${hash}/audio`, { method: 'PUT', headers: { 'content-type': audio.type }, body: audio.bytes })
+  const stored = await fetch(`/api/levels/${hash}/audio`, { method: 'PUT', headers: { 'content-type': audio.type, ...headers }, body: audio.bytes })
   if (!stored.ok) throw await failure(stored)
   return tokenUri
 }

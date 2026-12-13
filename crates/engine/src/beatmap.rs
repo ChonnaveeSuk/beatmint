@@ -52,6 +52,65 @@ pub struct Beatmap {
     /// exactly as it did before this field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rage: Option<Section>,
+    /// keccak256 of the song file the level is played to, byte for byte as it is uploaded.
+    /// It is part of the hash, so a level's address names its song too: the server takes no
+    /// other file for it. Levels made before this field existed have none and keep their hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_hash: Option<AudioHash>,
+}
+
+/// keccak256 of a song file. In JSON, `0x` and 64 hex digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioHash(pub [u8; 32]);
+
+impl AudioHash {
+    pub fn of(bytes: &[u8]) -> AudioHash {
+        AudioHash(Keccak256::digest(bytes).into())
+    }
+
+    pub fn to_hex(&self) -> String {
+        hex(&self.0)
+    }
+}
+
+impl std::str::FromStr for AudioHash {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<AudioHash, Self::Err> {
+        const WRONG: &str = "audioHash must be 0x followed by 64 hex digits";
+        let digits = text.strip_prefix("0x").ok_or(WRONG)?.as_bytes();
+        if digits.len() != 64 || !digits.iter().all(u8::is_ascii_hexdigit) {
+            return Err(WRONG);
+        }
+        let mut bytes = [0u8; 32];
+        for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
+            let pair = std::str::from_utf8(pair).map_err(|_| WRONG)?;
+            *byte = u8::from_str_radix(pair, 16).map_err(|_| WRONG)?;
+        }
+        Ok(AudioHash(bytes))
+    }
+}
+
+impl Serialize for AudioHash {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_hex())
+    }
+}
+
+impl<'de> Deserialize<'de> for AudioHash {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<AudioHash, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 + 2 * bytes.len());
+    out.push_str("0x");
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 /// A stretch of the song, from `start_ms` up to but not including `end_ms`.
@@ -145,16 +204,16 @@ impl Beatmap {
             h.update(rage.start_ms.to_be_bytes());
             h.update(rage.end_ms.to_be_bytes());
         }
+        // Likewise only when present: levels made before the song was named keep their hash.
+        if let Some(audio) = self.audio_hash {
+            h.update(b"AUDIO");
+            h.update(audio.0);
+        }
         h.finalize().into()
     }
 
     pub fn hash_hex(&self) -> String {
-        let mut out = String::with_capacity(66);
-        out.push_str("0x");
-        for byte in self.hash() {
-            out.push_str(&format!("{byte:02x}"));
-        }
-        out
+        hex(&self.hash())
     }
 }
 
@@ -184,6 +243,7 @@ mod tests {
                 },
             ],
             rage: None,
+            audio_hash: None,
         }
     }
 
@@ -265,6 +325,51 @@ mod tests {
         for (start_ms, end_ms) in [(6000, 6000), (7000, 6000), (2000, 10_001)] {
             b.rage = Some(Section { start_ms, end_ms });
             assert_eq!(b.validate(), Err(BeatmapError::BadRage));
+        }
+    }
+
+    #[test]
+    fn the_songs_hash_is_part_of_the_beatmaps_hash() {
+        let mut b = sample();
+        b.audio_hash = Some(AudioHash::of(b"the song"));
+        assert_ne!(b.hash(), sample().hash());
+
+        let json = serde_json::to_string(&b).unwrap();
+        let expected = format!(r#""audioHash":"{}""#, AudioHash::of(b"the song").to_hex());
+        assert!(json.contains(&expected), "{json}");
+        let back: Beatmap = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, b);
+        assert_eq!(back.hash(), b.hash());
+
+        let mut other = sample();
+        other.audio_hash = Some(AudioHash::of(b"another song"));
+        assert_ne!(other.hash(), b.hash());
+
+        // Written in capitals it is the same hash.
+        let upper = json.replace(
+            &AudioHash::of(b"the song").to_hex()[2..],
+            &AudioHash::of(b"the song").to_hex()[2..].to_uppercase(),
+        );
+        assert_eq!(
+            serde_json::from_str::<Beatmap>(&upper).unwrap().hash(),
+            b.hash()
+        );
+    }
+
+    #[test]
+    fn a_misshapen_song_hash_does_not_read() {
+        let good = AudioHash::of(b"x").to_hex();
+        for bad in [
+            good[2..].to_string(),
+            format!("{good}00"),
+            good[..64].to_string(),
+            format!("0x+{}", &good[3..]),
+            format!("0xzz{}", &good[4..]),
+        ] {
+            let json = serde_json::to_string(&sample())
+                .unwrap()
+                .replace("\"notes\"", &format!("\"audioHash\":\"{bad}\",\"notes\""));
+            assert!(serde_json::from_str::<Beatmap>(&json).is_err(), "{bad}");
         }
     }
 }

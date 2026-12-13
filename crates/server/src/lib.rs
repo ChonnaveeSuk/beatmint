@@ -7,6 +7,7 @@ pub mod chain;
 pub mod config;
 pub mod gate;
 pub mod host;
+pub mod level_limits;
 pub mod providers;
 pub mod raid;
 pub mod relayer;
@@ -35,7 +36,7 @@ use signer::{ScoreSigner, ScoreTicket};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
-use store::{ScoreRecord, Store, is_hash};
+use store::{AudioSaved, ScoreRecord, Store, is_hash};
 use tokio_stream::wrappers::ReceiverStream;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -74,6 +75,8 @@ pub struct AppState {
     pub scoring: tokio::sync::Mutex<()>,
     /// How many new songs players have had made from the home screen, and when.
     pub song_limits: song_limits::SongLimits,
+    /// How many new levels each address has stored, and how much `levels/` may hold.
+    pub level_limits: level_limits::LevelLimits,
 }
 
 /// An error the browser can show: a stable `error` code and a readable `message`.
@@ -489,11 +492,32 @@ fn temporary_address(state: &AppState) -> ApiError {
     )
 }
 
+/// True for a request with the host's passcode. One without the header is a player's; one
+/// with a wrong passcode is refused, and counted, as on the host's own routes.
+fn from_host(state: &AppState, headers: &HeaderMap, peer: &Peer) -> Result<bool, ApiError> {
+    if !headers.contains_key("x-host-passcode") {
+        return Ok(false);
+    }
+    host_only(state, headers, peer).map(|()| true)
+}
+
+fn levels_full() -> ApiError {
+    ApiError(
+        StatusCode::INSUFFICIENT_STORAGE,
+        "levels_full",
+        "the server holds as many levels as it may; only the host screen adds more now".into(),
+    )
+}
+
+/// `PUT /api/levels/{hash}/beatmap`: stores a level under the hash of its beatmap. Open to
+/// players, within `level_limits`. A level that is stored already is never changed.
 async fn put_beatmap(
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
+    headers: HeaderMap,
+    peer: Peer,
     Json(upload): Json<LevelUpload>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let hash = checked_hash(&hash)?;
     if state.config.mint_blocker().is_some() {
         return Err(temporary_address(&state));
@@ -536,6 +560,42 @@ async fn put_beatmap(
         Some(prompt) => ai::safe_title(&title, prompt),
         None => title,
     };
+    let stored = Json(
+        json!({ "tokenUri": format!("{}/api/levels/{hash}/metadata.json", state.config.public_base_url) }),
+    )
+    .into_response();
+    // Sent again (a retry, a second click): the level stays exactly as it was first stored.
+    if state.store.meta(hash).await.map_err(internal)?.is_some() {
+        return Ok(stored);
+    }
+    // A new level names its song, so the song cannot be swapped for another file.
+    if upload.beatmap.audio_hash.is_none() {
+        return Err(bad(
+            "no_audio_hash",
+            "the beatmap does not name its song (audioHash): this page is out of date, reload it",
+        ));
+    }
+    if !from_host(&state, &headers, &peer)? {
+        let used = state.store.levels_bytes().await.map_err(internal)?;
+        if used >= state.level_limits.max_bytes() {
+            eprintln!("level limit: levels take {used} bytes; new levels from players are refused");
+            return Err(levels_full());
+        }
+        let ip = client_ip(&headers, peer.0);
+        if let Err(seconds) = state.level_limits.admit(ip, std::time::Instant::now()) {
+            let per_hour = state.level_limits.per_hour();
+            eprintln!(
+                "level limit: {ip} added {per_hour} levels in the last hour; refused for {seconds} s"
+            );
+            return Ok(wait_first(
+                "level_limit",
+                seconds,
+                format!(
+                    "this address has added {per_hour} new levels in the last hour; try again in {seconds} seconds"
+                ),
+            ));
+        }
+    }
     // The boss made with the level's song, found by the prompt; a level whose song has none
     // (an uploaded file, a song made before boss mode) gets the built-in boss for its music.
     let boss = if state.config.boss_mode {
@@ -568,15 +628,16 @@ async fn put_beatmap(
         )
         .await
         .map_err(internal)?;
-    Ok(Json(
-        json!({ "tokenUri": format!("{}/api/levels/{hash}/metadata.json", state.config.public_base_url) }),
-    ))
+    Ok(stored)
 }
 
+/// `PUT /api/levels/{hash}/audio`: the level's song, stored once. A level whose beatmap names
+/// its song (`audioHash`) takes that file and no other.
 async fn put_audio(
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
     headers: HeaderMap,
+    peer: Peer,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let hash = checked_hash(&hash)?;
@@ -599,21 +660,56 @@ async fn put_audio(
     if body.is_empty() {
         return Err(bad("empty_audio", "the audio upload is empty"));
     }
+    let unknown = || {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_level",
+            "upload the beatmap before the audio".into(),
+        )
+    };
+    let (Some(meta), Some(beatmap)) = (
+        state.store.meta(hash).await.map_err(internal)?,
+        state.store.beatmap(hash).await.map_err(internal)?,
+    ) else {
+        return Err(unknown());
+    };
+    if let Some(named) = beatmap.audio_hash
+        && named != beatmint_engine::AudioHash::of(&body)
+    {
+        return Err(bad(
+            "audio_mismatch",
+            "this is not the song the level was made with: its keccak256 is not the beatmap's audioHash",
+        ));
+    }
+    // Only a song not stored yet takes room. (Checked before the write, so a few uploads at
+    // the same moment may each fit and together go a little past the limit.)
+    if meta.audio_type.is_none() && !from_host(&state, &headers, &peer)? {
+        let used = state.store.levels_bytes().await.map_err(internal)?;
+        if used.saturating_add(body.len() as u64) > state.level_limits.max_bytes() {
+            eprintln!(
+                "level limit: levels take {used} bytes; a {} byte song is refused",
+                body.len()
+            );
+            return Err(levels_full());
+        }
+    }
     match state
         .store
         .save_audio(hash, kind, &body)
         .await
         .map_err(internal)?
     {
-        true => {
+        AudioSaved::Saved => {
             make_opus_copy(&state, hash).await;
             Ok(StatusCode::NO_CONTENT)
         }
-        false => Err(ApiError(
-            StatusCode::NOT_FOUND,
-            "unknown_level",
-            "upload the beatmap before the audio".into(),
+        AudioSaved::Again => Ok(StatusCode::NO_CONTENT),
+        AudioSaved::Taken => Err(ApiError(
+            StatusCode::CONFLICT,
+            "audio_taken",
+            "the level already has a different song, and it stays".into(),
         )),
+        AudioSaved::UnknownLevel => Err(unknown()),
     }
 }
 

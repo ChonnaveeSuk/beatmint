@@ -10,7 +10,7 @@ pub mod tempo;
 #[cfg(feature = "wasm")]
 mod wasm;
 
-pub use beatmap::{Beatmap, Difficulty, Note, Section};
+pub use beatmap::{AudioHash, Beatmap, Difficulty, Note, Section};
 pub use generate::{GenerateError, generate, generate_asked, generate_boss};
 pub use judge::{Grade, Hit, InputEvent, Judge, Replay, Rules, Summary, judge_log, replay_log};
 

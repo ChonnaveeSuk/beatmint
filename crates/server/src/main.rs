@@ -111,6 +111,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         println!("players cannot make levels (PUBLIC_CREATE=0): only the host screen does");
     }
+    println!(
+        "levels stored for players: {} new an hour per address, until the levels take {} MB (PUBLIC_LEVELS_PER_HOUR, PUBLIC_LEVELS_MAX_MB); the host screen is not limited",
+        config.public_levels_per_hour, config.public_levels_max_mb
+    );
     if config.boss_mode {
         println!("boss mode is on (the default; BOSS_MODE=0 switches it off)");
     } else {
@@ -134,6 +138,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         song_limits: beatmint_server::song_limits::SongLimits::new(
             config.public_song_cooldown_secs,
             config.public_songs_per_hour,
+        ),
+        level_limits: beatmint_server::level_limits::LevelLimits::new(
+            config.public_levels_per_hour,
+            config.public_levels_max_mb.saturating_mul(1024 * 1024),
         ),
         config,
         scoring: tokio::sync::Mutex::new(()),

@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { createPublicClient, createWalletClient, defineChain, formatEther, formatUnits, http, keccak256, parseAbi, parseEventLogs } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { beatmapHash, generateBeatmap, initSync } from '../src/engine-wasm/beatmint_engine.js'
+import { beatmapHash, generateBeatmap, initSync, withAudio } from '../src/engine-wasm/beatmint_engine.js'
 
 const SERVER = process.env.E2E_SERVER_URL ?? 'http://localhost:8787'
 const PLAYERS = Number(process.env.TESTNET_PLAYERS ?? 1)
@@ -145,7 +145,8 @@ try {
   }
   if (!pcm || !sampleRate) throw new Error('the mock song is not a WAV file')
   initSync({ module: readFileSync(new URL('../src/engine-wasm/beatmint_engine_bg.wasm', import.meta.url)) })
-  const json = generateBeatmap(pcm, sampleRate, ['easy', 'normal', 'hard'].indexOf(plan.difficulty))
+  // The beatmap names the song file it is uploaded with; the server takes no other.
+  const json = withAudio(generateBeatmap(pcm, sampleRate, ['easy', 'normal', 'hard'].indexOf(plan.difficulty)), audio)
   const beatmap = JSON.parse(json)
   const hash = beatmapHash(json)
   const saved = await fetch(`${SERVER}/api/levels/${hash}/beatmap`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: plan.title, beatmap }) })

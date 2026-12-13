@@ -52,6 +52,12 @@ pub struct Config {
     /// PUBLIC_SONGS_PER_HOUR: new songs all players together may have made in an hour.
     /// Songs made from the host screen are not counted.
     pub public_songs_per_hour: usize,
+    /// PUBLIC_LEVELS_PER_HOUR: new levels one network address may store in an hour.
+    /// Levels from the host screen are not counted.
+    pub public_levels_per_hour: usize,
+    /// PUBLIC_LEVELS_MAX_MB: once the stored levels take this much disk, only the host
+    /// screen adds new ones.
+    pub public_levels_max_mb: u64,
     /// How long the mock pretends to spend reading the prompt.
     pub mock_ai_delay_ms: u64,
     /// How long the mock pretends to spend composing; real music generation takes far longer than planning.
@@ -228,6 +234,14 @@ impl Config {
                 "PUBLIC_SONGS_PER_HOUR",
                 crate::song_limits::DEFAULT_PER_HOUR as u64,
             )? as usize,
+            public_levels_per_hour: number(
+                "PUBLIC_LEVELS_PER_HOUR",
+                crate::level_limits::DEFAULT_PER_HOUR as u64,
+            )? as usize,
+            public_levels_max_mb: number(
+                "PUBLIC_LEVELS_MAX_MB",
+                crate::level_limits::DEFAULT_MAX_MB,
+            )?,
             mock_ai_delay_ms: number("MOCK_AI_DELAY_MS", 1500)?,
             // Measured on 6 Dec 2026: the music service took 6.4 s for a 45 s song. With the
             // 1.5 s above, a mock level takes about as long as a real one made without waiting

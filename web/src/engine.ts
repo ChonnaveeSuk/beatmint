@@ -1,4 +1,4 @@
-import init, { beatmapHash, bossHp, engineVersion, generateBeatmap, generateBossBeatmap, hitDamage, LiveJudge } from './engine-wasm/beatmint_engine'
+import init, { beatmapHash, bossHp, engineVersion, generateBeatmap, generateBossBeatmap, hitDamage, LiveJudge, withAudio } from './engine-wasm/beatmint_engine'
 
 export type Difficulty = 'easy' | 'normal' | 'hard'
 export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard']
@@ -17,6 +17,8 @@ export interface Beatmap {
   notes: Note[]
   /** The boss's rage phase; only levels made in boss mode have one. */
   rage?: { startMs: number; endMs: number }
+  /** keccak256 of the song file, part of the hash: the server stores no other file for the level. */
+  audioHash?: string
 }
 
 export interface Summary {
@@ -47,12 +49,15 @@ export function loadEngine(): Promise<unknown> {
 }
 
 /**
+ * `audio`: the song file exactly as it will be uploaded; the beatmap names it (`audioHash`).
+ * `pcm`: that song decoded to mono samples.
  * `boss`: chart the loudest stretch of the song as the boss's rage phase.
  * `askedBpm`: the tempo the song was asked for, when it was made from a prompt. A detected
  * tempo that is twice, half, 3/2 or 2/3 of it is put right and the notes follow that grid.
  */
-export function buildLevel(pcm: Float32Array, sampleRate: number, difficulty: Difficulty, boss = false, askedBpm?: number): Level {
-  const json = (boss ? generateBossBeatmap : generateBeatmap)(pcm, sampleRate, DIFFICULTIES.indexOf(difficulty), askedBpm)
+export function buildLevel(audio: ArrayBuffer, pcm: Float32Array, sampleRate: number, difficulty: Difficulty, boss = false, askedBpm?: number): Level {
+  const notes = (boss ? generateBossBeatmap : generateBeatmap)(pcm, sampleRate, DIFFICULTIES.indexOf(difficulty), askedBpm)
+  const json = withAudio(notes, new Uint8Array(audio))
   return { beatmap: JSON.parse(json) as Beatmap, json, hash: beatmapHash(json) }
 }
 

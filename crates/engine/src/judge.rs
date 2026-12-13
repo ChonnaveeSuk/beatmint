@@ -347,6 +347,7 @@ mod tests {
                 .map(|&(t_ms, lane)| Note { t_ms, lane })
                 .collect(),
             rage: None,
+            audio_hash: None,
         };
         b.validate().unwrap();
         b

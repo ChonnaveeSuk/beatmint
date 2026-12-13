@@ -678,5 +678,7 @@ fn build(
         duration_ms: duration_ms.round() as u32,
         notes,
         rage: rage_section,
+        // The generator hears samples, not the file: whoever has the file names it.
+        audio_hash: None,
     })
 }

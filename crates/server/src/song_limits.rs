@@ -51,7 +51,7 @@ pub struct SongLimits {
 }
 
 /// Whole seconds left of a wait, never 0: "try again in 0 seconds" would be a lie.
-fn seconds_left(until: Instant, now: Instant) -> u64 {
+pub(crate) fn seconds_left(until: Instant, now: Instant) -> u64 {
     let left = until.saturating_duration_since(now);
     (left.as_secs() + u64::from(left.subsec_nanos() > 0)).max(1)
 }

@@ -622,9 +622,10 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
             const buffer = await audioContext().decodeAudioData(song.bytes.slice(0))
             // Let the status paint before the synchronous analysis runs.
             await new Promise(requestAnimationFrame)
-            return buildLevel(toMono(buffer), buffer.sampleRate, difficulty, true, askedBpm)
+            return buildLevel(song.bytes, toMono(buffer), buffer.sampleRate, difficulty, true, askedBpm)
           },
-          upload: uploadLevel,
+          // With the passcode: the host's levels are not counted against the players' limits.
+          upload: (hash, title, beatmap, audio, levelPrompt) => uploadLevel(hash, title, beatmap, audio, levelPrompt, hostHeaders()),
           mint: async (tokenUri, hash) => {
             if (serverMints) return mintOnServer(hash)
             const receipt = await tx.send({ label: 'Mint ด่าน', address: info.levels, abi: levelsAbi, functionName: 'mint', args: [tokenUri, hash as `0x${string}`] })

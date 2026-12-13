@@ -125,8 +125,10 @@ function App() {
       // Let the status paint before the synchronous analysis runs.
       await new Promise(requestAnimationFrame)
       const mono = toMono(buffer)
-      setTrack({ title, buffer, mono, askedBpm, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
-      const built = buildLevel(mono, buffer.sampleRate, forDifficulty, features.bossMode, askedBpm)
+      // The file that will be uploaded with the level: the beatmap is tied to it.
+      const audio = source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' }
+      setTrack({ title, buffer, mono, askedBpm, source: audio })
+      const built = buildLevel(audio.bytes, mono, buffer.sampleRate, forDifficulty, features.bossMode, askedBpm)
       setLevel(built)
       return { title, buffer, level: built }
     } catch (reason) {
@@ -192,7 +194,7 @@ function App() {
     if (!track) return
     try {
       setError('')
-      setLevel(buildLevel(track.mono, track.buffer.sampleRate, next, features.bossMode, track.askedBpm))
+      setLevel(buildLevel(track.source.bytes, track.mono, track.buffer.sampleRate, next, features.bossMode, track.askedBpm))
     } catch (reason) {
       setLevel(null)
       setError(`สร้างโน้ตระดับนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)

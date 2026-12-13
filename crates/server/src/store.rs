@@ -31,6 +31,20 @@ pub struct ScoreRecord {
 
 pub struct Store {
     root: PathBuf,
+    /// Level uploads go one at a time, so "is it stored yet?" and the write that follows are
+    /// one step: two uploads at the same moment cannot both be the first.
+    level_writes: tokio::sync::Mutex<()>,
+}
+
+/// What became of a level's song upload.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AudioSaved {
+    Saved,
+    /// The level already had this very file.
+    Again,
+    /// The level already has a different file, which stays.
+    Taken,
+    UnknownLevel,
 }
 
 /// `0x` followed by 64 lowercase hex digits; anything else never touches the filesystem.
@@ -44,7 +58,10 @@ pub fn is_hash(text: &str) -> bool {
 
 impl Store {
     pub fn new(root: impl Into<PathBuf>) -> Store {
-        Store { root: root.into() }
+        Store {
+            root: root.into(),
+            level_writes: tokio::sync::Mutex::new(()),
+        }
     }
 
     fn level(&self, hash: &str) -> PathBuf {
@@ -80,7 +97,8 @@ impl Store {
         Self::read_json(self.level(hash).join("meta.json")).await
     }
 
-    /// The first upload of a level wins; later ones leave it untouched.
+    /// The first upload of a level wins; later ones leave it untouched. True when this call
+    /// stored it.
     pub async fn save_level(
         &self,
         hash: &str,
@@ -88,9 +106,10 @@ impl Store {
         prompt: Option<&str>,
         beatmap: &Beatmap,
         boss: Option<(&Boss, Option<&str>)>,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<bool> {
+        let _one_at_a_time = self.level_writes.lock().await;
         if self.meta(hash).await?.is_some() {
-            return Ok(());
+            return Ok(false);
         }
         // The boss's voice was recorded with the song; the level keeps its own copy. A line
         // whose recording cannot be copied is simply not voiced in this level.
@@ -128,21 +147,28 @@ impl Store {
             dir.join("meta.json"),
             &serde_json::to_vec(&meta).map_err(std::io::Error::other)?,
         )
-        .await
+        .await?;
+        Ok(true)
     }
 
-    /// Returns false when the level is unknown. Audio, too, is only stored once.
+    /// Audio, too, is only stored once: a level's song never changes after the first upload.
     pub async fn save_audio(
         &self,
         hash: &str,
         content_type: &str,
         bytes: &[u8],
-    ) -> std::io::Result<bool> {
+    ) -> std::io::Result<AudioSaved> {
+        let _one_at_a_time = self.level_writes.lock().await;
         let Some(mut meta) = self.meta(hash).await? else {
-            return Ok(false);
+            return Ok(AudioSaved::UnknownLevel);
         };
         if meta.audio_type.is_some() {
-            return Ok(true);
+            let stored = tokio::fs::read(self.level(hash).join("audio.bin")).await?;
+            return Ok(if stored == bytes {
+                AudioSaved::Again
+            } else {
+                AudioSaved::Taken
+            });
         }
         let dir = self.level(hash);
         Self::write(dir.join("audio.bin"), bytes).await?;
@@ -152,7 +178,35 @@ impl Store {
             &serde_json::to_vec(&meta).map_err(std::io::Error::other)?,
         )
         .await?;
-        Ok(true)
+        Ok(AudioSaved::Saved)
+    }
+
+    /// Bytes stored under `levels/`, every level's files together.
+    pub async fn levels_bytes(&self) -> std::io::Result<u64> {
+        let root = self.root.join("levels");
+        tokio::task::spawn_blocking(move || {
+            let levels = match std::fs::read_dir(&root) {
+                Ok(levels) => levels,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                Err(e) => return Err(e),
+            };
+            let mut total = 0;
+            for level in levels {
+                let level = level?;
+                if !level.file_type()?.is_dir() {
+                    continue;
+                }
+                for file in std::fs::read_dir(level.path())? {
+                    let metadata = file?.metadata()?;
+                    if metadata.is_file() {
+                        total += metadata.len();
+                    }
+                }
+            }
+            Ok(total)
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 
     /// Where the original upload and its smaller Opus copy live.

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { mixToMono } from './audio'
-import init, { beatmapHash, bossHp, generateBeatmap, generateBossBeatmap, hitDamage } from './engine-wasm/beatmint_engine'
+import { keccak256 } from 'viem'
+import init, { beatmapHash, bossHp, generateBeatmap, generateBossBeatmap, hitDamage, withAudio } from './engine-wasm/beatmint_engine'
 import type { Beatmap } from './engine'
 
 const SR = 44100
@@ -59,6 +60,17 @@ describe('beatmap generation in WASM', () => {
     expect(beatmap.bpmX100 / 100).toBeCloseTo(128, 0)
     expect(beatmap.notes.length).toBeGreaterThan(200)
     expect(timings[2]).toBeLessThan(1500)
+  })
+
+  it('names the song file in the beatmap, so the level hash covers the song too', () => {
+    const notes = generateBeatmap(drumLoop(120, 10), SR, 1)
+    const song = new TextEncoder().encode('the bytes of a song file')
+    const named = withAudio(notes, song)
+    expect(parse(named).audioHash).toBe(keccak256(song))
+    expect(parse(named).notes).toEqual(parse(notes).notes)
+    expect(beatmapHash(named)).not.toBe(beatmapHash(notes))
+    expect(beatmapHash(withAudio(notes, new TextEncoder().encode('another song file')))).not.toBe(beatmapHash(named))
+    expect(beatmapHash(withAudio(notes, song))).toBe(beatmapHash(named))
   })
 
   it('gives the same chart for mono and for stereo with identical channels', () => {
