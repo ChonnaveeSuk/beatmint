@@ -358,7 +358,7 @@ const pick = (name, start, seconds) => {
   const from = start < 0 ? Math.max(0, clip.length + start) : Math.min(start, Math.max(0, clip.length - seconds))
   return { clip, from, seconds: Math.min(seconds, clip.length - from) }
 }
-const highlights = [pick('typing', -3, 3), pick('forge', -2.5, 2.5), pick('boss', 0.5, 3), pick('play', 4, 8), pick('ko', 0, 3), pick('form2', 2, 3.5), pick('done', 0.5, 4), pick('end', 0, 3)].filter(Boolean)
+const highlights = [pick('typing', -3, 3), pick('forge', -2.5, 2.5), pick('boss', 0.5, 3), pick('play', 6, 4), pick('room', 3, 4), pick('ko', 0, 3), pick('form2', 2, 3.5), pick('done', 0.5, 4), pick('end', 0, 3)].filter(Boolean)
 const pieces = []
 for (const [i, h] of highlights.entries()) {
   const file = `${WORK}teaser-${i}.mkv`
