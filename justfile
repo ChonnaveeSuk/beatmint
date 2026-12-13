@@ -257,6 +257,20 @@ shots label="after": (_with-stack "SHOT_LABEL=" + label + " node e2e/shots.mjs")
 # if this prompt was made before) and the announcer speaks on the result screen.
 record-demo: (_with-stack "node e2e/record-demo.mjs")
 
+# The Boss Rush backup video for the stage, into target/demo-video/ (not committed): the
+# projector screen and a phone recorded on a local chain (Boss Rush, 3 forms), then cut, with
+# Thai captions and the game's own sounds put back, into beatmint-demo.mp4 (2-3 min) and
+# beatmint-teaser.mp4 (30 s), with a still every 10 s in frames/. MOCK_AI by default;
+# REAL_AI=1 just record-rush-demo makes the level with the real services (one Claude request,
+# one song and twelve voice lines; a retake reuses them from target/demo-video/cache/).
+record-rush-demo:
+    BOSS_MODE=1 BOSS_TIERS=3 RAID_PARTY_SIZE=4 just _with-stack "node e2e/record-rush-demo.mjs"
+    cd web && node e2e/demo-edit.mjs
+
+# Cuts the last raw recording of record-rush-demo again (captions, timing), calling nothing.
+demo-edit:
+    cd web && node e2e/demo-edit.mjs
+
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
 load: (e2e "flow.mjs" "load.mjs")
