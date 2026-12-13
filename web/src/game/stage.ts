@@ -62,6 +62,10 @@ const LANE_REST = [0.07, 0.045]
  * that is not drawn anyway (a sprite over the lane did, and slowed phones down).
  */
 const LANE_FILL_DRAWN = 0.45
+/** On the beat each lane's colour grows by this share of its rest, the first beat of a bar the most. */
+const BEAT_BRIGHTEN = 0.6
+/** The screen's edges are left out below this strength, between beats. */
+const EDGE_MIN_ALPHA = 0.03
 /** The three lines between the lanes, drawn this strong; their Graphics' alpha sets the moment's. */
 const INNER_LINES_DRAWN = 0.6
 /** Their strength at rest, and their colour when the combo lights them. */
@@ -171,8 +175,8 @@ export class Stage {
   private inFever = false
   private feverAt = -1e9
   private feverEndAt = -1e9
-  // The beat: the field and the screen's two edges pulse lightly on every beat of the song.
-  private readonly beatBg = new Sprite(Texture.WHITE)
+  // The beat: the field (the lanes' own colours) and the screen's two edges pulse lightly
+  // on every beat of the song.
   private readonly screenEdges: Sprite[] = []
   private beatShown = 0
   // A miss: the screen's edges flash red (left, right, top, bottom) and the lane darkens.
@@ -276,9 +280,6 @@ export class Stage {
       this.receptorLine.push(line)
     }
     const glow = glowTexture()
-    this.beatBg.tint = 0xb9b0e6
-    this.beatBg.blendMode = 'add'
-    this.beatBg.visible = false
     for (let side = 0; side < 2; side++) {
       // Centred on the screen's edge: only its inner half shows, bright at the edge.
       const sprite = new Sprite(glow)
@@ -314,7 +315,7 @@ export class Stage {
     this.minty.anchor.set(0.5, 1)
     this.minty.visible = false
 
-    app.stage.addChild(this.spectrum, ...this.laneFills, this.background, this.innerLines, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, ...this.laneFills, this.background, this.innerLines, ...this.screenEdges, ...this.edgeGlows, ...this.receptors, this.notes, ...this.laneDarks, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
     app.stage.addChild(this.minty, ...this.missEdges)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
@@ -467,8 +468,6 @@ export class Stage {
     this.judgeText.style.fontSize = 26 * unit
     this.gradeText.style.fontSize = 32 * unit
     this.feverText.style.fontSize = 30 * unit
-    this.beatBg.position.set(left, 0)
-    this.beatBg.setSize(laneWidth * 4, hitY + bar)
     const edgeWidth = (this.wide ? 70 : 26) * unit
     const redWidth = (this.wide ? 110 : 40) * unit
     this.missEdges[0].position.set(0, 0)
@@ -546,6 +545,9 @@ export class Stage {
 
     const fx = this.effects.clear()
     const motion = this.motion
+    this.drawBeat(nowMs)
+    // The lanes' colours swell on the beat, but in a fever, where the background takes it.
+    const beat = this.inFever ? 0 : this.beatShown * BEAT_BRIGHTEN
     for (let lane = 0; lane < 4; lane++) {
       const age = nowMs - this.pressedAt[lane]
       const pressed = age >= 0 && age < 160
@@ -557,7 +559,7 @@ export class Stage {
       // As tall as it is squashed, a little wider: it keeps its volume.
       this.receptors[lane].scale.set(1 + (1 - squash) * 0.5, squash)
       // The lane's own colour, brighter for a moment after a hit.
-      const fill = (LANE_REST[lane % 2] + laneFlash(sinceHit, motion)) / LANE_FILL_DRAWN
+      const fill = (LANE_REST[lane % 2] * (1 + beat) + laneFlash(sinceHit, motion)) / LANE_FILL_DRAWN
       if (fill !== this.laneFillShown[lane]) this.laneFills[lane].alpha = this.laneFillShown[lane] = fill
     }
     for (let burst = 0; burst < BURST_POOL; burst++) {
@@ -583,7 +585,6 @@ export class Stage {
       fx.circle(x, hitY, radius).stroke({ width: 10 * unit, color, alpha: ring[1] * 0.3 })
       fx.circle(x, hitY, radius).stroke({ width: 3.5 * unit, color, alpha: ring[1] })
     }
-    this.drawBeat(nowMs)
     this.drawCombo(nowMs, combo)
     this.drawMiss(nowMs)
     this.drawMinty(nowMs)
@@ -670,25 +671,22 @@ export class Stage {
   }
 
   /**
-   * On every beat of the song the field brightens a touch and the screen's edges light up,
-   * the first beat of each bar the most. From the beatmap's timing; full effects only. In a
-   * fever the background's own colour takes the field's place.
+   * On every beat of the song the field brightens a touch (the lanes' colours, in render) and
+   * the screen's edges light up, the first beat of each bar the most. From the beatmap's
+   * timing; full effects only. In a fever the background's own colour takes the field's place.
    */
   private drawBeat(nowMs: number): void {
     if (!this.motion || nowMs < 0) {
-      this.beatBg.visible = false
       this.screenEdges[0].visible = this.screenEdges[1].visible = false
       this.beatShown = 0
       return
     }
     this.beatAt(nowMs)
     const pulse = beatPulse(this.beat[0]) * beatAccent(this.beat[1])
-    const lit = pulse > 0.01
-    this.beatBg.visible = lit && !this.inFever
-    this.beatBg.alpha = 0.05 * pulse
+    const edge = 0.42 * pulse
     for (let side = 0; side < 2; side++) {
-      this.screenEdges[side].visible = lit
-      this.screenEdges[side].alpha = 0.42 * pulse
+      this.screenEdges[side].visible = edge >= EDGE_MIN_ALPHA
+      this.screenEdges[side].alpha = edge
     }
     this.beatShown = pulse
   }
