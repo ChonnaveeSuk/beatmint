@@ -3039,3 +3039,11 @@ html.playing body {
     padding: 12px 14px;
   }
 }
+
+/* A guest's score going up by itself after a run. */
+.auto-submit-step {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.85em;
+  opacity: 0.8;
+}

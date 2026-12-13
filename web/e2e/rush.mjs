@@ -161,6 +161,8 @@ async function phoneRun(levelId, label) {
   await page.screenshot({ path: `${DIR}phone-${label}-390x844.png` })
   while (!(await page.evaluate(() => !!window.__beatmintResult))) await page.waitForTimeout(100)
   const result = await page.evaluate(() => JSON.parse(JSON.stringify(window.__beatmintResult)))
+  // The guest's run goes up by itself; the page stays open until it has.
+  await page.locator('[data-testid=auto-submit][data-state=sent]').waitFor({ timeout: 30_000 })
   await context.close()
   return { shown, presses, result }
 }

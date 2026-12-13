@@ -6,10 +6,10 @@ import { parseEventLogs } from 'viem'
 import { getBlock, readContract } from 'wagmi/actions'
 import type { Beatmap } from '../engine'
 import type { PlayResult } from '../screens/Play'
-import { submitBlocker } from '../submission'
+import { autoSubmitClaimed, autoSubmitKey, claimAutoSubmit, submitBlocker } from '../submission'
 import { levelsAbi, usdtAbi, vaultAbi } from './abi'
 import { type SignedScore, requestScore, uploadLevel } from './api'
-import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
+import { explainError, formatUsdt, sameAddress, shortAddress, txUrl } from './format'
 import { type RelayerStatus, guestApi, loadRelayerStatus, signPermit, signPlay } from './guest'
 import { formatCoin, joinUrl, playsInRound } from '../host'
 import { QrCode } from '../QrCode'
@@ -493,6 +493,18 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
   const [error, setError] = useState('')
   const [signed, setSigned] = useState<SignedScore | null>(null)
   const blocker = submitBlocker(result) ?? (sameAddress(account, run.player) ? null : 'สลับกลับไปใช้ wallet ที่จ่ายค่าเล่นรอบนี้ก่อน')
+  // A guest's run goes up by itself as soon as the result is on screen, through the relayer.
+  // A wallet player still presses the button (their wallet asks them to sign). AUTO PLAY and
+  // debug runs are never sent.
+  // A run that scored nothing (paid for, then left alone) is not sent by itself: it would
+  // only put a zero on the leaderboard. The button still sends it.
+  const scored = result.summary.score > 0
+  const autoSend = !!guest && !blocker && scored
+  const sentKey = autoSubmitKey(info.chainId, info.vault, run.playId)
+  // Sent by itself before (the result shown again, or a reload and the same open play played
+  // again): this time the player decides, with the button.
+  const [manual] = useState(() => autoSend && autoSubmitClaimed(sentKey))
+  const started = useRef(false)
 
   const submit = async () => {
     setError('')
@@ -532,13 +544,78 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
       setError(explainError(reason))
     }
   }
+  useEffect(() => {
+    if (!autoSend || manual || started.current) return
+    started.current = true
+    // The first render's submit is the one wanted: it sends the run on screen.
+    if (claimAutoSubmit(sentKey)) void Promise.resolve().then(submit)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per play, not once per render
+  }, [autoSend, manual, sentKey])
 
   const done = tx.state.phase === 'success'
+  const failed = !!error || tx.state.phase === 'failed'
+  const sending = !!step || tx.busy
+  const link = done && 'hash' in tx.state && tx.state.hash ? txUrl(info.explorerUrl, tx.state.hash) : null
+  const autoState = done ? 'sent' : sending ? 'sending' : failed ? 'failed' : manual ? 'manual' : 'sending'
   return (
     <section className="panel submit">
       <h3>LEADERBOARD · LEVEL #{run.levelId}</h3>
       {blocker ? (
         <p className="warn">{blocker}</p>
+      ) : guest && !scored && !done ? (
+        <>
+          <p className="hint" data-testid="auto-submit-skipped">รอบนี้ไม่ได้คะแนน เลยไม่ได้ส่งให้อัตโนมัติ ถ้าจะส่งก็กดได้</p>
+          <button type="button" className="btn" onClick={submit} disabled={sending}>
+            ส่งคะแนนขึ้น chain
+          </button>
+          {error && <p className="warn">ส่งคะแนนไม่ได้: {error}</p>}
+          <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest />
+        </>
+      ) : autoSend || (guest && done) ? (
+        <div className="auto-submit" data-testid="auto-submit" data-state={autoState}>
+          {autoState === 'sending' && (
+            <p className="busy" role="status">
+              กำลังส่งคะแนนขึ้น chain ให้อัตโนมัติ (ไม่เสียค่า gas)…
+              {step && <span className="auto-submit-step"> {step}</span>}
+            </p>
+          )}
+          {autoState === 'sent' && (
+            <p className="tx tx-success" role="status" data-tx="success">
+              <b>ส่งคะแนนแล้ว</b> · ขึ้น leaderboard ของรอบนี้
+              {link && (
+                <>
+                  {' · '}
+                  <a href={link} target="_blank" rel="noreferrer">
+                    ดูบน KubScan
+                  </a>
+                </>
+              )}
+            </p>
+          )}
+          {autoState === 'failed' && (
+            <>
+              <p className="warn" role="alert">
+                ส่งคะแนนไม่ได้: {error || (tx.state.phase === 'failed' ? tx.state.message : '')}
+              </p>
+              <button type="button" className="btn btn-primary" data-testid="auto-submit-retry" onClick={submit} disabled={sending}>
+                ลองใหม่
+              </button>
+            </>
+          )}
+          {autoState === 'manual' && (
+            <>
+              <p className="hint">คะแนนของ play นี้เคยถูกส่งให้อัตโนมัติไปแล้ว ถ้ายังไม่ขึ้น leaderboard กดส่งเองได้</p>
+              <button type="button" className="btn btn-primary" onClick={submit} disabled={sending}>
+                ส่งคะแนนขึ้น chain
+              </button>
+            </>
+          )}
+          {signed && (
+            <p className="hint" data-testid="signed-score">
+              คะแนนที่ server ยืนยัน: <b>{signed.score}</b>
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {!done && (
