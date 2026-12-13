@@ -4,9 +4,11 @@
 //! is answered 429 `concurrent_limit_exceeded`. The gate lets `ELEVENLABS_MAX_CONCURRENCY`
 //! (default 3) run and makes the rest wait. When there is a queue, the host goes first: a
 //! level made from the host screen is what the whole room is waiting for. Then the levels
-//! players make themselves, and last the announcer's line about one player's result.
-//! Such a line is only worth hearing right after the run, so it waits three seconds at most
-//! and is then dropped instead of being spoken late, over the next thing in the game.
+//! players make themselves, then the announcer's line about one player's result. Such a line
+//! is only worth hearing right after the run, so it waits three seconds at most and is then
+//! dropped instead of being spoken late, over the next thing in the game. Last of all come
+//! the voices of a boss's later forms (Boss Rush), which nobody hears before the level's
+//! first round is over: they wait for as long as it takes.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -23,13 +25,14 @@ pub const FIRST_RETRY: Duration = Duration::from_millis(400);
 pub const RETRIES: u32 = 3;
 
 /// Who is asking. `Host` (the music and the boss's voice of a level made from the host
-/// screen) is let in before `Show` (the same for a level a player makes), and both before
-/// `Commentary`.
+/// screen) is let in before `Show` (the same for a level a player makes), both before
+/// `Commentary`, and everything before `Later` (the voices of a boss's later forms).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
     Host,
     Show,
     Commentary,
+    Later,
 }
 
 #[derive(Default)]
@@ -38,6 +41,7 @@ struct Line {
     host: VecDeque<oneshot::Sender<()>>,
     show: VecDeque<oneshot::Sender<()>>,
     commentary: VecDeque<oneshot::Sender<()>>,
+    later: VecDeque<oneshot::Sender<()>>,
 }
 
 pub struct Gate {
@@ -121,6 +125,7 @@ impl Gate {
                 Priority::Host => line.host.push_back(give),
                 Priority::Show => line.show.push_back(give),
                 Priority::Commentary => line.commentary.push_back(give),
+                Priority::Later => line.later.push_back(give),
             }
             place
         };
@@ -130,7 +135,7 @@ impl Gate {
         };
         let place = waiting.place.as_mut().expect("just set");
         let given = match priority {
-            Priority::Host | Priority::Show => place.await.is_ok(),
+            Priority::Host | Priority::Show | Priority::Later => place.await.is_ok(),
             Priority::Commentary => {
                 matches!(tokio::time::timeout(self.patience, place).await, Ok(Ok(())))
             }
@@ -148,7 +153,7 @@ impl Gate {
     }
 
     /// A request has ended: its place goes to the next in the queue: the host's, then a
-    /// player's level, then commentary.
+    /// player's level, then commentary, then a later form's voice.
     fn leave(&self) {
         let mut line = self.line.lock().expect("not poisoned");
         loop {
@@ -156,7 +161,8 @@ impl Gate {
                 .host
                 .pop_front()
                 .or_else(|| line.show.pop_front())
-                .or_else(|| line.commentary.pop_front());
+                .or_else(|| line.commentary.pop_front())
+                .or_else(|| line.later.pop_front());
             match next {
                 // Someone who has stopped waiting cannot take it: try the one after.
                 Some(give) => {
@@ -273,6 +279,44 @@ mod tests {
                 "line"
             ]
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_later_forms_voice_waits_behind_everyone_and_is_never_dropped() {
+        let gate = Gate::with(1, Duration::from_millis(40), FIRST_RETRY);
+        let first = gate.enter(Priority::Show).await.unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut jobs = Vec::new();
+        for (name, priority) in [
+            ("form 2 voice", Priority::Later),
+            ("form 3 voice", Priority::Later),
+            ("player music", Priority::Show),
+            ("host boss voice", Priority::Host),
+        ] {
+            let (gate, order) = (gate.clone(), order.clone());
+            jobs.push(tokio::spawn(async move {
+                let _permit = gate.enter(priority).await.unwrap();
+                order.lock().unwrap().push(name);
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }));
+            settle().await;
+        }
+        // Longer than commentary would wait: the later voices are still in the queue.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        drop(first);
+        for job in jobs {
+            job.await.unwrap();
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            [
+                "host boss voice",
+                "player music",
+                "form 2 voice",
+                "form 3 voice"
+            ]
+        );
+        assert_eq!(gate.line.lock().unwrap().running, 0);
     }
 
     #[tokio::test(flavor = "current_thread")]

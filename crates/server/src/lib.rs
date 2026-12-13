@@ -123,6 +123,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/host/session", post(host_session))
         .route("/api/host/songs", post(host_song))
         .route("/api/host/mint", post(host_mint))
+        .route("/api/host/close-round", post(host_close_round))
         .route("/api/raid/join", post(raid_join))
         .route("/api/raid/{level}", get(get_raid))
         .route("/api/raid/{level}/events", get(raid_events))
@@ -424,6 +425,59 @@ async fn host_mint(
         .ok_or_else(|| internal("the mint was mined but reported no level id"))?;
     minted.insert(hash.to_string(), level_id);
     Ok(reply(level_id, Some(&receipt.tx_hash)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostCloseRound {
+    level_id: u64,
+}
+
+/// `POST /api/host/close-round`: the server ends the round of a level it owns (one minted
+/// from the host screen) with the key it mints with, so the room meets the boss's next form
+/// without a wallet in the browser. The round's top score wins its prize as always; the
+/// server's wallet pays the gas. A level someone else owns is refused by the vault.
+async fn host_close_round(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    let request: HostCloseRound =
+        serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send the level's id"))?;
+    let Some(minter) = &state.minter else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_close_off",
+            "the server has no key to close rounds with: set CREATOR_PRIVATE_KEY or DEPLOYER_PRIVATE_KEY, or close the round from the level page with the owner's wallet".into(),
+        ));
+    };
+    let level_id = request.level_id;
+    let receipt = minter
+        .send(RelayCall::CloseRound { level_id })
+        .await
+        .map_err(relay_error)?;
+    // The screens watching the raid look at the chain again now, not at their next turn.
+    let round = match &state.chain {
+        Some(chain) => chain
+            .level(level_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|level| level.round),
+        None => None,
+    };
+    if let (Ok((_, scope)), Some(round)) = (raid_scope(&state), round) {
+        state.raids.nudge(&raid::RaidKey {
+            scope,
+            level_id,
+            round,
+        });
+    }
+    Ok(Json(
+        json!({ "levelId": level_id, "round": round, "txHash": receipt.tx_hash }),
+    ))
 }
 
 /// What the browser needs to talk to the chain. Nothing here is secret.
@@ -817,10 +871,12 @@ async fn get_level_file(
                 },
                 "prompt": meta.prompt,
                 // A level minted before boss mode has no boss of its own: it gets the
-                // built-in one for its music, without a voice.
-                "boss": meta.boss.clone().or_else(|| state.config.boss_mode.then(|| {
-                    boss::fallback(meta.prompt.as_deref().unwrap_or_default(), &meta.title)
-                })),
+                // built-in one for its music, without a voice; one made before Boss Rush
+                // gets the built-in later forms.
+                "boss": match meta.boss.is_some() || state.config.boss_mode {
+                    true => state.store.level_boss(hash).await.map_err(internal)?,
+                    false => None,
+                },
                 "beatmap_hash": hash,
                 "beatmap": format!("{base}/beatmap.json"),
                 "animation_url": meta.audio_type.as_ref().map(|_| format!("{base}/audio")),
@@ -852,11 +908,11 @@ async fn get_level_file(
             )
                 .into_response())
         }
-        voice if boss::Line::from_file(voice).is_some() => {
-            let line = boss::Line::from_file(voice).expect("checked above");
+        voice if boss::parse_voice_file(voice).is_some() => {
+            let (form, line) = boss::parse_voice_file(voice).expect("checked above");
             let bytes = state
                 .store
-                .level_boss_voice(hash, line)
+                .level_boss_voice(hash, form, line)
                 .await
                 .map_err(internal)?
                 .ok_or_else(missing)?;
@@ -877,10 +933,14 @@ async fn get_level_file(
 /// ElevenLabs voices its four lines, once; without them it is the built-in boss for the
 /// kind of music, with no voice. Never fails: a level always has a boss.
 ///
+/// Boss Rush: the boss comes with its later forms. Only the first form's voice is waited
+/// for, so the level can be played as soon as it is ready; the later forms are voiced
+/// afterwards, behind everything else at the ElevenLabs gate (see `voice_later_forms`).
+///
 /// `written` is what the language model said about the boss when it was asked for the plan
 /// in the same request; `None` asks it now (a song made before it had a boss).
 async fn boss_for_song(
-    state: &AppState,
+    state: &Arc<AppState>,
     plan: &ai::SongPlan,
     prompt: &str,
     written: Option<Result<boss::Boss, String>>,
@@ -897,13 +957,16 @@ async fn boss_for_song(
         (None, Some(providers)) => providers.boss(prompt, &plan.title).await,
         (None, None) => Err("no language model".to_string()),
     };
-    let mut boss = written.unwrap_or_else(|e| {
-        if live.is_some() {
-            eprintln!("FALLBACK: built-in boss: {e}");
-        }
-        boss::fallback(prompt, &plan.title)
-    });
-    if let Some(providers) = live.filter(|providers| providers.can_speak()) {
+    let mut boss = written
+        .unwrap_or_else(|e| {
+            if live.is_some() {
+                eprintln!("FALLBACK: built-in boss: {e}");
+            }
+            boss::fallback(prompt, &plan.title)
+        })
+        .with_forms();
+    let speaker = live.filter(|providers| providers.can_speak());
+    if let Some(providers) = speaker {
         let speak = |line: boss::Line| {
             let text = boss.line(line).to_string();
             async move {
@@ -922,7 +985,7 @@ async fn boss_for_song(
             let saved = match audio {
                 Ok(audio) => state
                     .store
-                    .save_song_boss_voice(&plan.id, line, &audio)
+                    .save_song_boss_voice(&plan.id, 1, line, &audio)
                     .await
                     .map_err(|e| e.to_string()),
                 Err(e) => Err(e),
@@ -937,7 +1000,88 @@ async fn boss_for_song(
     if let Err(e) = state.store.save_song_boss(&plan.id, &boss).await {
         eprintln!("the boss could not be stored: {e}");
     }
+    if speaker.is_some() {
+        tokio::spawn(voice_later_forms(state.clone(), plan.id.clone()));
+    }
     boss
+}
+
+/// A later form's voice that is not back by now is left out; its lines are still shown.
+const LATER_VOICE_WAIT: Duration = Duration::from_secs(600);
+
+/// Voices the lines of the song's boss's later forms that the rush uses (BOSS_TIERS), at the
+/// lowest priority, and writes the boss again with them. Nobody hears these lines before the
+/// level's first round is over, so they never hold up a song or the first form's voice.
+async fn voice_later_forms(state: Arc<AppState>, song: String) {
+    let Ok(Some(boss)) = state.store.song_boss(&song).await else {
+        return;
+    };
+    let mut jobs = tokio::task::JoinSet::new();
+    for form in boss::forms_in_rush(state.raids.tiers()) {
+        if form == 1 {
+            continue;
+        }
+        for line in boss::Line::ALL {
+            if boss.form(form).voiced.contains(&line) {
+                continue;
+            }
+            let text = boss.form(form).line(line).to_string();
+            let state = state.clone();
+            jobs.spawn(async move {
+                let Some(providers) = state.providers.as_ref() else {
+                    return (form, line, Err("no ElevenLabs".to_string()));
+                };
+                let spoken = tokio::time::timeout(
+                    LATER_VOICE_WAIT,
+                    providers.speak(&text, gate::Priority::Later),
+                )
+                .await;
+                (
+                    form,
+                    line,
+                    spoken.unwrap_or_else(|_| Err("ElevenLabs speech: no voice in time".into())),
+                )
+            });
+        }
+    }
+    let mut voiced = Vec::new();
+    while let Some(done) = jobs.join_next().await {
+        let Ok((form, line, audio)) = done else {
+            continue;
+        };
+        let saved = match audio {
+            Ok(audio) => state
+                .store
+                .save_song_boss_voice(&song, form, line, &audio)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e),
+        };
+        match saved {
+            Ok(()) => voiced.push((form, line)),
+            Err(e) => eprintln!(
+                "form {form} of the boss: the {} line has no voice: {e}",
+                line.slug()
+            ),
+        }
+    }
+    if voiced.is_empty() {
+        return;
+    }
+    // Read again: the boss on disk is the one to add to.
+    let Ok(Some(mut boss)) = state.store.song_boss(&song).await else {
+        return;
+    };
+    for (form, line) in voiced {
+        if let Some(each) = boss.form_mut(form).filter(|_| form > 1)
+            && !each.voiced.contains(&line)
+        {
+            each.voiced.push(line);
+        }
+    }
+    if let Err(e) = state.store.save_song_boss(&song, &boss).await {
+        eprintln!("the boss's later voices could not be stored: {e}");
+    }
 }
 
 async fn get_song_boss_voice(
@@ -954,10 +1098,10 @@ async fn get_song_boss_voice(
     if !ai::is_song_id(&id) {
         return Err(bad("bad_song_id", "not a song id"));
     }
-    let line = boss::Line::from_file(&file).ok_or_else(unknown)?;
+    let (form, line) = boss::parse_voice_file(&file).ok_or_else(unknown)?;
     let bytes = state
         .store
-        .song_boss_voice(&id, line)
+        .song_boss_voice(&id, form, line)
         .await
         .map_err(internal)?
         .ok_or_else(unknown)?;
@@ -1241,13 +1385,17 @@ async fn raid_of(state: &AppState, level_id: u64, round: Option<u64>) -> Result<
 /// and the level's boss.
 async fn raid_view(state: &AppState, level_id: u64) -> Result<serde_json::Value, ApiError> {
     let now = raid_of(state, level_id, None).await?;
-    let meta = state.store.meta(&now.hash).await.map_err(internal)?;
-    let (title, prompt, boss) = match meta {
-        Some(meta) => (meta.title, meta.prompt, meta.boss),
-        None => (String::new(), None, None),
+    let title = match state.store.meta(&now.hash).await.map_err(internal)? {
+        Some(meta) => meta.title,
+        None => String::new(),
     };
-    let boss =
-        boss.unwrap_or_else(|| boss::fallback(prompt.as_deref().unwrap_or_default(), &title));
+    // All its forms: the screen shows the one this round fights (`form`).
+    let boss = state
+        .store
+        .level_boss(&now.hash)
+        .await
+        .map_err(internal)?
+        .unwrap_or_else(|| boss::fallback("", &title));
     let mut view =
         serde_json::to_value(state.raids.snapshot(&now.key, now.solo_hp)).map_err(internal)?;
     view["hash"] = json!(now.hash);

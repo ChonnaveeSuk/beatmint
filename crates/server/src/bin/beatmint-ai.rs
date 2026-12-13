@@ -678,9 +678,12 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
         }
     };
     println!("        {}", plan.music_prompt);
-    println!("    {} · {}", made_boss.name, made_boss.personality);
-    for line in boss::Line::ALL {
-        println!("      {:<8} {}", line.slug(), made_boss.line(line));
+    for form in 1..=boss::FORMS {
+        let each = made_boss.form(form);
+        println!("    form {form}: {} · {}", each.name, each.personality);
+        for line in boss::Line::ALL {
+            println!("      {:<8} {}", line.slug(), each.line(line));
+        }
     }
 
     // ---- 2: the song.

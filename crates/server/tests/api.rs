@@ -1184,7 +1184,11 @@ async fn fake_services_counted(
         // A boss level asks for the plan and the boss in one request.
         let wants_a_level =
             body["output_config"]["format"]["schema"]["properties"]["plan"].is_object();
-        let boss = json!({ "name": "ดีเจนีออนตาเดียว", "personality": "ดีเจจอมโอ้อวดแห่งถนนกลางคืน", "opening": "ขึ้นรถมาเลย ดูซิว่าจะตามจังหวะข้าทันไหม", "half": "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว", "victory": "ข้าเข้าเส้นชัยก่อน ไว้มาแข่งใหม่นะ", "defeat": "ยอมแล้ว นิ้วพวกเจ้าเร็วกว่ารถข้าอีก" });
+        let boss = json!({
+            "name": "ดีเจนีออนตาเดียว", "personality": "ดีเจจอมโอ้อวดแห่งถนนกลางคืน", "opening": "ขึ้นรถมาเลย ดูซิว่าจะตามจังหวะข้าทันไหม", "half": "เฮ้ย น้ำมันเหลือครึ่งถังแล้ว", "victory": "ข้าเข้าเส้นชัยก่อน ไว้มาแข่งใหม่นะ", "defeat": "ยอมแล้ว นิ้วพวกเจ้าเร็วกว่ารถข้าอีก",
+            "angry_form": { "name": "ดีเจนีออนเทอร์โบ", "personality": "กลับมาพร้อมเครื่องยนต์ที่แรงกว่าเดิม", "opening": "เติมไนตรัสแล้ว คราวนี้ไม่เบรกให้ใคร", "half": "ยางเริ่มสึกแล้ว พวกเจ้าตามมาติดเลย", "victory": "เทอร์โบชนะขาด ไปอุ่นเครื่องมาใหม่นะ", "defeat": "เครื่องดับอีกแล้ว แต่ข้ายังมีอีกร่าง" },
+            "final_form": { "name": "จักรพรรดินีออน", "personality": "ราชาแห่งถนนกลางคืนที่สวมมงกุฎไฟ", "opening": "ถนนทั้งเมืองเป็นของข้า ลองแซงดูสิ", "half": "มงกุฎไฟเริ่มกะพริบแล้ว ไม่จริงน่า", "victory": "ข้ายังครองถนน ไว้มาท้าใหม่นะ", "defeat": "ทั้งห้องชนะทุกร่าง ถนนนี้เป็นของพวกเจ้า" }
+        });
         let text = if wants_a_line {
             json!({ "line": "นิ้วไวมาก อีกนิดเดียวขึ้นแท่น" }).to_string()
         } else if wants_a_level {
@@ -2076,7 +2080,10 @@ async fn in_boss_mode_the_boss_is_written_and_voiced_once_and_kept_with_the_leve
         boss["voiced"],
         json!(["opening", "half", "victory", "defeat"])
     );
-    assert_eq!(paid.load(Ordering::Relaxed), 5, "one boss and four voices");
+    // Boss Rush: its two later forms came in the same request.
+    assert_eq!(boss["forms"][0]["name"], "ดีเจนีออนเทอร์โบ");
+    assert_eq!(boss["forms"][1]["name"], "จักรพรรดินีออน");
+    assert_eq!(boss["forms"][1]["fallback"], false);
     let id = stream.last().unwrap().1["plan"]["id"]
         .as_str()
         .unwrap()
@@ -2087,40 +2094,77 @@ async fn in_boss_mode_the_boss_is_written_and_voiced_once_and_kept_with_the_leve
     let (status, _) = h.get(&format!("/api/songs/{id}/boss-nothing.mp3")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Asking again costs nothing: the same boss comes back.
-    let (_, again) = make_song(&h, "Synthwave night drive").await;
-    assert_eq!(again[0].1["cached"], true);
-    assert_eq!(again[0].1["boss"], boss);
-    assert_eq!(paid.load(Ordering::Relaxed), 5);
-
-    // The level made from that prompt keeps the boss and its own copy of the voices.
+    // The level is stored as soon as the song is done, before the later forms have voices.
     upload_with_prompt(&h, Some("synthwave night drive")).await;
-    let (_, metadata) = h
-        .json(
-            "GET",
-            &format!("/api/levels/{}/metadata.json", h.hash),
-            json!({}),
-        )
-        .await;
-    assert_eq!(metadata["boss"], boss);
-    let request = Request::builder()
-        .uri(format!("/api/levels/{}/boss-defeat.mp3", h.hash))
-        .body(Body::empty())
-        .unwrap();
-    let response = app(h.state.clone()).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["content-type"], "audio/mpeg");
-    assert!(
-        response.headers()["cache-control"]
-            .to_str()
-            .unwrap()
-            .contains("immutable")
-    );
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(&bytes[..8], b"ID3voice");
+    let path = format!("/api/levels/{}/metadata.json", h.hash);
+    let early = h.json("GET", &path, json!({})).await.1;
+    for key in ["name", "personality", "lines", "fallback", "voiced"] {
+        assert_eq!(early["boss"][key], boss[key], "{key}");
+    }
+
+    // The later forms are voiced behind everything else: eight lines, then nothing more.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while paid.load(Ordering::Relaxed) < 13 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // Until the boss is written again with them.
+    let mut late = h.json("GET", &path, json!({})).await.1;
+    while late["boss"]["forms"][1]["voiced"].as_array().map(Vec::len) != Some(4)
+        && std::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        late = h.json("GET", &path, json!({})).await.1;
+    }
     assert_eq!(
         paid.load(Ordering::Relaxed),
-        5,
+        13,
+        "one request for the boss, four voices for its first form, eight for its later forms"
+    );
+    for form in 0..2 {
+        assert_eq!(
+            late["boss"]["forms"][form]["voiced"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4,
+            "the level finds the later voices with its song"
+        );
+    }
+    let (status, voice) = h.get(&format!("/api/songs/{id}/boss2-opening.mp3")).await;
+    assert_eq!((status, &voice[..8]), (StatusCode::OK, &b"ID3voice"[..]));
+
+    // Asking again costs nothing: the same boss comes back, with all its voices.
+    let (_, again) = make_song(&h, "Synthwave night drive").await;
+    assert_eq!(again[0].1["cached"], true);
+    assert_eq!(again[0].1["boss"]["name"], boss["name"]);
+    assert_eq!(again[0].1["boss"]["forms"], late["boss"]["forms"]);
+
+    // The level made from that prompt keeps the boss and its own copy of the voices, and
+    // the voices of the later forms that arrived after it was stored come from the song.
+    for file in ["boss-defeat.mp3", "boss2-half.mp3", "boss3-defeat.mp3"] {
+        let request = Request::builder()
+            .uri(format!("/api/levels/{}/{file}", h.hash))
+            .body(Body::empty())
+            .unwrap();
+        let response = app(h.state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{file}");
+        assert_eq!(response.headers()["content-type"], "audio/mpeg");
+        assert!(
+            response.headers()["cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..8], b"ID3voice");
+    }
+    let (status, _) = h
+        .get(&format!("/api/levels/{}/boss4-opening.mp3", h.hash))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        paid.load(Ordering::Relaxed),
+        13,
         "minting pays for nothing more"
     );
 }
@@ -2138,6 +2182,19 @@ async fn without_claude_the_boss_is_the_built_in_one_for_the_music_and_still_get
     assert_eq!(boss["personality"], built_in.personality.as_str());
     assert_eq!(boss["lines"]["opening"], built_in.lines.opening.as_str());
     assert_eq!(boss["voiced"].as_array().unwrap().len(), 4);
+    // With no language model the later forms are the built-in ones too.
+    // (The template's name is chosen by the title too, so it is read from the reply.)
+    let first = boss["name"].as_str().unwrap();
+    assert_eq!(boss["forms"][0]["name"], format!("{first} ร่างคลั่ง"));
+    assert_eq!(
+        boss["forms"][0]["personality"],
+        built_in.form(2).personality.as_str()
+    );
+    assert_eq!(
+        boss["forms"][1]["lines"]["defeat"],
+        built_in.form(3).lines.defeat.as_str()
+    );
+    assert_eq!(boss["forms"][1]["fallback"], true);
 }
 
 #[tokio::test]
@@ -2169,6 +2226,8 @@ async fn with_mock_ai_the_boss_is_built_in_and_silent_and_any_level_gets_one() {
             .as_str()
             .is_some_and(|line| !line.is_empty())
     );
+    assert_eq!(metadata["boss"]["forms"].as_array().unwrap().len(), 2);
+    assert_eq!(boss["forms"][1]["voiced"], json!([]));
     let (status, _) = h
         .get(&format!("/api/levels/{}/boss-opening.mp3", h.hash))
         .await;
@@ -2229,8 +2288,19 @@ async fn raid_damage_is_what_the_server_replayed_once_per_paid_play() {
     let (status, fresh) = h.json("GET", "/api/raid/1", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fresh["round"], 1);
-    assert_eq!(fresh["maxHp"], solo * 4);
-    assert_eq!(fresh["hp"], solo * 4);
+    // Round 1 on chain is the level's second round: the second tier of the rush, the angry
+    // form, with half as many hit points again.
+    assert_eq!(
+        (fresh["tier"].as_u64(), fresh["tiers"].as_u64()),
+        (Some(2), Some(3))
+    );
+    assert_eq!(fresh["form"], 2);
+    assert_eq!(fresh["maxHp"], solo * 4 * 3 / 2);
+    assert_eq!(fresh["hp"], solo * 4 * 3 / 2);
+    assert!(
+        fresh.get("rush").is_none(),
+        "only the last tier sums up the rush"
+    );
     assert_eq!(fresh["players"], 0);
     assert_eq!(fresh["hash"], h.hash.as_str());
     assert_eq!(fresh["title"], "Test Level");
@@ -2300,6 +2370,162 @@ async fn raid_damage_is_what_the_server_replayed_once_per_paid_play() {
     );
 }
 
+/// The fight of `round` of level 1 on the test chain, as the raid keeps it.
+fn raid_key(round: u64) -> beatmint_server::raid::RaidKey {
+    beatmint_server::raid::RaidKey {
+        scope: format!("31337-{VAULT:#x}"),
+        level_id: 1,
+        round,
+    }
+}
+
+#[tokio::test]
+async fn boss_rush_the_same_run_scores_the_same_and_does_the_same_damage_at_every_tier() {
+    let mut h = Harness::with_flags(true, true, true);
+    let hash = B256::from(beatmap().hash());
+    // One paid play in each of four rounds of level 1: tiers 1, 2, 3 and 1 again. (On a real
+    // chain only the newest round is open; the score is not affected either way.)
+    let plays: HashMap<u64, PlayInfo> = (0..4)
+        .map(|round| {
+            (
+                20 + round,
+                PlayInfo {
+                    round,
+                    ..play(ALICE, hash)
+                },
+            )
+        })
+        .collect();
+    Arc::get_mut(&mut h.state).unwrap().chain = Some(Chain::Fixed(plays));
+    h.upload_level().await;
+    let solo = u64::from(beatmint_engine::boss::solo_hp(&beatmap()));
+    let log = human_log(&beatmap());
+    let mut scores = Vec::new();
+    for round in 0..4 {
+        let (status, body) = h.score(20 + round, ALICE, log.clone(), json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        scores.push((body["score"].clone(), body["summary"].clone()));
+    }
+    // The score and the judged run are the engine's, the same at every tier, and the input
+    // log that was signed for is the very one that was sent.
+    let events: Vec<beatmint_engine::InputEvent> =
+        serde_json::from_value(Value::Array(log.clone())).unwrap();
+    let expected = judge_log(&beatmap(), &events).unwrap();
+    for (score, summary) in &scores {
+        assert_eq!(score, &json!(expected.score));
+        assert_eq!(summary, &scores[0].1);
+    }
+    // The same damage at every tier; only the shared hit points grow: ×1, ×1.5, ×2, ×1.
+    let fights: Vec<(u64, usize, u64, u64)> = (0..4)
+        .map(|round| {
+            let s = h.state.raids.snapshot(&raid_key(round), solo);
+            (s.tier, s.form, s.max_hp, s.damage)
+        })
+        .collect();
+    let damage = damage_of(&log);
+    let party = solo * 4;
+    let capped = |max: u64| damage.min(max);
+    assert_eq!(
+        fights,
+        [
+            (1, 1, party, capped(party)),
+            (2, 2, party * 3 / 2, capped(party * 3 / 2)),
+            (3, 3, party * 2, capped(party * 2)),
+            (1, 1, party, capped(party)),
+        ]
+    );
+    // When the last form is fought, the host screen gets the damage of the whole rush.
+    let last = h.state.raids.snapshot(&raid_key(2), solo);
+    let rush = last.rush.unwrap();
+    assert_eq!(
+        (rush.len(), rush[0].damage, rush[0].plays),
+        (1, damage * 3, 3)
+    );
+    // The raid on screen is the newest round's: the first form again, with its boss.
+    let (_, view) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(
+        (
+            view["round"].as_u64(),
+            view["tier"].as_u64(),
+            view["form"].as_u64()
+        ),
+        (Some(3), Some(1), Some(1))
+    );
+    assert_eq!(view["boss"]["forms"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_level_stored_before_boss_rush_gets_the_built_in_later_forms() {
+    let h = Harness::with_flags(true, true, true);
+    h.upload_level().await;
+    // Its meta.json as it was written before there were forms: a boss of one form.
+    let path = h
+        .state
+        .config
+        .data_dir
+        .join("levels")
+        .join(&h.hash)
+        .join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let old = json!({ "name": "เจ้าบีตรุ่นเก่า", "personality": "ขี้แกล้ง", "lines": { "opening": "มาเลย ลองดูสิ", "half": "โอ๊ย เหลือครึ่งแล้ว", "victory": "ข้าชนะ ไว้มาใหม่", "defeat": "ยอมแล้ว เก่งมาก" }, "fallback": false, "voiced": [] });
+    meta["boss"] = old.clone();
+    std::fs::write(&path, serde_json::to_vec(&meta).unwrap()).unwrap();
+
+    let (status, view) = h.json("GET", "/api/raid/1", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        view["form"], 2,
+        "round 1 of the test chain fights the angry form"
+    );
+    assert_eq!(view["boss"]["name"], "เจ้าบีตรุ่นเก่า");
+    assert_eq!(view["boss"]["forms"][0]["name"], "เจ้าบีตรุ่นเก่า ร่างคลั่ง");
+    assert_eq!(view["boss"]["forms"][1]["name"], "เจ้าบีตรุ่นเก่า ร่างสุดท้าย");
+    let (_, metadata) = h
+        .json(
+            "GET",
+            &format!("/api/levels/{}/metadata.json", h.hash),
+            json!({}),
+        )
+        .await;
+    assert_eq!(metadata["boss"]["forms"], view["boss"]["forms"]);
+    // Its stored file is left as it was.
+    let stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["boss"], old);
+    // A later form with no recording is simply not voiced.
+    let (status, _) = h
+        .get(&format!("/api/levels/{}/boss2-opening.mp3", h.hash))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn closing_a_round_from_the_host_screen_needs_the_passcode_and_a_key_to_send_it_with() {
+    let h = Harness::with_flags(true, true, true);
+    let close = |passcode: Option<&str>| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/host/close-round")
+            .header("content-type", "application/json");
+        if let Some(passcode) = passcode {
+            request = request.header("x-host-passcode", passcode);
+        }
+        request
+            .body(Body::from(json!({ "levelId": 1 }).to_string()))
+            .unwrap()
+    };
+    let (status, _) = h.send(close(None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = h.send(close(Some("not-it"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The right passcode, but this server has no key of its own to send the transaction.
+    let (status, body) = h.send(close(Some(HOST_PASSCODE))).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("host_close_off"))
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fifty_players_at_once_add_up_exactly_and_the_stream_reports_it() {
     const PLAYERS: u64 = 50;
@@ -2315,7 +2541,7 @@ async fn fifty_players_at_once_add_up_exactly_and_the_stream_reports_it() {
         let state = Arc::get_mut(&mut h.state).unwrap();
         state.chain = Some(Chain::Fixed(plays));
         // Enough hit points that nothing is cut off at zero: every point must be counted.
-        state.raids = beatmint_server::raid::Raids::new(1000, None);
+        state.raids = beatmint_server::raid::Raids::new(1000, 1, None);
     }
     h.upload_level().await;
     let h = Arc::new(h);

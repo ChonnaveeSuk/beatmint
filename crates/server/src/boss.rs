@@ -1,6 +1,11 @@
 //! A level's boss: a name, a one-line personality and four spoken lines. Written once when
 //! the level's song is made (by Claude, or from the built-in templates when Claude cannot
 //! be used) and kept with the level, so every player of a level meets the same boss.
+//!
+//! Boss Rush: the boss has three forms that tell one story: its first form, the angry form it
+//! comes back in after it is beaten, and its last. Each form has a name, a personality and
+//! four lines of its own. Which form a raid fights follows the level's round on chain (see
+//! [`form_of`]); a level made before there were forms gets the built-in later forms.
 
 use serde::{Deserialize, Serialize};
 
@@ -50,14 +55,60 @@ impl Line {
         Line::ALL.into_iter().find(|line| line.slug() == slug)
     }
 
-    /// `boss-opening.mp3` and so on: the name the voice is stored and served under.
+    /// `boss-opening.mp3` and so on: the name the first form's voice is stored and served under.
     pub fn file(self) -> String {
-        format!("boss-{}.mp3", self.slug())
+        voice_file(1, self)
     }
 
     pub fn from_file(file: &str) -> Option<Line> {
-        Line::from_slug(file.strip_prefix("boss-")?.strip_suffix(".mp3")?)
+        match parse_voice_file(file)? {
+            (1, line) => Some(line),
+            _ => None,
+        }
     }
+}
+
+/// How many forms a boss has: the first, the angry one and the last.
+pub const FORMS: usize = 3;
+
+/// The file a form's line is stored and served under: `boss-opening.mp3` for the first form
+/// (as it always was), `boss2-opening.mp3` and `boss3-opening.mp3` for the later ones.
+pub fn voice_file(form: usize, line: Line) -> String {
+    match form {
+        1 => format!("boss-{}.mp3", line.slug()),
+        form => format!("boss{form}-{}.mp3", line.slug()),
+    }
+}
+
+/// The form and line a voice file is for; None for any other name.
+pub fn parse_voice_file(file: &str) -> Option<(usize, Line)> {
+    let rest = file.strip_prefix("boss")?.strip_suffix(".mp3")?;
+    let (form, slug) = rest.split_once('-')?;
+    let form = match form {
+        "" => 1,
+        "2" => 2,
+        "3" => 3,
+        _ => return None,
+    };
+    Some((form, Line::from_slug(slug)?))
+}
+
+/// The form a raid fights at `tier` (1 to `tiers`) of a rush of `tiers` (BOSS_TIERS, 1 to 3).
+/// The last tier is always the last form; with three tiers the angry form comes between.
+pub fn form_of(tier: u64, tiers: u64) -> usize {
+    match (tiers, tier) {
+        (_, 1) => 1,
+        (2, _) => 3,
+        (_, 2) => 2,
+        _ => 3,
+    }
+}
+
+/// The forms a rush of `tiers` uses, in order.
+pub fn forms_in_rush(tiers: u64) -> Vec<usize> {
+    (1..=tiers.clamp(1, FORMS as u64))
+        .map(|tier| form_of(tier, tiers))
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -80,6 +131,11 @@ pub struct Boss {
     /// The lines that have a recorded voice.
     #[serde(default)]
     pub voiced: Vec<Line>,
+    /// Its later forms, in order: the angry form it comes back in, then its last. Each is a
+    /// boss with no forms of its own. Empty for a boss made before Boss Rush;
+    /// [`Boss::with_forms`] gives such a boss the built-in ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<Boss>,
 }
 
 impl Boss {
@@ -91,7 +147,95 @@ impl Boss {
             Line::Defeat => &self.lines.defeat,
         }
     }
+
+    /// Form 1 is the boss itself, 2 and 3 its later forms. A form it does not have is the
+    /// boss itself, so a fight always has someone to face.
+    pub fn form(&self, form: usize) -> &Boss {
+        match form {
+            2 | 3 => self.forms.get(form - 2).unwrap_or(self),
+            _ => self,
+        }
+    }
+
+    pub fn form_mut(&mut self, form: usize) -> Option<&mut Boss> {
+        match form {
+            1 => Some(self),
+            2 | 3 => self.forms.get_mut(form - 2),
+            _ => None,
+        }
+    }
+
+    /// The same boss with both later forms: the ones it has, and the built-in ones for any
+    /// it lacks (a level made before Boss Rush, a form the language model got wrong).
+    pub fn with_forms(mut self) -> Boss {
+        let built_in = built_in_forms(&self);
+        for form in built_in.into_iter().skip(self.forms.len()) {
+            self.forms.push(form);
+        }
+        self.forms.truncate(FORMS - 1);
+        self
+    }
 }
+
+/// The built-in later forms, made from the first: its name with the form added when that
+/// fits, and lines that suit any music.
+pub fn built_in_forms(first: &Boss) -> Vec<Boss> {
+    LATER_FORMS
+        .iter()
+        .map(|later| {
+            let named = format!("{} {}", first.name, later.suffix);
+            let [opening, half, victory, defeat] = later.lines;
+            Boss {
+                name: if fits(&named, &NAME_CHARS) {
+                    named
+                } else {
+                    first.name.clone()
+                },
+                personality: later.personality.to_string(),
+                lines: Lines {
+                    opening: opening.to_string(),
+                    half: half.to_string(),
+                    victory: victory.to_string(),
+                    defeat: defeat.to_string(),
+                },
+                fallback: true,
+                voiced: Vec::new(),
+                forms: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+struct LaterForm {
+    suffix: &'static str,
+    personality: &'static str,
+    lines: [&'static str; 4],
+}
+
+/// The angry form and the last form of any built-in boss, and of a boss whose own later
+/// forms could not be used.
+const LATER_FORMS: [LaterForm; 2] = [
+    LaterForm {
+        suffix: "ร่างคลั่ง",
+        personality: "กลับมาในร่างที่ใหญ่และโกรธกว่าเดิม ไม่ยอมแพ้ซ้ำสอง",
+        lines: [
+            "ข้ากลับมาแล้ว คราวนี้โกรธจริง นิ้วใครช้าเตรียมตัวไว้เลย",
+            "ไม่จริงน่า ร่างนี้ก็ยังโดนตีจนเหลือครึ่งเดียวอีกแล้ว",
+            "เห็นไหม ร่างคลั่งของข้าแรงเกินไป ไปซ้อมแล้วกลับมาใหม่นะ",
+            "แพ้อีกแล้วเหรอ เก่งจริง ๆ แต่ข้ายังเหลือร่างสุดท้ายนะ",
+        ],
+    },
+    LaterForm {
+        suffix: "ร่างสุดท้าย",
+        personality: "ร่างสุดท้ายที่สวมมงกุฎ ทุ่มพลังทั้งหมดที่มีเพื่อชนะ",
+        lines: [
+            "นี่คือร่างสุดท้ายของข้า มาดูกันว่าคอมโบพวกเจ้าจะยาวแค่ไหน",
+            "มงกุฎข้าเริ่มเอียงแล้ว พวกเจ้ามาไกลกว่าที่ข้าคิดเยอะเลย",
+            "มงกุฎยังอยู่บนหัวข้า รอบหน้าลองมาใหม่ได้เสมอนะ",
+            "ยอมแล้วจริง ๆ ทั้งห้องชนะครบทุกร่าง เก่งที่สุดเลย",
+        ],
+    },
+];
 
 /// Words a boss never says. A model's boss that has one is dropped for a built-in boss.
 const RUDE: [&str; 12] = [
@@ -141,6 +285,7 @@ pub fn checked(
         },
         fallback: false,
         voiced: Vec::new(),
+        forms: Vec::new(),
     };
     let length = crate::ai::letters(&boss.name);
     if !fits(&boss.name, &NAME_CHARS) {
@@ -366,8 +511,8 @@ fn pick(text: &str) -> usize {
     }) as usize
 }
 
-/// The built-in boss for a level, chosen by the kind of music its prompt or title names.
-/// The same text always gets the same boss.
+/// The built-in boss for a level, chosen by the kind of music its prompt or title names,
+/// with the built-in later forms. The same text always gets the same boss.
 pub fn fallback(prompt: &str, title: &str) -> Boss {
     let text = format!("{prompt} {title}").to_lowercase();
     let template = TEMPLATES
@@ -386,7 +531,9 @@ pub fn fallback(prompt: &str, title: &str) -> Boss {
         },
         fallback: true,
         voiced: Vec::new(),
+        forms: Vec::new(),
     }
+    .with_forms()
 }
 
 #[cfg(test)]
@@ -466,5 +613,106 @@ mod tests {
         for name in ["boss-.mp3", "boss-opening", "opening.mp3", "boss-../x.mp3"] {
             assert_eq!(Line::from_file(name), None, "{name}");
         }
+        // The later forms have files of their own; the first form's names are unchanged.
+        for form in 1..=FORMS {
+            for line in Line::ALL {
+                assert_eq!(
+                    parse_voice_file(&voice_file(form, line)),
+                    Some((form, line))
+                );
+            }
+        }
+        assert_eq!(voice_file(3, Line::Defeat), "boss3-defeat.mp3");
+        assert_eq!(
+            Line::from_file("boss2-opening.mp3"),
+            None,
+            "not the first form"
+        );
+        for name in [
+            "boss1-opening.mp3",
+            "boss4-opening.mp3",
+            "boss02-opening.mp3",
+            "boss2-.mp3",
+            "boss2opening.mp3",
+            "boss2-../x.mp3",
+        ] {
+            assert_eq!(parse_voice_file(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_forms_follow_the_tiers_and_the_last_tier_is_always_the_last_form() {
+        let three: Vec<usize> = (1..=3).map(|tier| form_of(tier, 3)).collect();
+        assert_eq!(three, [1, 2, 3]);
+        assert_eq!([form_of(1, 2), form_of(2, 2)], [1, 3]);
+        assert_eq!(form_of(1, 1), 1);
+        assert_eq!(forms_in_rush(3), [1, 2, 3]);
+        assert_eq!(forms_in_rush(2), [1, 3]);
+        assert_eq!(forms_in_rush(1), [1]);
+    }
+
+    #[test]
+    fn every_built_in_later_form_passes_the_checks_and_keeps_the_first_forms_name() {
+        for template in &TEMPLATES {
+            for name in template.names {
+                let first = fallback("", name);
+                let first = Boss {
+                    name: name.to_string(),
+                    ..first
+                };
+                for later in built_in_forms(&first) {
+                    let checked = checked(
+                        &later.name,
+                        &later.personality,
+                        &later.lines.opening,
+                        &later.lines.half,
+                        &later.lines.victory,
+                        &later.lines.defeat,
+                    )
+                    .unwrap_or_else(|e| panic!("{}: {e}", later.name));
+                    assert!(checked.name.starts_with(name), "{}", checked.name);
+                    assert!(later.fallback && later.forms.is_empty());
+                    for line in Line::ALL {
+                        assert!(!later.line(line).chars().any(|c| c.is_ascii_digit()));
+                    }
+                }
+            }
+        }
+        // A name too long to take the form's word keeps the name alone.
+        let line = "ลองดูสิว่าจะตามทันไหม";
+        let long = checked(&"ก".repeat(26), "ขี้แกล้ง", line, line, line, line).unwrap();
+        assert!(
+            built_in_forms(&long)
+                .iter()
+                .all(|form| form.name == long.name)
+        );
+    }
+
+    #[test]
+    fn a_boss_from_before_boss_rush_reads_and_gets_the_built_in_forms() {
+        // meta.json of a level stored before there were forms.
+        let old = r#"{"name":"เจ้าบีต","personality":"ขี้แกล้ง","lines":{"opening":"มาเลย ลองดู","half":"โอ๊ย ครึ่งแล้ว","victory":"ข้าชนะ ไว้มาใหม่","defeat":"ยอมแล้ว เก่งมาก"},"fallback":false,"voiced":["opening"]}"#;
+        let boss: Boss = serde_json::from_str(old).unwrap();
+        assert!(boss.forms.is_empty());
+        assert_eq!(boss.form(2), &boss, "a missing form is the boss itself");
+        let full = boss.clone().with_forms();
+        assert_eq!(full.forms.len(), 2);
+        assert_eq!(
+            full.form(1).voiced,
+            [Line::Opening],
+            "the first form is kept as it was"
+        );
+        assert_eq!(full.form(2).name, "เจ้าบีต ร่างคลั่ง");
+        assert_eq!(full.form(3).name, "เจ้าบีต ร่างสุดท้าย");
+        assert!(full.form(3).voiced.is_empty());
+        // A boss without forms is written exactly as before.
+        assert!(!serde_json::to_string(&boss).unwrap().contains("forms"));
+        // A boss with forms of its own keeps them.
+        let mut own = full.clone();
+        own.forms[0].name = "ของจริง".into();
+        own.forms.truncate(1);
+        let filled = own.with_forms();
+        assert_eq!(filled.form(2).name, "ของจริง");
+        assert_eq!(filled.form(3).name, "เจ้าบีต ร่างสุดท้าย");
     }
 }

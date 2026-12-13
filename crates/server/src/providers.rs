@@ -207,7 +207,15 @@ personal. No rude or vulgar words, nothing frightening, nothing violent beyond c
 bluster. It is an original character: do not use or imitate the name or likeness of any \
 existing character, artist, band or brand, even if the player named one.
 
-Return, all in Thai:
+The boss has three forms that tell one short story, fought one after another: the room \
+beats its first form, it comes back as an angry form, bigger and fiercer, and then it fights \
+with everything it has left in its final form. Each later form is the same creature: its \
+name may build on the first form's name (a word for the new form added to it), its \
+personality says how it has changed, and its opening line shows that it is back. The angry \
+form's defeat line may warn that one more form is coming; the final form's defeat line \
+praises the whole room for beating every form. Still playful and never mean, in every form.
+
+Return, all in Thai, for the first form:
 - name: the boss's name, one to three words, no quotation marks.
 - personality: one short sentence describing its character, at most about ten words.
 - opening: what it says as the fight starts, a challenge.
@@ -215,6 +223,9 @@ Return, all in Thai:
 - victory: what it says when the song ends and it still stands: it gloats kindly and \
 invites another try.
 - defeat: what it says when it is beaten: a good loser who praises the players.
+And the same six things, under the same rules, for each later form:
+- angry_form: the second form, the one it comes back in after its first defeat.
+- final_form: its last form.
 
 Each of the four lines is one line of spoken Thai, at most about fifteen words (no more \
 than five seconds when said aloud), in everyday \
@@ -539,14 +550,23 @@ struct PlanReply {
     difficulty: Difficulty,
 }
 
+/// One form of a boss as a model writes it.
 #[derive(Deserialize)]
-struct BossReply {
+struct FormReply {
     name: String,
     personality: String,
     opening: String,
     half: String,
     victory: String,
     defeat: String,
+}
+
+#[derive(Deserialize)]
+struct BossReply {
+    #[serde(flatten)]
+    first: FormReply,
+    angry_form: FormReply,
+    final_form: FormReply,
 }
 
 #[derive(Deserialize)]
@@ -569,7 +589,8 @@ fn plan_schema() -> Value {
     })
 }
 
-fn boss_schema() -> Value {
+/// One form of a boss: a name, a personality and its four lines.
+fn form_schema() -> Value {
     let line = json!({ "type": "string" });
     json!({
         "type": "object",
@@ -580,6 +601,20 @@ fn boss_schema() -> Value {
         "required": ["name", "personality", "opening", "half", "victory", "defeat"],
         "additionalProperties": false
     })
+}
+
+/// The boss: its first form, with its two later forms beside the first form's fields.
+fn boss_schema() -> Value {
+    let mut schema = form_schema();
+    schema["properties"]["angry_form"] = form_schema();
+    schema["properties"]["final_form"] = form_schema();
+    for later in ["angry_form", "final_form"] {
+        schema["required"]
+            .as_array_mut()
+            .expect("an array")
+            .push(json!(later));
+    }
+    schema
 }
 
 fn level_schema() -> Value {
@@ -628,7 +663,8 @@ fn read_plan(prompt: &str, plan: PlanReply) -> Result<(SongPlan, Option<String>)
     Ok((plan, title_fault))
 }
 
-fn read_boss(reply: BossReply) -> Result<Boss, String> {
+/// One form, under the rules every boss keeps: the lengths, the words, no numbers.
+fn read_form(reply: &FormReply) -> Result<Boss, String> {
     let boss = crate::boss::checked(
         &reply.name,
         &reply.personality,
@@ -645,6 +681,28 @@ fn read_boss(reply: BossReply) -> Result<Boss, String> {
         return Err("a line of the boss has a number".to_string());
     }
     Ok(boss)
+}
+
+/// The boss and its later forms, and what had to be replaced. A first form that breaks a
+/// rule is an error (the caller then uses the built-in boss, forms and all); a later form
+/// that breaks one is replaced by the built-in form, and the rest of the boss is kept.
+fn read_boss(reply: BossReply) -> Result<(Boss, Option<String>), String> {
+    let mut boss = read_form(&reply.first)?;
+    let built_in = crate::boss::built_in_forms(&boss);
+    let mut replaced = Vec::new();
+    for ((which, form), instead) in [("angry", &reply.angry_form), ("final", &reply.final_form)]
+        .into_iter()
+        .zip(built_in)
+    {
+        match read_form(form) {
+            Ok(form) => boss.forms.push(form),
+            Err(e) => {
+                replaced.push(format!("the built-in {which} form is used: {e}"));
+                boss.forms.push(instead);
+            }
+        }
+    }
+    Ok((boss, (!replaced.is_empty()).then(|| replaced.join(" · "))))
 }
 
 impl Providers {
@@ -1254,7 +1312,7 @@ impl Providers {
         let read = |text: &str| {
             let reply: BossReply =
                 serde_json::from_str(text).map_err(|e| format!("the reply is not a boss: {e}"))?;
-            read_boss(reply).map(|boss| (boss, None))
+            read_boss(reply)
         };
         let model = &self.claude_model;
         let schema = boss_schema();
@@ -1476,11 +1534,13 @@ fn read_level(prompt: &str, text: &str) -> Result<(LevelIdea, Option<String>), S
     let reply: LevelReply =
         serde_json::from_str(text).map_err(|e| format!("the reply is not a level: {e}"))?;
     let (plan, title_fault) = read_plan(prompt, reply.plan)?;
-    let boss = read_boss(reply.boss);
-    let boss_fault = boss
-        .as_ref()
-        .err()
-        .map(|e| format!("the built-in boss is used: {e}"));
+    let (boss, boss_fault) = match read_boss(reply.boss) {
+        Ok((boss, forms_replaced)) => (Ok(boss), forms_replaced),
+        Err(e) => (
+            Err(e.clone()),
+            Some(format!("the built-in boss is used: {e}")),
+        ),
+    };
     let replaced: Vec<String> = title_fault.into_iter().chain(boss_fault).collect();
     let replaced = (!replaced.is_empty()).then(|| replaced.join(" · "));
     Ok((LevelIdea { plan, boss }, replaced))
@@ -1508,6 +1568,17 @@ mod tests {
     use axum::routing::post;
     use axum::{Json, Router};
     use std::collections::HashMap;
+
+    /// A model's boss with its two later forms, each named after the first.
+    fn with_forms(mut boss: Value) -> Value {
+        let name = boss["name"].as_str().unwrap_or_default().trim().to_string();
+        let line = "ข้ากลับมาแล้วในร่างใหม่ ลองดูอีกทีสิ";
+        for (key, word) in [("angry_form", "ร่างโกรธ"), ("final_form", "ร่างสุดท้าย")]
+        {
+            boss[key] = json!({ "name": format!("{name} {word}"), "personality": "โกรธกว่าเดิม", "opening": line, "half": line, "victory": line, "defeat": line });
+        }
+        boss
+    }
 
     /// A stand-in for both services on a local port. It answers only requests shaped the
     /// way the documentation asks, so a drift in our requests fails here.
@@ -1571,7 +1642,9 @@ mod tests {
         });
         let line = "ลองดูสิว่านิ้วจะตามทันไหม";
         let mut finish = "stop";
-        let boss = json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line });
+        let boss = with_forms(
+            json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line }),
+        );
         let content = if system.contains("===== Part `boss` =====") {
             if user.contains("no boss part") {
                 json!({ "plan": plan }).to_string()
@@ -1579,6 +1652,15 @@ mod tests {
                 let mut counting = boss.clone();
                 counting["half"] = json!("เหลือ 50 แล้วนะเนี่ย");
                 json!({ "plan": plan, "boss": counting }).to_string()
+            } else if user.contains("angry form breaks") {
+                let mut broken = boss.clone();
+                broken["angry_form"]["defeat"] = json!("แพ้ 3 รอบแล้วนะ");
+                json!({ "plan": plan, "boss": broken }).to_string()
+            } else if user.contains("no later forms") {
+                let mut first = boss.clone();
+                first.as_object_mut().unwrap().remove("angry_form");
+                first.as_object_mut().unwrap().remove("final_form");
+                json!({ "plan": plan, "boss": first }).to_string()
             } else {
                 json!({ "plan": plan, "boss": boss }).to_string()
             }
@@ -1673,7 +1755,7 @@ mod tests {
                 let line = "ลองดูสิว่านิ้วจะตามทันไหม";
                 let text = json!({
                     "plan": { "music_prompt": "Instrumental luk thung, 128 BPM", "title": "จาก Claude", "bpm": 128, "difficulty": "normal" },
-                    "boss": { "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": line }
+                    "boss": with_forms(json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": line }))
                 });
                 return (
                     StatusCode::OK,
@@ -1684,13 +1766,13 @@ mod tests {
             }
             if body["output_config"]["format"]["schema"]["properties"]["opening"].is_object() {
                 let line = "ลองดูสิว่านิ้วจะตามทันไหม";
-                let text = if prompt.contains("rude boss") {
+                let text = with_forms(if prompt.contains("rude boss") {
                     json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": "ไอ้เหี้ยนี่เก่งจัง" })
                 } else if prompt.contains("counting boss") {
                     json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": "เหลือ 50 แล้วนะเนี่ย", "victory": line, "defeat": line })
                 } else {
                     json!({ "name": " ราชา\nลูกทุ่งนีออน ", "personality": "เจ้าถิ่นเวทีหมอลำที่ไม่ยอมแพ้ใคร", "opening": line, "half": "โอ๊ย เหลือครึ่งเดียวแล้ว", "victory": "รอบนี้ข้าชนะ มาใหม่นะ", "defeat": "ยอมแล้ว นิ้วไวจริง ๆ" })
-                };
+                });
                 return (
                     StatusCode::OK,
                     Json(
@@ -2052,6 +2134,31 @@ mod tests {
         );
         assert_eq!(level.value.plan.title, "จาก Claude");
         assert_eq!(level.value.boss.unwrap().name, "เจ้าบีต");
+        // Boss Rush: the same request brings the boss's two later forms, one story.
+        let level = providers.level_traced("synthwave").await.unwrap();
+        let boss = level.value.boss.unwrap();
+        let names: Vec<&str> = (1..=3).map(|form| boss.form(form).name.as_str()).collect();
+        assert_eq!(names, ["เจ้าซินธ์", "เจ้าซินธ์ ร่างโกรธ", "เจ้าซินธ์ ร่างสุดท้าย"]);
+        assert!(
+            boss.forms
+                .iter()
+                .all(|form| !form.fallback && form.forms.is_empty())
+        );
+        // A later form that breaks a rule is the built-in form; the rest of the boss stays.
+        let level = providers.level_traced("angry form breaks").await.unwrap();
+        assert_eq!(level.by, "Gemini");
+        let boss = level.value.boss.unwrap();
+        assert_eq!((boss.name.as_str(), boss.fallback), ("เจ้าซินธ์", false));
+        assert_eq!(boss.form(2), &crate::boss::built_in_forms(&boss)[0]);
+        assert_eq!(boss.form(3).name, "เจ้าซินธ์ ร่างสุดท้าย");
+        // The later forms are asked for: a reply without them is not the JSON asked for.
+        let level = providers.level_traced("no later forms").await.unwrap();
+        assert_eq!(level.by, "Claude");
+        assert!(
+            level.skipped[0].contains("angry_form"),
+            "{:?}",
+            level.skipped
+        );
         // The timing run asks Gemini alone, with exactly the effort it is given.
         let before = providers.gemini_tuning();
         let timed = providers
@@ -2539,6 +2646,8 @@ mod tests {
         assert_eq!(boss.name, "ราชา ลูกทุ่งนีออน");
         assert_eq!(boss.lines.half, "โอ๊ย เหลือครึ่งเดียวแล้ว");
         assert!(!boss.fallback && boss.voiced.is_empty());
+        assert_eq!(boss.form(2).name, "ราชา ลูกทุ่งนีออน ร่างโกรธ");
+        assert_eq!(boss.form(3).name, "ราชา ลูกทุ่งนีออน ร่างสุดท้าย");
 
         let rude = providers.boss("rude boss", "x").await.unwrap_err();
         assert!(rude.contains("never says"), "{rude}");

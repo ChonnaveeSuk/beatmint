@@ -115,8 +115,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "levels stored for players: {} new an hour per address, until the levels take {} MB (PUBLIC_LEVELS_PER_HOUR, PUBLIC_LEVELS_MAX_MB); the host screen is not limited",
         config.public_levels_per_hour, config.public_levels_max_mb
     );
+    let tiers = beatmint_server::raid::tiers_from_env()?;
     if config.boss_mode {
         println!("boss mode is on (the default; BOSS_MODE=0 switches it off)");
+        println!(
+            "boss rush: {tiers} forms, one per round on chain, then the first again (BOSS_TIERS, 1 to 3)"
+        );
     } else {
         println!("boss mode is off (BOSS_MODE=0)");
     }
@@ -130,6 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         announcer: Default::default(),
         raids: beatmint_server::raid::Raids::new(
             beatmint_server::raid::party_size_from_env()?,
+            tiers,
             Some(config.data_dir.join("raids")),
         ),
         host,
