@@ -68,3 +68,43 @@ export function gradeHop(ageMs: number, full: boolean): number {
   if (!full || !(ageMs >= 0 && ageMs < 420)) return 0
   return 14 * Math.abs(Math.sin((Math.PI * ageMs) / 140)) * Math.exp(-ageMs / 110)
 }
+
+// ---- the beat (read from the beatmap, never written)
+
+/**
+ * Where `nowMs` falls in the song's beat grid (the beatmap's tempo and first beat): writes the
+ * ms since the last beat and that beat's number into `into`. False when the beatmap has no
+ * tempo; the caller then takes its beats from the notes.
+ */
+export function beatOnGrid(nowMs: number, bpmX100: number, offsetMs: number, into: Float64Array): boolean {
+  if (!(bpmX100 > 0)) return false
+  const period = 6_000_000 / bpmX100
+  const beat = Math.floor((nowMs - offsetMs) / period)
+  into[0] = nowMs - (offsetMs + beat * period)
+  into[1] = beat
+  return true
+}
+
+/** A beat's light: 1 on the beat, mostly gone 250 ms later. */
+export function beatPulse(sinceBeatMs: number): number {
+  return sinceBeatMs >= 0 ? Math.exp(-sinceBeatMs / 110) : 0
+}
+
+// ---- the combo
+
+/** From this many in a row the lanes' edges glow. */
+export const GLOW_COMBO = 20
+/** From this many in a row: FEVER!, until the next miss. */
+export const FEVER_COMBO = 50
+
+/** How bright the lanes' edges glow for a combo: nothing under 20, growing to full at 50. */
+export function comboGlow(combo: number): number {
+  if (combo < GLOW_COMBO) return 0
+  return Math.min(1, 0.45 + (0.55 * (combo - GLOW_COMBO)) / (FEVER_COMBO - GLOW_COMBO))
+}
+
+/** The FEVER! sign's scale `ageMs` after the fever started: in big, then at rest. */
+export function feverPop(ageMs: number): number {
+  if (!(ageMs >= 0)) return 1
+  return 1 + 0.8 * Math.exp(-ageMs / 90)
+}

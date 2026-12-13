@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js
 import type { BossSprite } from '../boss'
 import type { Beatmap } from '../engine'
 import { Effects } from './effects'
-import { GRADE_SIZE, RING_POOL, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 import { countdownDigit } from './sfx'
 
@@ -69,6 +69,26 @@ function ringTexture(): Texture {
   return Texture.from(canvas)
 }
 
+/** A soft bar of light, clear at both sides and bright in the middle; stretched and tinted. */
+function glowTexture(): Texture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 4
+  const context = canvas.getContext('2d')
+  if (context) {
+    const gradient = context.createLinearGradient(0, 0, 64, 0)
+    gradient.addColorStop(0, 'rgba(255,255,255,0)')
+    gradient.addColorStop(0.5, 'rgba(255,255,255,1)')
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+    context.fillStyle = gradient
+    context.fillRect(0, 0, 64, 4)
+  }
+  return Texture.from(canvas)
+}
+
+/** The colours a fever cycles through, one per beat: the lanes' own. */
+const FEVER_COLORS = LANE_COLORS
+
 /**
  * Draws the playfield. Everything that moves is positioned from the song time passed to
  * `render`, so the picture is always a pure function of the audio clock.
@@ -116,6 +136,17 @@ export class Stage {
   private readonly ringPoint = new Float32Array(2)
   private nextRing = 0
   private readonly gradeText: Text
+  // The combo: the lanes' edges glow from 20 in a row; from 50, FEVER! and a background that
+  // changes colour on every beat, until the next miss.
+  private readonly beat = new Float64Array(2)
+  private beatNote = 0
+  private readonly feverBg = new Sprite(Texture.WHITE)
+  /** The field's two outer edges and the three lines between its lanes. */
+  private readonly edgeGlows: Sprite[] = []
+  private readonly feverText: Text
+  private inFever = false
+  private feverAt = -1e9
+  private feverEndAt = -1e9
   private comboChangedAt = -1e9
   private shakeAt = -1e9
   private shakeSize = 0
@@ -165,6 +196,9 @@ export class Stage {
     this.judgeText = text(26, 0xffffff)
     this.gradeText = text(32, 0xffffff)
     this.gradeText.alpha = 0
+    this.feverText = text(30, 0xffffff)
+    this.feverText.text = 'FEVER!'
+    this.feverText.alpha = 0
     this.comboText = text(44, 0xffffff)
     this.comboLabel = text(12, 0xb9b0e6)
     this.scoreText = text(18, 0xffffff)
@@ -203,6 +237,15 @@ export class Stage {
       this.receptorFill.push(fill)
       this.receptorLine.push(line)
     }
+    this.feverBg.visible = false
+    const glow = glowTexture()
+    for (let edge = 0; edge <= 4; edge++) {
+      const sprite = new Sprite(glow)
+      sprite.anchor.set(0.5, 0)
+      sprite.blendMode = 'add'
+      sprite.visible = false
+      this.edgeGlows.push(sprite)
+    }
     const ring = ringTexture()
     for (let i = 0; i < RING_POOL; i++) {
       const sprite = new Sprite(ring)
@@ -212,8 +255,8 @@ export class Stage {
       this.rings.push(sprite)
     }
 
-    app.stage.addChild(this.spectrum, this.background, ...this.laneFlashes, ...this.receptors, this.notes, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
-    app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
+    app.stage.addChild(this.spectrum, this.feverBg, this.background, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
 
   /** Prefers WebGPU and falls back to WebGL when the browser has no usable adapter. */
@@ -359,6 +402,13 @@ export class Stage {
     }
     this.judgeText.style.fontSize = 26 * unit
     this.gradeText.style.fontSize = 32 * unit
+    this.feverText.style.fontSize = 30 * unit
+    this.feverBg.position.set(0, 0)
+    this.feverBg.setSize(width, height)
+    for (let edge = 0; edge <= 4; edge++) {
+      this.edgeGlows[edge].position.set(left + edge * laneWidth, 0)
+      this.edgeGlows[edge].setSize((edge === 0 || edge === 4 ? 44 : 18) * unit, height)
+    }
     this.milestoneText.style.fontSize = 22 * unit
     for (const own of [this.scoreText, this.comboText, this.comboLabel]) own.visible = !this.wide
     this.onLayout?.({ wide: this.wide, fieldLeft: left, fieldWidth: laneWidth * 4 })
@@ -374,6 +424,8 @@ export class Stage {
     this.judgeText.position.set(width / 2, hitY - Math.min(190, height * 0.3))
     this.gradeText.position.x = width / 2
     this.milestoneText.position.set(width / 2, height * 0.24 - 62)
+    // Above the grade word, clear of the combo and of the boss's rage warning (34 % down).
+    this.feverText.position.set(width / 2, hitY - Math.min(190 * unit, height * 0.3) - 74 * unit)
   }
 
   private yAt(noteMs: number, nowMs: number): number {
@@ -437,6 +489,8 @@ export class Stage {
         alpha: 1 - progress,
       })
     }
+    this.drawCombo(nowMs, combo)
+
     const ring = this.ringPoint
     for (let i = 0; i < RING_POOL; i++) {
       const sprite = this.rings[i]
@@ -514,6 +568,65 @@ export class Stage {
     const jump = 0.6 * Math.max(0, 1 - (nowMs - this.comboPopAt) / 260)
     this.comboText.scale.set(this.motion ? 1 + Math.max(nudge, jump) : 1)
     this.scoreText.text = String(score).padStart(7, '0')
+  }
+
+  /**
+   * The song's beat at `nowMs` into `this.beat` (ms since it, its number): from the beatmap's
+   * tempo grid, or, for a beatmap without one, from its notes. Read only.
+   */
+  private beatAt(nowMs: number): void {
+    const { bpmX100, offsetMs, notes } = this.beatmap
+    if (beatOnGrid(nowMs, bpmX100, offsetMs, this.beat)) return
+    if (this.beatNote > 0 && notes[this.beatNote].tMs > nowMs) this.beatNote = 0
+    while (this.beatNote + 1 < notes.length && notes[this.beatNote + 1].tMs <= nowMs) this.beatNote++
+    this.beat[0] = notes.length ? nowMs - notes[this.beatNote].tMs : -1
+    this.beat[1] = this.beatNote
+  }
+
+  /**
+   * The lanes' edges glow from 20 in a row, brighter on each beat; from 50, FEVER! and the
+   * background takes a new colour on every beat, until a miss ends the combo. Full effects only.
+   */
+  private drawCombo(nowMs: number, combo: number): void {
+    const on = this.motion
+    const fever = on && combo >= FEVER_COMBO
+    if (fever && !this.inFever) this.feverAt = nowMs
+    if (!fever && this.inFever) this.feverEndAt = nowMs
+    this.inFever = fever
+    const glow = on ? comboGlow(combo) : 0
+    const sinceEnd = nowMs - this.feverEndAt
+    const fading = on && sinceEnd >= 0 && sinceEnd < 200
+    if (glow <= 0 && !fever && !fading) {
+      for (let edge = 0; edge <= 4; edge++) this.edgeGlows[edge].visible = false
+      this.feverBg.visible = false
+      this.feverText.alpha = 0
+      return
+    }
+    this.beatAt(nowMs)
+    const pulse = beatPulse(this.beat[0])
+    const color = FEVER_COLORS[((this.beat[1] % 4) + 4) % 4]
+    for (let edge = 0; edge <= 4; edge++) {
+      const sprite = this.edgeGlows[edge]
+      sprite.visible = glow > 0
+      sprite.alpha = glow * (edge === 0 || edge === 4 ? 0.6 : 0.28) * (0.65 + 0.35 * pulse)
+      sprite.tint = fever ? color : 0x9ffcff
+    }
+    this.feverBg.visible = fever
+    this.feverBg.tint = color
+    this.feverBg.alpha = 0.07 + 0.09 * pulse
+    const sign = this.feverText
+    sign.tint = color
+    if (fever) {
+      sign.alpha = 1
+      sign.scale.set(feverPop(nowMs - this.feverAt) * (1 + 0.08 * pulse))
+    } else {
+      sign.alpha = fading ? 1 - sinceEnd / 200 : 0
+    }
+  }
+
+  /** What the extra effects are showing now; for the end-to-end test. */
+  flair(): { fever: boolean; glow: number } {
+    return { fever: this.inFever, glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0 }
   }
 
   /**

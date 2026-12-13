@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GRADE_SIZE, LANE_FLASH_MS, RING_MS, SQUASH_MS, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_FLASH_MS, RING_MS, SQUASH_MS, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
 
 describe('a hit', () => {
   it('squashes the receptor, springs it back past rest, and leaves it at rest', () => {
@@ -49,5 +49,37 @@ describe('a hit', () => {
     expect(gradeHop(70, true)).toBeGreaterThan(5)
     expect(gradeHop(70, false)).toBe(0)
     expect(gradeHop(500, true)).toBe(0)
+  })
+})
+
+describe('the beat', () => {
+  it('reads the beatmap grid: time since the last beat and its number', () => {
+    const at = new Float64Array(2)
+    // 120 BPM, first beat at 100 ms: a beat every 500 ms.
+    expect(beatOnGrid(1350, 12000, 100, at)).toBe(true)
+    expect(at[0]).toBeCloseTo(250)
+    expect(at[1]).toBe(2)
+    expect(beatOnGrid(1350, 0, 100, at)).toBe(false)
+  })
+
+  it('lights on the beat and fades before the next', () => {
+    expect(beatPulse(0)).toBe(1)
+    expect(beatPulse(250)).toBeLessThan(0.15)
+    expect(beatPulse(-1)).toBe(0)
+  })
+})
+
+describe('the combo', () => {
+  it('lights the lane edges from 20 in a row, fully by 50', () => {
+    expect(comboGlow(19)).toBe(0)
+    expect(comboGlow(GLOW_COMBO)).toBeGreaterThan(0.4)
+    expect(comboGlow(35)).toBeLessThan(1)
+    expect(comboGlow(FEVER_COMBO)).toBe(1)
+    expect(comboGlow(400)).toBe(1)
+  })
+
+  it('brings FEVER! in big and settles it', () => {
+    expect(feverPop(0)).toBeCloseTo(1.8)
+    expect(feverPop(600)).toBeCloseTo(1, 2)
   })
 })

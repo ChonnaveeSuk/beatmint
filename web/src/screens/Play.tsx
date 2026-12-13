@@ -530,6 +530,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             sfxOn: sfx.isEnabled,
             motion,
             live: stage.liveEffects(songNow(performance.now())),
+            flair: stage.flair(),
             score: judge.score,
             summary: JSON.parse(judge.summary()) as Summary,
             log: inputLog,
