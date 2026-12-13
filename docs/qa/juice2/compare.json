@@ -1,0 +1,2045 @@
+{
+  "measuredAt": "2026-12-13T21:30:33.008Z",
+  "browser": "159.0.8154.6",
+  "cpuThrottling": 4,
+  "viewport": "390x844 @2x, touch",
+  "before": "http://localhost:5194",
+  "after": "http://localhost:5195",
+  "main": "http://localhost:5193",
+  "frames": [
+    {
+      "label": "before",
+      "round": 1,
+      "fps": 11.5,
+      "frameInterval": {
+        "count": 360,
+        "meanMs": 87.08,
+        "p50Ms": 83.3,
+        "p95Ms": 116.7,
+        "p99Ms": 150,
+        "maxMs": 166.6
+      },
+      "framesOver33Ms": 360,
+      "framesOver50Ms": 360,
+      "gameCodePerFrame": {
+        "count": 378,
+        "meanMs": 1.16,
+        "p50Ms": 1.1,
+        "p95Ms": 2.3,
+        "p99Ms": 3.4,
+        "maxMs": 5.3
+      },
+      "feverSeconds": 0,
+      "maxCombo": 56
+    },
+    {
+      "label": "after เต็ม",
+      "round": 1,
+      "fps": 9.3,
+      "frameInterval": {
+        "count": 291,
+        "meanMs": 107.78,
+        "p50Ms": 100,
+        "p95Ms": 166.6,
+        "p99Ms": 183.4,
+        "maxMs": 233.3
+      },
+      "framesOver33Ms": 291,
+      "framesOver50Ms": 291,
+      "gameCodePerFrame": {
+        "count": 310,
+        "meanMs": 1.63,
+        "p50Ms": 1.4,
+        "p95Ms": 3.2,
+        "p99Ms": 4.6,
+        "maxMs": 12.3
+      },
+      "feverSeconds": 1.6,
+      "maxCombo": 56
+    },
+    {
+      "label": "after น้อย",
+      "round": 1,
+      "fps": 10.5,
+      "frameInterval": {
+        "count": 330,
+        "meanMs": 95,
+        "p50Ms": 99.9,
+        "p95Ms": 116.8,
+        "p99Ms": 149.9,
+        "maxMs": 150
+      },
+      "framesOver33Ms": 330,
+      "framesOver50Ms": 330,
+      "gameCodePerFrame": {
+        "count": 351,
+        "meanMs": 1.41,
+        "p50Ms": 1.3,
+        "p95Ms": 2.5,
+        "p99Ms": 3.9,
+        "maxMs": 7.2
+      },
+      "feverSeconds": 0,
+      "maxCombo": 56
+    },
+    {
+      "label": "before",
+      "round": 2,
+      "fps": 11.1,
+      "frameInterval": {
+        "count": 349,
+        "meanMs": 89.92,
+        "p50Ms": 83.4,
+        "p95Ms": 116.7,
+        "p99Ms": 150,
+        "maxMs": 183.3
+      },
+      "framesOver33Ms": 349,
+      "framesOver50Ms": 349,
+      "gameCodePerFrame": {
+        "count": 375,
+        "meanMs": 1.25,
+        "p50Ms": 1.1,
+        "p95Ms": 2.5,
+        "p99Ms": 4.1,
+        "maxMs": 7
+      },
+      "feverSeconds": 0,
+      "maxCombo": 56
+    },
+    {
+      "label": "after เต็ม",
+      "round": 2,
+      "fps": 9.4,
+      "frameInterval": {
+        "count": 294,
+        "meanMs": 106.8,
+        "p50Ms": 100,
+        "p95Ms": 150,
+        "p99Ms": 166.7,
+        "maxMs": 183.3
+      },
+      "framesOver33Ms": 294,
+      "framesOver50Ms": 294,
+      "gameCodePerFrame": {
+        "count": 310,
+        "meanMs": 1.69,
+        "p50Ms": 1.4,
+        "p95Ms": 3.8,
+        "p99Ms": 5.5,
+        "maxMs": 10.3
+      },
+      "feverSeconds": 1.6,
+      "maxCombo": 56
+    },
+    {
+      "label": "after น้อย",
+      "round": 2,
+      "fps": 10.5,
+      "frameInterval": {
+        "count": 329,
+        "meanMs": 95.34,
+        "p50Ms": 99.9,
+        "p95Ms": 116.7,
+        "p99Ms": 133.4,
+        "maxMs": 150
+      },
+      "framesOver33Ms": 329,
+      "framesOver50Ms": 329,
+      "gameCodePerFrame": {
+        "count": 346,
+        "meanMs": 1.33,
+        "p50Ms": 1.2,
+        "p95Ms": 2.5,
+        "p99Ms": 4.1,
+        "maxMs": 6.6
+      },
+      "feverSeconds": 0,
+      "maxCombo": 56
+    },
+    {
+      "label": "before",
+      "round": 3,
+      "fps": 11.2,
+      "frameInterval": {
+        "count": 351,
+        "meanMs": 89.6,
+        "p50Ms": 83.4,
+        "p95Ms": 116.7,
+        "p99Ms": 133.4,
+        "maxMs": 150.1
+      },
+      "framesOver33Ms": 351,
+      "framesOver50Ms": 350,
+      "gameCodePerFrame": {
+        "count": 378,
+        "meanMs": 1.21,
+        "p50Ms": 1.1,
+        "p95Ms": 2.4,
+        "p99Ms": 3.5,
+        "maxMs": 17.3
+      },
+      "feverSeconds": 0,
+      "maxCombo": 56
+    },
+    {
+      "label": "after เต็ม",
+      "round": 3,
+      "fps": 9.8,
+      "frameInterval": {
+        "count": 307,
+        "meanMs": 101.79,
+        "p50Ms": 100,
+        "p95Ms": 133.3,
+        "p99Ms": 150,
+        "maxMs": 166.7
+      },
+      "framesOver33Ms": 307,
+      "framesOver50Ms": 307,
+      "gameCodePerFrame": {
+        "count": 325,
+        "meanMs": 1.63,
+        "p50Ms": 1.4,
+        "p95Ms": 3.1,
+        "p99Ms": 4.3,
+        "maxMs": 7.7
+      },
+      "feverSeconds": 1.8,
+      "maxCombo": 56
+    },
+    {
+      "label": "after น้อย",
+      "round": 3,
+      "fps": 10.9,
+      "frameInterval": {
+        "count": 340,
+        "meanMs": 91.96,
+        "p50Ms": 99.9,
+        "p95Ms": 116.6,
+        "p99Ms": 116.7,
+        "maxMs": 116.7
+      },
+      "framesOver33Ms": 340,
+      "framesOver50Ms": 340,
+      "gameCodePerFrame": {
+        "count": 361,
+        "meanMs": 1.38,
+        "p50Ms": 1.2,
+        "p95Ms": 2.5,
+        "p99Ms": 4.4,
+        "maxMs": 19.9
+      },
+      "feverSeconds": 0,
+      "maxCombo": 56
+    }
+  ],
+  "input": {
+    "key": {
+      "before": {
+        "inputs": 49,
+        "hits": 49,
+        "handlerToSound": {
+          "count": 49,
+          "meanMs": 0.19,
+          "p50Ms": 0.2,
+          "p95Ms": 0.3,
+          "p99Ms": 0.8,
+          "maxMs": 0.8
+        },
+        "eventToSound": {
+          "count": 49,
+          "meanMs": 18.31,
+          "p50Ms": 17.3,
+          "p95Ms": 33.4,
+          "p99Ms": 36.9,
+          "maxMs": 36.9
+        }
+      },
+      "after เต็ม": {
+        "inputs": 49,
+        "hits": 49,
+        "handlerToSound": {
+          "count": 49,
+          "meanMs": 0.19,
+          "p50Ms": 0.2,
+          "p95Ms": 0.3,
+          "p99Ms": 0.8,
+          "maxMs": 0.8
+        },
+        "eventToSound": {
+          "count": 49,
+          "meanMs": 24.23,
+          "p50Ms": 23.6,
+          "p95Ms": 45,
+          "p99Ms": 61.9,
+          "maxMs": 61.9
+        }
+      }
+    },
+    "key, CPU 4x": {
+      "before": {
+        "inputs": 49,
+        "hits": 49,
+        "handlerToSound": {
+          "count": 49,
+          "meanMs": 0.74,
+          "p50Ms": 0.7,
+          "p95Ms": 1.3,
+          "p99Ms": 4.5,
+          "maxMs": 4.5
+        },
+        "eventToSound": {
+          "count": 49,
+          "meanMs": 31.54,
+          "p50Ms": 31.3,
+          "p95Ms": 58.3,
+          "p99Ms": 65.2,
+          "maxMs": 65.2
+        }
+      },
+      "after เต็ม": {
+        "inputs": 49,
+        "hits": 49,
+        "handlerToSound": {
+          "count": 49,
+          "meanMs": 0.88,
+          "p50Ms": 0.8,
+          "p95Ms": 2,
+          "p99Ms": 3,
+          "maxMs": 3
+        },
+        "eventToSound": {
+          "count": 49,
+          "meanMs": 29.18,
+          "p50Ms": 27.8,
+          "p95Ms": 60.8,
+          "p99Ms": 90.2,
+          "maxMs": 90.2
+        }
+      }
+    },
+    "touch": {
+      "before": {
+        "inputs": 49,
+        "hits": 48,
+        "handlerToSound": {
+          "count": 48,
+          "meanMs": 0.16,
+          "p50Ms": 0.2,
+          "p95Ms": 0.2,
+          "p99Ms": 0.5,
+          "maxMs": 0.5
+        },
+        "eventToSound": {
+          "count": 48,
+          "meanMs": 170.85,
+          "p50Ms": 171.1,
+          "p95Ms": 205.2,
+          "p99Ms": 254.9,
+          "maxMs": 254.9
+        }
+      },
+      "after เต็ม": {
+        "inputs": 49,
+        "hits": 14,
+        "handlerToSound": {
+          "count": 14,
+          "meanMs": 0.22,
+          "p50Ms": 0.2,
+          "p95Ms": 0.7,
+          "p99Ms": 0.7,
+          "maxMs": 0.7
+        },
+        "eventToSound": {
+          "count": 14,
+          "meanMs": 222.21,
+          "p50Ms": 204.7,
+          "p95Ms": 458.1,
+          "p99Ms": 458.1,
+          "maxMs": 458.1
+        }
+      }
+    },
+    "touch, CPU 4x": {
+      "before": {
+        "inputs": 49,
+        "hits": 44,
+        "handlerToSound": {
+          "count": 44,
+          "meanMs": 0.62,
+          "p50Ms": 0.6,
+          "p95Ms": 1.5,
+          "p99Ms": 2.1,
+          "maxMs": 2.1
+        },
+        "eventToSound": {
+          "count": 44,
+          "meanMs": 158.97,
+          "p50Ms": 146.5,
+          "p95Ms": 221.9,
+          "p99Ms": 254.1,
+          "maxMs": 254.1
+        }
+      },
+      "after เต็ม": {
+        "inputs": 49,
+        "hits": 27,
+        "handlerToSound": {
+          "count": 27,
+          "meanMs": 0.62,
+          "p50Ms": 0.2,
+          "p95Ms": 1.3,
+          "p99Ms": 5.1,
+          "maxMs": 5.1
+        },
+        "eventToSound": {
+          "count": 27,
+          "meanMs": 165.97,
+          "p50Ms": 161.6,
+          "p95Ms": 224.5,
+          "p99Ms": 229.1,
+          "maxMs": 229.1
+        }
+      }
+    }
+  },
+  "results": {
+    "main": {
+      "shown": {
+        "rank": "A",
+        "score": "0125938",
+        "sub": "ACC 90.30% · MAX COMBO 11",
+        "boss": "true",
+        "bossDetail": "· HP 8,645 หมดเกลี้ยง (ทำดาเมจ 12,010)"
+      },
+      "log": [
+        {
+          "tMs": 1224,
+          "lane": 3
+        },
+        {
+          "tMs": 1731,
+          "lane": 0
+        },
+        {
+          "tMs": 2205,
+          "lane": 0
+        },
+        {
+          "tMs": 2675,
+          "lane": 0
+        },
+        {
+          "tMs": 3160,
+          "lane": 0
+        },
+        {
+          "tMs": 3624,
+          "lane": 0
+        },
+        {
+          "tMs": 4159,
+          "lane": 3
+        },
+        {
+          "tMs": 4603,
+          "lane": 3
+        },
+        {
+          "tMs": 5087,
+          "lane": 3
+        },
+        {
+          "tMs": 5323,
+          "lane": 2
+        },
+        {
+          "tMs": 5850,
+          "lane": 0
+        },
+        {
+          "tMs": 6036,
+          "lane": 1
+        },
+        {
+          "tMs": 6302,
+          "lane": 2
+        },
+        {
+          "tMs": 6563,
+          "lane": 3
+        },
+        {
+          "tMs": 6783,
+          "lane": 0
+        },
+        {
+          "tMs": 6785,
+          "lane": 2
+        },
+        {
+          "tMs": 7042,
+          "lane": 1
+        },
+        {
+          "tMs": 7281,
+          "lane": 0
+        },
+        {
+          "tMs": 7499,
+          "lane": 1
+        },
+        {
+          "tMs": 7761,
+          "lane": 2
+        },
+        {
+          "tMs": 8230,
+          "lane": 2
+        },
+        {
+          "tMs": 8501,
+          "lane": 1
+        },
+        {
+          "tMs": 8642,
+          "lane": 0
+        },
+        {
+          "tMs": 8731,
+          "lane": 0
+        },
+        {
+          "tMs": 8974,
+          "lane": 1
+        },
+        {
+          "tMs": 9196,
+          "lane": 2
+        },
+        {
+          "tMs": 9439,
+          "lane": 3
+        },
+        {
+          "tMs": 9696,
+          "lane": 2
+        },
+        {
+          "tMs": 9923,
+          "lane": 1
+        },
+        {
+          "tMs": 10185,
+          "lane": 0
+        },
+        {
+          "tMs": 10424,
+          "lane": 1
+        },
+        {
+          "tMs": 10646,
+          "lane": 2
+        },
+        {
+          "tMs": 10893,
+          "lane": 3
+        },
+        {
+          "tMs": 11147,
+          "lane": 2
+        },
+        {
+          "tMs": 11386,
+          "lane": 1
+        },
+        {
+          "tMs": 11613,
+          "lane": 2
+        },
+        {
+          "tMs": 11662,
+          "lane": 0
+        },
+        {
+          "tMs": 11877,
+          "lane": 1
+        },
+        {
+          "tMs": 12135,
+          "lane": 2
+        },
+        {
+          "tMs": 12367,
+          "lane": 3
+        },
+        {
+          "tMs": 12603,
+          "lane": 2
+        },
+        {
+          "tMs": 13059,
+          "lane": 0
+        },
+        {
+          "tMs": 13303,
+          "lane": 1
+        },
+        {
+          "tMs": 13568,
+          "lane": 2
+        },
+        {
+          "tMs": 13723,
+          "lane": 3
+        },
+        {
+          "tMs": 13794,
+          "lane": 3
+        },
+        {
+          "tMs": 14078,
+          "lane": 2
+        },
+        {
+          "tMs": 14277,
+          "lane": 1
+        },
+        {
+          "tMs": 14532,
+          "lane": 0
+        },
+        {
+          "tMs": 14779,
+          "lane": 1
+        },
+        {
+          "tMs": 15009,
+          "lane": 2
+        },
+        {
+          "tMs": 15272,
+          "lane": 3
+        },
+        {
+          "tMs": 15618,
+          "lane": 1
+        },
+        {
+          "tMs": 15756,
+          "lane": 0
+        },
+        {
+          "tMs": 15861,
+          "lane": 1
+        },
+        {
+          "tMs": 15999,
+          "lane": 2
+        },
+        {
+          "tMs": 16222,
+          "lane": 3
+        },
+        {
+          "tMs": 16313,
+          "lane": 2
+        },
+        {
+          "tMs": 16486,
+          "lane": 1
+        },
+        {
+          "tMs": 16702,
+          "lane": 0
+        },
+        {
+          "tMs": 16932,
+          "lane": 1
+        },
+        {
+          "tMs": 17189,
+          "lane": 2
+        },
+        {
+          "tMs": 17692,
+          "lane": 2
+        },
+        {
+          "tMs": 17769,
+          "lane": 1
+        },
+        {
+          "tMs": 17929,
+          "lane": 0
+        },
+        {
+          "tMs": 18120,
+          "lane": 1
+        },
+        {
+          "tMs": 18258,
+          "lane": 2
+        },
+        {
+          "tMs": 18320,
+          "lane": 2
+        },
+        {
+          "tMs": 18403,
+          "lane": 3
+        },
+        {
+          "tMs": 18631,
+          "lane": 2
+        },
+        {
+          "tMs": 18787,
+          "lane": 1
+        },
+        {
+          "tMs": 18873,
+          "lane": 0
+        },
+        {
+          "tMs": 19145,
+          "lane": 1
+        },
+        {
+          "tMs": 19583,
+          "lane": 3
+        },
+        {
+          "tMs": 19723,
+          "lane": 2
+        },
+        {
+          "tMs": 19869,
+          "lane": 1
+        },
+        {
+          "tMs": 20097,
+          "lane": 0
+        },
+        {
+          "tMs": 20224,
+          "lane": 1
+        },
+        {
+          "tMs": 20365,
+          "lane": 2
+        },
+        {
+          "tMs": 20593,
+          "lane": 3
+        },
+        {
+          "tMs": 20726,
+          "lane": 2
+        },
+        {
+          "tMs": 20861,
+          "lane": 1
+        },
+        {
+          "tMs": 21059,
+          "lane": 0
+        },
+        {
+          "tMs": 21558,
+          "lane": 2
+        },
+        {
+          "tMs": 21786,
+          "lane": 3
+        },
+        {
+          "tMs": 21887,
+          "lane": 2
+        },
+        {
+          "tMs": 22017,
+          "lane": 1
+        },
+        {
+          "tMs": 22304,
+          "lane": 0
+        },
+        {
+          "tMs": 22433,
+          "lane": 3
+        },
+        {
+          "tMs": 22523,
+          "lane": 1
+        },
+        {
+          "tMs": 22628,
+          "lane": 2
+        },
+        {
+          "tMs": 22740,
+          "lane": 3
+        },
+        {
+          "tMs": 22849,
+          "lane": 2
+        },
+        {
+          "tMs": 23010,
+          "lane": 1
+        },
+        {
+          "tMs": 23512,
+          "lane": 1
+        },
+        {
+          "tMs": 23710,
+          "lane": 2
+        },
+        {
+          "tMs": 23985,
+          "lane": 3
+        },
+        {
+          "tMs": 24194,
+          "lane": 2
+        },
+        {
+          "tMs": 24476,
+          "lane": 1
+        },
+        {
+          "tMs": 24669,
+          "lane": 0
+        },
+        {
+          "tMs": 24945,
+          "lane": 1
+        },
+        {
+          "tMs": 25167,
+          "lane": 2
+        },
+        {
+          "tMs": 25430,
+          "lane": 3
+        },
+        {
+          "tMs": 25642,
+          "lane": 2
+        },
+        {
+          "tMs": 26130,
+          "lane": 0
+        },
+        {
+          "tMs": 26396,
+          "lane": 1
+        },
+        {
+          "tMs": 26641,
+          "lane": 2
+        },
+        {
+          "tMs": 26895,
+          "lane": 3
+        },
+        {
+          "tMs": 27130,
+          "lane": 2
+        },
+        {
+          "tMs": 27366,
+          "lane": 1
+        },
+        {
+          "tMs": 27513,
+          "lane": 0
+        },
+        {
+          "tMs": 27594,
+          "lane": 0
+        },
+        {
+          "tMs": 27869,
+          "lane": 1
+        },
+        {
+          "tMs": 28068,
+          "lane": 0
+        },
+        {
+          "tMs": 28091,
+          "lane": 2
+        },
+        {
+          "tMs": 28545,
+          "lane": 2
+        },
+        {
+          "tMs": 28818,
+          "lane": 1
+        },
+        {
+          "tMs": 29043,
+          "lane": 0
+        },
+        {
+          "tMs": 29282,
+          "lane": 1
+        },
+        {
+          "tMs": 29523,
+          "lane": 2
+        },
+        {
+          "tMs": 29745,
+          "lane": 3
+        },
+        {
+          "tMs": 30037,
+          "lane": 2
+        },
+        {
+          "tMs": 30273,
+          "lane": 1
+        },
+        {
+          "tMs": 30503,
+          "lane": 0
+        },
+        {
+          "tMs": 30727,
+          "lane": 1
+        },
+        {
+          "tMs": 31250,
+          "lane": 3
+        }
+      ]
+    },
+    "after เต็ม": {
+      "shown": {
+        "rank": "A",
+        "score": "0125938",
+        "sub": "ACC 90.30% · MAX COMBO 11",
+        "boss": "true",
+        "bossDetail": "· HP 8,645 หมดเกลี้ยง (ทำดาเมจ 12,010)"
+      },
+      "log": [
+        {
+          "tMs": 1224,
+          "lane": 3
+        },
+        {
+          "tMs": 1731,
+          "lane": 0
+        },
+        {
+          "tMs": 2205,
+          "lane": 0
+        },
+        {
+          "tMs": 2675,
+          "lane": 0
+        },
+        {
+          "tMs": 3160,
+          "lane": 0
+        },
+        {
+          "tMs": 3624,
+          "lane": 0
+        },
+        {
+          "tMs": 4159,
+          "lane": 3
+        },
+        {
+          "tMs": 4603,
+          "lane": 3
+        },
+        {
+          "tMs": 5087,
+          "lane": 3
+        },
+        {
+          "tMs": 5323,
+          "lane": 2
+        },
+        {
+          "tMs": 5850,
+          "lane": 0
+        },
+        {
+          "tMs": 6036,
+          "lane": 1
+        },
+        {
+          "tMs": 6302,
+          "lane": 2
+        },
+        {
+          "tMs": 6563,
+          "lane": 3
+        },
+        {
+          "tMs": 6783,
+          "lane": 0
+        },
+        {
+          "tMs": 6785,
+          "lane": 2
+        },
+        {
+          "tMs": 7042,
+          "lane": 1
+        },
+        {
+          "tMs": 7281,
+          "lane": 0
+        },
+        {
+          "tMs": 7499,
+          "lane": 1
+        },
+        {
+          "tMs": 7761,
+          "lane": 2
+        },
+        {
+          "tMs": 8230,
+          "lane": 2
+        },
+        {
+          "tMs": 8501,
+          "lane": 1
+        },
+        {
+          "tMs": 8642,
+          "lane": 0
+        },
+        {
+          "tMs": 8731,
+          "lane": 0
+        },
+        {
+          "tMs": 8974,
+          "lane": 1
+        },
+        {
+          "tMs": 9196,
+          "lane": 2
+        },
+        {
+          "tMs": 9439,
+          "lane": 3
+        },
+        {
+          "tMs": 9696,
+          "lane": 2
+        },
+        {
+          "tMs": 9923,
+          "lane": 1
+        },
+        {
+          "tMs": 10185,
+          "lane": 0
+        },
+        {
+          "tMs": 10424,
+          "lane": 1
+        },
+        {
+          "tMs": 10646,
+          "lane": 2
+        },
+        {
+          "tMs": 10893,
+          "lane": 3
+        },
+        {
+          "tMs": 11147,
+          "lane": 2
+        },
+        {
+          "tMs": 11386,
+          "lane": 1
+        },
+        {
+          "tMs": 11613,
+          "lane": 2
+        },
+        {
+          "tMs": 11662,
+          "lane": 0
+        },
+        {
+          "tMs": 11877,
+          "lane": 1
+        },
+        {
+          "tMs": 12135,
+          "lane": 2
+        },
+        {
+          "tMs": 12367,
+          "lane": 3
+        },
+        {
+          "tMs": 12603,
+          "lane": 2
+        },
+        {
+          "tMs": 13059,
+          "lane": 0
+        },
+        {
+          "tMs": 13303,
+          "lane": 1
+        },
+        {
+          "tMs": 13568,
+          "lane": 2
+        },
+        {
+          "tMs": 13723,
+          "lane": 3
+        },
+        {
+          "tMs": 13794,
+          "lane": 3
+        },
+        {
+          "tMs": 14078,
+          "lane": 2
+        },
+        {
+          "tMs": 14277,
+          "lane": 1
+        },
+        {
+          "tMs": 14532,
+          "lane": 0
+        },
+        {
+          "tMs": 14779,
+          "lane": 1
+        },
+        {
+          "tMs": 15009,
+          "lane": 2
+        },
+        {
+          "tMs": 15272,
+          "lane": 3
+        },
+        {
+          "tMs": 15618,
+          "lane": 1
+        },
+        {
+          "tMs": 15756,
+          "lane": 0
+        },
+        {
+          "tMs": 15861,
+          "lane": 1
+        },
+        {
+          "tMs": 15999,
+          "lane": 2
+        },
+        {
+          "tMs": 16222,
+          "lane": 3
+        },
+        {
+          "tMs": 16313,
+          "lane": 2
+        },
+        {
+          "tMs": 16486,
+          "lane": 1
+        },
+        {
+          "tMs": 16702,
+          "lane": 0
+        },
+        {
+          "tMs": 16932,
+          "lane": 1
+        },
+        {
+          "tMs": 17189,
+          "lane": 2
+        },
+        {
+          "tMs": 17692,
+          "lane": 2
+        },
+        {
+          "tMs": 17769,
+          "lane": 1
+        },
+        {
+          "tMs": 17929,
+          "lane": 0
+        },
+        {
+          "tMs": 18120,
+          "lane": 1
+        },
+        {
+          "tMs": 18258,
+          "lane": 2
+        },
+        {
+          "tMs": 18320,
+          "lane": 2
+        },
+        {
+          "tMs": 18403,
+          "lane": 3
+        },
+        {
+          "tMs": 18631,
+          "lane": 2
+        },
+        {
+          "tMs": 18787,
+          "lane": 1
+        },
+        {
+          "tMs": 18873,
+          "lane": 0
+        },
+        {
+          "tMs": 19145,
+          "lane": 1
+        },
+        {
+          "tMs": 19583,
+          "lane": 3
+        },
+        {
+          "tMs": 19723,
+          "lane": 2
+        },
+        {
+          "tMs": 19869,
+          "lane": 1
+        },
+        {
+          "tMs": 20097,
+          "lane": 0
+        },
+        {
+          "tMs": 20224,
+          "lane": 1
+        },
+        {
+          "tMs": 20365,
+          "lane": 2
+        },
+        {
+          "tMs": 20593,
+          "lane": 3
+        },
+        {
+          "tMs": 20726,
+          "lane": 2
+        },
+        {
+          "tMs": 20861,
+          "lane": 1
+        },
+        {
+          "tMs": 21059,
+          "lane": 0
+        },
+        {
+          "tMs": 21558,
+          "lane": 2
+        },
+        {
+          "tMs": 21786,
+          "lane": 3
+        },
+        {
+          "tMs": 21887,
+          "lane": 2
+        },
+        {
+          "tMs": 22017,
+          "lane": 1
+        },
+        {
+          "tMs": 22304,
+          "lane": 0
+        },
+        {
+          "tMs": 22433,
+          "lane": 3
+        },
+        {
+          "tMs": 22523,
+          "lane": 1
+        },
+        {
+          "tMs": 22628,
+          "lane": 2
+        },
+        {
+          "tMs": 22740,
+          "lane": 3
+        },
+        {
+          "tMs": 22849,
+          "lane": 2
+        },
+        {
+          "tMs": 23010,
+          "lane": 1
+        },
+        {
+          "tMs": 23512,
+          "lane": 1
+        },
+        {
+          "tMs": 23710,
+          "lane": 2
+        },
+        {
+          "tMs": 23985,
+          "lane": 3
+        },
+        {
+          "tMs": 24194,
+          "lane": 2
+        },
+        {
+          "tMs": 24476,
+          "lane": 1
+        },
+        {
+          "tMs": 24669,
+          "lane": 0
+        },
+        {
+          "tMs": 24945,
+          "lane": 1
+        },
+        {
+          "tMs": 25167,
+          "lane": 2
+        },
+        {
+          "tMs": 25430,
+          "lane": 3
+        },
+        {
+          "tMs": 25642,
+          "lane": 2
+        },
+        {
+          "tMs": 26130,
+          "lane": 0
+        },
+        {
+          "tMs": 26396,
+          "lane": 1
+        },
+        {
+          "tMs": 26641,
+          "lane": 2
+        },
+        {
+          "tMs": 26895,
+          "lane": 3
+        },
+        {
+          "tMs": 27130,
+          "lane": 2
+        },
+        {
+          "tMs": 27366,
+          "lane": 1
+        },
+        {
+          "tMs": 27513,
+          "lane": 0
+        },
+        {
+          "tMs": 27594,
+          "lane": 0
+        },
+        {
+          "tMs": 27869,
+          "lane": 1
+        },
+        {
+          "tMs": 28068,
+          "lane": 0
+        },
+        {
+          "tMs": 28091,
+          "lane": 2
+        },
+        {
+          "tMs": 28545,
+          "lane": 2
+        },
+        {
+          "tMs": 28818,
+          "lane": 1
+        },
+        {
+          "tMs": 29043,
+          "lane": 0
+        },
+        {
+          "tMs": 29282,
+          "lane": 1
+        },
+        {
+          "tMs": 29523,
+          "lane": 2
+        },
+        {
+          "tMs": 29745,
+          "lane": 3
+        },
+        {
+          "tMs": 30037,
+          "lane": 2
+        },
+        {
+          "tMs": 30273,
+          "lane": 1
+        },
+        {
+          "tMs": 30503,
+          "lane": 0
+        },
+        {
+          "tMs": 30727,
+          "lane": 1
+        },
+        {
+          "tMs": 31250,
+          "lane": 3
+        }
+      ]
+    },
+    "after น้อย": {
+      "shown": {
+        "rank": "A",
+        "score": "0125938",
+        "sub": "ACC 90.30% · MAX COMBO 11",
+        "boss": "true",
+        "bossDetail": "· HP 8,645 หมดเกลี้ยง (ทำดาเมจ 12,010)"
+      },
+      "log": [
+        {
+          "tMs": 1224,
+          "lane": 3
+        },
+        {
+          "tMs": 1731,
+          "lane": 0
+        },
+        {
+          "tMs": 2205,
+          "lane": 0
+        },
+        {
+          "tMs": 2675,
+          "lane": 0
+        },
+        {
+          "tMs": 3160,
+          "lane": 0
+        },
+        {
+          "tMs": 3624,
+          "lane": 0
+        },
+        {
+          "tMs": 4159,
+          "lane": 3
+        },
+        {
+          "tMs": 4603,
+          "lane": 3
+        },
+        {
+          "tMs": 5087,
+          "lane": 3
+        },
+        {
+          "tMs": 5323,
+          "lane": 2
+        },
+        {
+          "tMs": 5850,
+          "lane": 0
+        },
+        {
+          "tMs": 6036,
+          "lane": 1
+        },
+        {
+          "tMs": 6302,
+          "lane": 2
+        },
+        {
+          "tMs": 6563,
+          "lane": 3
+        },
+        {
+          "tMs": 6783,
+          "lane": 0
+        },
+        {
+          "tMs": 6785,
+          "lane": 2
+        },
+        {
+          "tMs": 7042,
+          "lane": 1
+        },
+        {
+          "tMs": 7281,
+          "lane": 0
+        },
+        {
+          "tMs": 7499,
+          "lane": 1
+        },
+        {
+          "tMs": 7761,
+          "lane": 2
+        },
+        {
+          "tMs": 8230,
+          "lane": 2
+        },
+        {
+          "tMs": 8501,
+          "lane": 1
+        },
+        {
+          "tMs": 8642,
+          "lane": 0
+        },
+        {
+          "tMs": 8731,
+          "lane": 0
+        },
+        {
+          "tMs": 8974,
+          "lane": 1
+        },
+        {
+          "tMs": 9196,
+          "lane": 2
+        },
+        {
+          "tMs": 9439,
+          "lane": 3
+        },
+        {
+          "tMs": 9696,
+          "lane": 2
+        },
+        {
+          "tMs": 9923,
+          "lane": 1
+        },
+        {
+          "tMs": 10185,
+          "lane": 0
+        },
+        {
+          "tMs": 10424,
+          "lane": 1
+        },
+        {
+          "tMs": 10646,
+          "lane": 2
+        },
+        {
+          "tMs": 10893,
+          "lane": 3
+        },
+        {
+          "tMs": 11147,
+          "lane": 2
+        },
+        {
+          "tMs": 11386,
+          "lane": 1
+        },
+        {
+          "tMs": 11613,
+          "lane": 2
+        },
+        {
+          "tMs": 11662,
+          "lane": 0
+        },
+        {
+          "tMs": 11877,
+          "lane": 1
+        },
+        {
+          "tMs": 12135,
+          "lane": 2
+        },
+        {
+          "tMs": 12367,
+          "lane": 3
+        },
+        {
+          "tMs": 12603,
+          "lane": 2
+        },
+        {
+          "tMs": 13059,
+          "lane": 0
+        },
+        {
+          "tMs": 13303,
+          "lane": 1
+        },
+        {
+          "tMs": 13568,
+          "lane": 2
+        },
+        {
+          "tMs": 13723,
+          "lane": 3
+        },
+        {
+          "tMs": 13794,
+          "lane": 3
+        },
+        {
+          "tMs": 14078,
+          "lane": 2
+        },
+        {
+          "tMs": 14277,
+          "lane": 1
+        },
+        {
+          "tMs": 14532,
+          "lane": 0
+        },
+        {
+          "tMs": 14779,
+          "lane": 1
+        },
+        {
+          "tMs": 15009,
+          "lane": 2
+        },
+        {
+          "tMs": 15272,
+          "lane": 3
+        },
+        {
+          "tMs": 15618,
+          "lane": 1
+        },
+        {
+          "tMs": 15756,
+          "lane": 0
+        },
+        {
+          "tMs": 15861,
+          "lane": 1
+        },
+        {
+          "tMs": 15999,
+          "lane": 2
+        },
+        {
+          "tMs": 16222,
+          "lane": 3
+        },
+        {
+          "tMs": 16313,
+          "lane": 2
+        },
+        {
+          "tMs": 16486,
+          "lane": 1
+        },
+        {
+          "tMs": 16702,
+          "lane": 0
+        },
+        {
+          "tMs": 16932,
+          "lane": 1
+        },
+        {
+          "tMs": 17189,
+          "lane": 2
+        },
+        {
+          "tMs": 17692,
+          "lane": 2
+        },
+        {
+          "tMs": 17769,
+          "lane": 1
+        },
+        {
+          "tMs": 17929,
+          "lane": 0
+        },
+        {
+          "tMs": 18120,
+          "lane": 1
+        },
+        {
+          "tMs": 18258,
+          "lane": 2
+        },
+        {
+          "tMs": 18320,
+          "lane": 2
+        },
+        {
+          "tMs": 18403,
+          "lane": 3
+        },
+        {
+          "tMs": 18631,
+          "lane": 2
+        },
+        {
+          "tMs": 18787,
+          "lane": 1
+        },
+        {
+          "tMs": 18873,
+          "lane": 0
+        },
+        {
+          "tMs": 19145,
+          "lane": 1
+        },
+        {
+          "tMs": 19583,
+          "lane": 3
+        },
+        {
+          "tMs": 19723,
+          "lane": 2
+        },
+        {
+          "tMs": 19869,
+          "lane": 1
+        },
+        {
+          "tMs": 20097,
+          "lane": 0
+        },
+        {
+          "tMs": 20224,
+          "lane": 1
+        },
+        {
+          "tMs": 20365,
+          "lane": 2
+        },
+        {
+          "tMs": 20593,
+          "lane": 3
+        },
+        {
+          "tMs": 20726,
+          "lane": 2
+        },
+        {
+          "tMs": 20861,
+          "lane": 1
+        },
+        {
+          "tMs": 21059,
+          "lane": 0
+        },
+        {
+          "tMs": 21558,
+          "lane": 2
+        },
+        {
+          "tMs": 21786,
+          "lane": 3
+        },
+        {
+          "tMs": 21887,
+          "lane": 2
+        },
+        {
+          "tMs": 22017,
+          "lane": 1
+        },
+        {
+          "tMs": 22304,
+          "lane": 0
+        },
+        {
+          "tMs": 22433,
+          "lane": 3
+        },
+        {
+          "tMs": 22523,
+          "lane": 1
+        },
+        {
+          "tMs": 22628,
+          "lane": 2
+        },
+        {
+          "tMs": 22740,
+          "lane": 3
+        },
+        {
+          "tMs": 22849,
+          "lane": 2
+        },
+        {
+          "tMs": 23010,
+          "lane": 1
+        },
+        {
+          "tMs": 23512,
+          "lane": 1
+        },
+        {
+          "tMs": 23710,
+          "lane": 2
+        },
+        {
+          "tMs": 23985,
+          "lane": 3
+        },
+        {
+          "tMs": 24194,
+          "lane": 2
+        },
+        {
+          "tMs": 24476,
+          "lane": 1
+        },
+        {
+          "tMs": 24669,
+          "lane": 0
+        },
+        {
+          "tMs": 24945,
+          "lane": 1
+        },
+        {
+          "tMs": 25167,
+          "lane": 2
+        },
+        {
+          "tMs": 25430,
+          "lane": 3
+        },
+        {
+          "tMs": 25642,
+          "lane": 2
+        },
+        {
+          "tMs": 26130,
+          "lane": 0
+        },
+        {
+          "tMs": 26396,
+          "lane": 1
+        },
+        {
+          "tMs": 26641,
+          "lane": 2
+        },
+        {
+          "tMs": 26895,
+          "lane": 3
+        },
+        {
+          "tMs": 27130,
+          "lane": 2
+        },
+        {
+          "tMs": 27366,
+          "lane": 1
+        },
+        {
+          "tMs": 27513,
+          "lane": 0
+        },
+        {
+          "tMs": 27594,
+          "lane": 0
+        },
+        {
+          "tMs": 27869,
+          "lane": 1
+        },
+        {
+          "tMs": 28068,
+          "lane": 0
+        },
+        {
+          "tMs": 28091,
+          "lane": 2
+        },
+        {
+          "tMs": 28545,
+          "lane": 2
+        },
+        {
+          "tMs": 28818,
+          "lane": 1
+        },
+        {
+          "tMs": 29043,
+          "lane": 0
+        },
+        {
+          "tMs": 29282,
+          "lane": 1
+        },
+        {
+          "tMs": 29523,
+          "lane": 2
+        },
+        {
+          "tMs": 29745,
+          "lane": 3
+        },
+        {
+          "tMs": 30037,
+          "lane": 2
+        },
+        {
+          "tMs": 30273,
+          "lane": 1
+        },
+        {
+          "tMs": 30503,
+          "lane": 0
+        },
+        {
+          "tMs": 30727,
+          "lane": 1
+        },
+        {
+          "tMs": 31250,
+          "lane": 3
+        }
+      ]
+    }
+  },
+  "gpu": [
+    {
+      "label": "before",
+      "round": 1,
+      "frames": 50,
+      "gpuMsPerFrame": 61.5,
+      "mainThreadMsPerFrameNotWaiting": 14.7
+    },
+    {
+      "label": "after เต็ม",
+      "round": 1,
+      "frames": 39,
+      "gpuMsPerFrame": 76.4,
+      "mainThreadMsPerFrameNotWaiting": 18
+    },
+    {
+      "label": "after น้อย",
+      "round": 1,
+      "frames": 44,
+      "gpuMsPerFrame": 68.5,
+      "mainThreadMsPerFrameNotWaiting": 15.6
+    },
+    {
+      "label": "before",
+      "round": 2,
+      "frames": 50,
+      "gpuMsPerFrame": 58.9,
+      "mainThreadMsPerFrameNotWaiting": 14.2
+    },
+    {
+      "label": "after เต็ม",
+      "round": 2,
+      "frames": 34,
+      "gpuMsPerFrame": 87.6,
+      "mainThreadMsPerFrameNotWaiting": 21.3
+    },
+    {
+      "label": "after น้อย",
+      "round": 2,
+      "frames": 37,
+      "gpuMsPerFrame": 79,
+      "mainThreadMsPerFrameNotWaiting": 20.4
+    },
+    {
+      "label": "before",
+      "round": 3,
+      "frames": 35,
+      "gpuMsPerFrame": 78.9,
+      "mainThreadMsPerFrameNotWaiting": 26.1
+    },
+    {
+      "label": "after เต็ม",
+      "round": 3,
+      "frames": 34,
+      "gpuMsPerFrame": 87.3,
+      "mainThreadMsPerFrameNotWaiting": 20.2
+    },
+    {
+      "label": "after น้อย",
+      "round": 3,
+      "frames": 36,
+      "gpuMsPerFrame": 81.1,
+      "mainThreadMsPerFrameNotWaiting": 20.7
+    }
+  ],
+  "fps": {
+    "before": {
+      "fps": 11.27,
+      "frameP50Ms": 83.37,
+      "gameCodeP50Ms": 1.1,
+      "gameCodeP95Ms": 2.4,
+      "gpuMsPerFrame": 66.4,
+      "mainThreadMsPerFrame": 18.3
+    },
+    "after เต็ม": {
+      "fps": 9.5,
+      "frameP50Ms": 100,
+      "gameCodeP50Ms": 1.4,
+      "gameCodeP95Ms": 3.37,
+      "gpuMsPerFrame": 83.8,
+      "mainThreadMsPerFrame": 19.8
+    },
+    "after น้อย": {
+      "fps": 10.63,
+      "frameP50Ms": 99.9,
+      "gameCodeP50Ms": 1.23,
+      "gameCodeP95Ms": 2.5,
+      "gpuMsPerFrame": 76.2,
+      "mainThreadMsPerFrame": 18.9
+    }
+  },
+  "sameAsMain": true
+}

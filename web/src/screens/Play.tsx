@@ -549,6 +549,7 @@ export function Play({ title, info, buffer, level, settings, offsetMs, auto, bos
             live: stage.liveEffects(songNow(performance.now())),
             flair: stage.flair(),
             score: judge.score,
+            combo: judge.combo,
             summary: JSON.parse(judge.summary()) as Summary,
             log: inputLog,
           })
