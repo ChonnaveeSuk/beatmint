@@ -1,7 +1,8 @@
-import { Application, Graphics, Text } from 'pixi.js'
+import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import type { BossSprite } from '../boss'
 import type { Beatmap } from '../engine'
 import { Effects } from './effects'
+import { GRADE_SIZE, RING_POOL, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 import { countdownDigit } from './sfx'
 
@@ -46,10 +47,26 @@ export interface StageOptions {
 const HIT = 1
 const MISSED = 2
 
-interface Burst {
-  lane: number
-  atMs: number
-  grade: number
+/** Outlines around a receptor at once, at most (a hit draws one for 300 ms); the oldest is reused. */
+const BURST_POOL = 8
+/** The ring texture's radius: a ring of radius r is this sprite at scale r / RING_RADIUS. */
+const RING_RADIUS = 52
+
+/** A white ring with a soft glow, drawn once and tinted per hit. */
+function ringTexture(): Texture {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const context = canvas.getContext('2d')
+  if (context) {
+    context.strokeStyle = '#ffffff'
+    context.shadowColor = '#ffffff'
+    context.shadowBlur = 8
+    context.lineWidth = 7
+    context.beginPath()
+    context.arc(64, 64, RING_RADIUS, 0, Math.PI * 2)
+    context.stroke()
+  }
+  return Texture.from(canvas)
 }
 
 /**
@@ -80,8 +97,25 @@ export class Stage {
   private readonly noteState: Uint8Array
   private firstLive = 0
   private readonly pressedAt = [-1e9, -1e9, -1e9, -1e9]
-  private bursts: Burst[] = []
-  private judged = { grade: 0, atMs: -1e9 }
+  // Outlines bursting from a receptor: fixed slots, so a hit creates nothing.
+  private readonly burstLane = new Uint8Array(BURST_POOL)
+  private readonly burstGrade = new Uint8Array(BURST_POOL)
+  private readonly burstAt = new Float64Array(BURST_POOL).fill(-1e9)
+  private nextBurst = 0
+  private judgedGrade = 0
+  private judgedAt = -1e9
+  // A hit: the receptor squashes and springs back, a ring flies out of it, the lane flashes
+  // and the grade word pops. All made with the stage.
+  private readonly receptors: Container[] = []
+  private readonly receptorFill: Graphics[] = []
+  private readonly receptorLine: Graphics[] = []
+  private readonly hitAt = new Float64Array(4).fill(-1e9)
+  private readonly laneFlashes: Sprite[] = []
+  private readonly rings: Sprite[] = []
+  private readonly ringAt = new Float64Array(RING_POOL).fill(-1e9)
+  private readonly ringPoint = new Float32Array(2)
+  private nextRing = 0
+  private readonly gradeText: Text
   private comboChangedAt = -1e9
   private shakeAt = -1e9
   private shakeSize = 0
@@ -129,6 +163,8 @@ export class Stage {
       return label
     })
     this.judgeText = text(26, 0xffffff)
+    this.gradeText = text(32, 0xffffff)
+    this.gradeText.alpha = 0
     this.comboText = text(44, 0xffffff)
     this.comboLabel = text(12, 0xb9b0e6)
     this.scoreText = text(18, 0xffffff)
@@ -152,8 +188,32 @@ export class Stage {
       return label
     })
 
-    app.stage.addChild(this.spectrum, this.background, this.notes, this.effects, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
-    app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.scoreText, this.milestoneText)
+    for (let lane = 0; lane < 4; lane++) {
+      const flash = new Sprite(Texture.WHITE)
+      flash.tint = LANE_COLORS[lane]
+      flash.blendMode = 'add'
+      flash.alpha = 0
+      this.laneFlashes.push(flash)
+      const receptor = new Container()
+      const fill = new Graphics()
+      fill.alpha = 0
+      const line = new Graphics()
+      receptor.addChild(fill, line)
+      this.receptors.push(receptor)
+      this.receptorFill.push(fill)
+      this.receptorLine.push(line)
+    }
+    const ring = ringTexture()
+    for (let i = 0; i < RING_POOL; i++) {
+      const sprite = new Sprite(ring)
+      sprite.anchor.set(0.5)
+      sprite.blendMode = 'add'
+      sprite.visible = false
+      this.rings.push(sprite)
+    }
+
+    app.stage.addChild(this.spectrum, this.background, ...this.laneFlashes, ...this.receptors, this.notes, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.comboText, this.comboLabel, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
 
   /** Prefers WebGPU and falls back to WebGL when the browser has no usable adapter. */
@@ -195,8 +255,19 @@ export class Stage {
   hit(note: number, grade: number, nowMs: number): void {
     this.noteState[note] = HIT
     const lane = this.beatmap.notes[note].lane
-    this.bursts.push({ lane, atMs: nowMs, grade })
-    this.judged = { grade, atMs: nowMs }
+    const burst = this.nextBurst
+    this.nextBurst = (burst + 1) % BURST_POOL
+    this.burstLane[burst] = lane
+    this.burstGrade[burst] = grade
+    this.burstAt[burst] = nowMs
+    this.judgedGrade = grade
+    this.judgedAt = nowMs
+    this.hitAt[lane] = nowMs
+    const ring = this.nextRing
+    this.nextRing = (ring + 1) % RING_POOL
+    this.ringAt[ring] = nowMs
+    this.rings[ring].position.set(this.laneCentre(lane), this.hitY)
+    this.rings[ring].tint = GRADE_COLORS[grade]
     this.juice.spark(this.laneCentre(lane), this.hitY, grade, LANE_COLORS[lane], nowMs, this.unit)
   }
 
@@ -231,7 +302,8 @@ export class Stage {
 
   miss(note: number, nowMs: number): void {
     this.noteState[note] = MISSED
-    this.judged = { grade: MISS, atMs: nowMs }
+    this.judgedGrade = MISS
+    this.judgedAt = nowMs
     this.shake(nowMs, 3)
   }
 
@@ -272,7 +344,13 @@ export class Stage {
     for (let lane = 0; lane < 4; lane++) {
       const x = left + lane * laneWidth
       g.rect(x, 0, laneWidth, height).fill({ color: LANE_COLORS[lane], alpha: lane % 2 ? 0.045 : 0.07 })
-      g.roundRect(x + 6, hitY - bar, laneWidth - 12, bar * 2, 8 * unit).stroke({ width: 3 * unit, color: LANE_COLORS[lane], alpha: 0.9 })
+      // The receptor is drawn around its own centre, so it squashes in place.
+      const half = laneWidth / 2 - 6
+      this.receptors[lane].position.set(x + laneWidth / 2, hitY)
+      this.receptorLine[lane].clear().roundRect(-half, -bar, half * 2, bar * 2, 8 * unit).stroke({ width: 3 * unit, color: LANE_COLORS[lane], alpha: 0.9 })
+      this.receptorFill[lane].clear().roundRect(-half, -bar, half * 2, bar * 2, 8 * unit).fill({ color: LANE_COLORS[lane], alpha: 0.85 })
+      this.laneFlashes[lane].position.set(x, 0)
+      this.laneFlashes[lane].setSize(laneWidth, hitY + bar)
       this.keyLabels[lane].position.set(x + laneWidth / 2, hitY + 44 * unit)
       this.keyLabels[lane].style.fontSize = 16 * unit
       const guide = this.guideLabels[lane]
@@ -280,6 +358,7 @@ export class Stage {
       guide.position.set(x + laneWidth / 2, hitY - laneWidth * 0.95)
     }
     this.judgeText.style.fontSize = 26 * unit
+    this.gradeText.style.fontSize = 32 * unit
     this.milestoneText.style.fontSize = 22 * unit
     for (const own of [this.scoreText, this.comboText, this.comboLabel]) own.visible = !this.wide
     this.onLayout?.({ wide: this.wide, fieldLeft: left, fieldWidth: laneWidth * 4 })
@@ -293,6 +372,7 @@ export class Stage {
     this.comboText.position.set(width / 2, height * 0.24)
     this.comboLabel.position.set(width / 2, height * 0.24 + 40)
     this.judgeText.position.set(width / 2, hitY - Math.min(190, height * 0.3))
+    this.gradeText.position.x = width / 2
     this.milestoneText.position.set(width / 2, height * 0.24 - 62)
   }
 
@@ -330,24 +410,43 @@ export class Stage {
     }
 
     const fx = this.effects.clear()
+    const motion = this.motion
     for (let lane = 0; lane < 4; lane++) {
       const age = nowMs - this.pressedAt[lane]
-      if (age < 0 || age >= 160) continue
-      const fade = 1 - age / 160
-      const x = left + lane * laneWidth
-      fx.rect(x, hitY - 240, laneWidth, 240).fill({ color: LANE_COLORS[lane], alpha: 0.2 * fade })
-      fx.roundRect(x + 6, hitY - bar, laneWidth - 12, bar * 2, 8 * unit).fill({ color: LANE_COLORS[lane], alpha: 0.85 * fade })
+      const pressed = age >= 0 && age < 160
+      const fade = pressed ? 1 - age / 160 : 0
+      if (pressed) fx.rect(left + lane * laneWidth, hitY - 240, laneWidth, 240).fill({ color: LANE_COLORS[lane], alpha: 0.2 * fade })
+      this.receptorFill[lane].alpha = fade
+      const sinceHit = nowMs - this.hitAt[lane]
+      const squash = receptorSquash(sinceHit, motion)
+      // As tall as it is squashed, a little wider: it keeps its volume.
+      this.receptors[lane].scale.set(1 + (1 - squash) * 0.5, squash)
+      const flash = laneFlash(sinceHit, motion)
+      this.laneFlashes[lane].alpha = flash
+      this.laneFlashes[lane].visible = flash > 0
     }
-    this.bursts = this.bursts.filter((b) => nowMs - b.atMs < 300)
-    for (const burst of this.bursts) {
-      const progress = Math.max(0, (nowMs - burst.atMs) / 300)
+    for (let burst = 0; burst < BURST_POOL; burst++) {
+      const age = nowMs - this.burstAt[burst]
+      if (age < 0 || age >= 300) continue
+      const progress = age / 300
       const grow = (4 + progress * 30) * unit
-      const x = left + burst.lane * laneWidth
+      const x = left + this.burstLane[burst] * laneWidth
       fx.roundRect(x + 6 - grow, hitY - bar - grow, laneWidth - 12 + grow * 2, bar * 2 + grow * 2, 8 * unit + grow).stroke({
         width: (5 * (1 - progress) + 1) * unit,
-        color: GRADE_COLORS[burst.grade],
+        color: GRADE_COLORS[this.burstGrade[burst]],
         alpha: 1 - progress,
       })
+    }
+    const ring = this.ringPoint
+    for (let i = 0; i < RING_POOL; i++) {
+      const sprite = this.rings[i]
+      if (!ringAt(nowMs - this.ringAt[i], motion, ring)) {
+        if (sprite.visible) sprite.visible = false
+        continue
+      }
+      sprite.visible = true
+      sprite.scale.set((ring[0] * laneWidth) / RING_RADIUS)
+      sprite.alpha = ring[1]
     }
 
     this.juice.render(nowMs, unit)
@@ -381,7 +480,7 @@ export class Stage {
     this.drawGuide(nowMs, digit === null || digit === 0 ? 1e9 : sinceTick)
     // The countdown sits above the lane guide; grades appear where they always have.
     const gradeY = hitY - Math.min(190 * unit, this.height * 0.3)
-    if (nowMs < 0 || (nowMs < 500 && this.judged.atMs < 0)) {
+    if (nowMs < 0 || (nowMs < 500 && this.judgedAt < 0)) {
       this.judgeText.position.y = Math.min(gradeY, hitY - laneWidth * 1.3 - 78 * unit)
       // 3, 2, 1 through the lead-in, then GO until the first note is judged.
       this.judgeText.text = digit === null ? 'READY' : digit === 0 ? 'GO!' : String(digit)
@@ -390,13 +489,17 @@ export class Stage {
       // The numbers are read from the back of a room: twice the size of a grade.
       const size = digit === null ? 1.3 : 2.2
       this.judgeText.scale.set(size * (this.motion && digit !== null ? 1 + 0.4 * Math.max(0, 1 - Math.max(0, sinceTick) / 200) : 1))
+      this.gradeText.alpha = 0
     } else {
-      const age = nowMs - this.judged.atMs
-      this.judgeText.position.y = gradeY
-      this.judgeText.text = GRADE_LABELS[this.judged.grade]
-      this.judgeText.style.fill = GRADE_COLORS[this.judged.grade]
-      this.judgeText.alpha = age < 0 || age > 650 ? 0 : age < 450 ? 1 : 1 - (age - 450) / 200
-      this.judgeText.scale.set(this.motion ? 1 + 0.35 * Math.max(0, 1 - age / 110) : 1)
+      // The grade word: PERFECT the biggest, each in its grade's colour; it pops and bounces.
+      const age = nowMs - this.judgedAt
+      const grade = this.judgedGrade
+      this.judgeText.alpha = 0
+      this.gradeText.text = GRADE_LABELS[grade]
+      this.gradeText.style.fill = GRADE_COLORS[grade]
+      this.gradeText.alpha = age < 0 || age > 650 ? 0 : age < 450 ? 1 : 1 - (age - 450) / 200
+      this.gradeText.scale.set(GRADE_SIZE[grade] * gradePop(age, motion))
+      this.gradeText.position.y = gradeY - gradeHop(age, motion) * unit
     }
 
     if (combo !== this.lastCombo) {
