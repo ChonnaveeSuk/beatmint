@@ -529,6 +529,8 @@ warm-commentary *args:
 
 # The four backup levels for the stage (web/public/fallback/ + manifest.json), made by the
 # real services: about $0.50 for all four. Songs already there are kept; `--force` remakes them.
+# `--rechart` composes nothing and calls no service: it charts the songs already on disk again
+# and rewrites their titles, tempo and note counts in the manifest.
 make-fallbacks *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- fallbacks {{args}}
 

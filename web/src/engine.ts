@@ -46,9 +46,13 @@ export function loadEngine(): Promise<unknown> {
   return ready
 }
 
-/** `boss`: chart the loudest stretch of the song as the boss's rage phase. */
-export function buildLevel(pcm: Float32Array, sampleRate: number, difficulty: Difficulty, boss = false): Level {
-  const json = (boss ? generateBossBeatmap : generateBeatmap)(pcm, sampleRate, DIFFICULTIES.indexOf(difficulty))
+/**
+ * `boss`: chart the loudest stretch of the song as the boss's rage phase.
+ * `askedBpm`: the tempo the song was asked for, when it was made from a prompt. A detected
+ * tempo that is twice, half, 3/2 or 2/3 of it is put right and the notes follow that grid.
+ */
+export function buildLevel(pcm: Float32Array, sampleRate: number, difficulty: Difficulty, boss = false, askedBpm?: number): Level {
+  const json = (boss ? generateBossBeatmap : generateBeatmap)(pcm, sampleRate, DIFFICULTIES.indexOf(difficulty), askedBpm)
   return { beatmap: JSON.parse(json) as Beatmap, json, hash: beatmapHash(json) }
 }
 

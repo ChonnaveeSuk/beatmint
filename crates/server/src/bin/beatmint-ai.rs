@@ -9,7 +9,7 @@
 //! Run through `just ai-smoke` / `just make-fallbacks`, which load `.env`. A missing key is
 //! not an error: the step that needs it is skipped and named.
 
-use beatmint_engine::{Difficulty, generate, generate_boss};
+use beatmint_engine::{Difficulty, generate_asked};
 use beatmint_server::ai::{self, SongPlan};
 use beatmint_server::announcer::{Announcer, Slot, VARIANTS};
 use beatmint_server::boss;
@@ -57,12 +57,19 @@ struct Chart {
 }
 
 /// Decodes with ffmpeg, as the server's transcoder does, and lets the engine chart the song.
-fn chart(path: &Path, difficulty: Difficulty) -> Result<Chart, String> {
-    chart_as(path, difficulty, false)
+/// `asked_bpm` is the tempo the brief asked the music for: a detected tempo that is twice,
+/// half, 3/2 or 2/3 of it is put right, as the browser does when it charts the song.
+fn chart(path: &Path, difficulty: Difficulty, asked_bpm: Option<u32>) -> Result<Chart, String> {
+    chart_as(path, difficulty, false, asked_bpm)
 }
 
 /// The same; `with_boss` charts a boss level, with a rage phase.
-fn chart_as(path: &Path, difficulty: Difficulty, with_boss: bool) -> Result<Chart, String> {
+fn chart_as(
+    path: &Path,
+    difficulty: Difficulty,
+    with_boss: bool,
+    asked_bpm: Option<u32>,
+) -> Result<Chart, String> {
     let ffmpeg = std::env::var("FFMPEG")
         .ok()
         .filter(|v| !v.trim().is_empty());
@@ -94,12 +101,9 @@ fn chart_as(path: &Path, difficulty: Difficulty, with_boss: bool) -> Result<Char
         .iter()
         .map(|b| f32::from_le_bytes(*b))
         .collect();
-    let made = if with_boss {
-        generate_boss(&pcm, SAMPLE_RATE, difficulty)
-    } else {
-        generate(&pcm, SAMPLE_RATE, difficulty)
-    };
-    let beatmap = made.map_err(|e| format!("engine: {e:?}"))?;
+    let asked = asked_bpm.map(f64::from);
+    let beatmap = generate_asked(&pcm, SAMPLE_RATE, difficulty, with_boss, asked)
+        .map_err(|e| format!("engine: {e:?}"))?;
     Ok(Chart {
         hp: beatmint_engine::boss::solo_hp(&beatmap),
         rage: beatmap.rage.as_ref().map(|rage| {
@@ -381,7 +385,7 @@ async fn smoke(
                 report["music"] =
                     json!({ "seconds": took, "bytes": song.len(), "model": providers.music_model });
                 println!("4/5 The engine charts the song");
-                engine = match chart(&path, plan.difficulty) {
+                engine = match chart(&path, plan.difficulty, Some(plan.bpm)) {
                     Ok(chart) => {
                         write(
                             &out.join("beatmap.json"),
@@ -709,7 +713,7 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
     println!("3/4 The engine charts the boss level");
     let started = Instant::now();
     if have_song {
-        match chart_as(&song_path, plan.difficulty, true) {
+        match chart_as(&song_path, plan.difficulty, true, Some(plan.bpm)) {
             Ok(chart) => {
                 write(
                     &out.join("beatmap.json"),
@@ -845,6 +849,102 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
     Ok(())
 }
 
+/// The tempo a brief asks the music for: the number before "BPM", if it names one.
+fn asked_bpm_in(brief: &str) -> Option<u32> {
+    let words: Vec<&str> = brief
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .find(|pair| pair[1].eq_ignore_ascii_case("bpm"))
+        .and_then(|pair| pair[0].parse().ok())
+        .filter(|bpm| (40..=240).contains(bpm))
+}
+
+/// Charts the backup songs already on disk again and rewrites their entries in the
+/// manifest: the title is checked, the tempo is read knowing what the brief asked for.
+/// Calls no service: no song is composed and no language model is asked.
+fn rechart_fallbacks(out: &Path) -> Result<(), String> {
+    let manifest_path = out.join("manifest.json");
+    let bytes = std::fs::read(&manifest_path)
+        .map_err(|e| format!("could not read {}: {e}", manifest_path.display()))?;
+    let mut manifest: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{} is not JSON: {e}", manifest_path.display()))?;
+    let levels = manifest["levels"]
+        .as_array_mut()
+        .ok_or("the manifest has no levels")?;
+    for (index, level) in levels.iter_mut().enumerate() {
+        let file = level["audio"].as_str().unwrap_or_default().to_string();
+        let prompt = level["prompt"].as_str().unwrap_or_default().to_string();
+        let path = out.join(&file);
+        println!("{}/{} {prompt}", index + 1, FALLBACKS.len());
+        if !FALLBACKS
+            .iter()
+            .any(|(slug, _)| file == format!("{slug}.mp3"))
+            || !path.exists()
+        {
+            println!("    {file}: not one of the backup songs on disk, left as it is");
+            continue;
+        }
+        let asked = level["askedBpm"]
+            .as_u64()
+            .map(|bpm| bpm as u32)
+            .or_else(|| asked_bpm_in(level["musicPrompt"].as_str().unwrap_or_default()));
+        // Older entries do not say how hard they were charted: it is the difficulty that
+        // gives the number of notes they recorded.
+        let known = level["difficulty"]
+            .as_str()
+            .and_then(|name| serde_json::from_value(json!(name)).ok());
+        let mut difficulty = known.unwrap_or(Difficulty::Normal);
+        if known.is_none() {
+            for candidate in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+                if json!(chart(&path, candidate, None)?.notes) == level["notes"] {
+                    difficulty = candidate;
+                }
+            }
+        }
+        let was = (
+            level["title"].clone(),
+            level["bpm"].clone(),
+            level["notes"].clone(),
+        );
+        let chart = chart(&path, difficulty, asked)?;
+        let title = ai::safe_title(level["title"].as_str().unwrap_or_default(), &prompt);
+        level["title"] = json!(title);
+        level["bpm"] = json!(chart.bpm);
+        level["notes"] = json!(chart.notes);
+        level["difficulty"] = json!(difficulty);
+        if let Some(asked) = asked {
+            level["askedBpm"] = json!(asked);
+        }
+        let asked = asked.map_or("no tempo in the brief".to_string(), |bpm| {
+            format!("asked for {bpm} BPM")
+        });
+        println!(
+            "    \"{title}\" · {:.1} BPM ({asked}) · {} notes at {difficulty:?}",
+            chart.bpm, chart.notes
+        );
+        let now = (
+            level["title"].clone(),
+            level["bpm"].clone(),
+            level["notes"].clone(),
+        );
+        if was != now {
+            println!("    was: {} · {} BPM · {} notes", was.0, was.1, was.2);
+        }
+    }
+    write(
+        &manifest_path,
+        &serde_json::to_vec_pretty(&manifest).unwrap(),
+    )?;
+    println!(
+        "manifest: {} · no service was called",
+        manifest_path.display()
+    );
+    Ok(())
+}
+
 async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(), String> {
     say_missing(providers);
     if !providers.can_compose() {
@@ -882,7 +982,9 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
         let started = Instant::now();
         let song = providers.compose_for(&mut plan, prompt).await?;
         write(&path, &song)?;
-        let chart = chart(&path, plan.difficulty)?;
+        // The plan's title is already checked; once more here, where it is written down.
+        plan.title = ai::safe_title(&plan.title, prompt);
+        let chart = chart(&path, plan.difficulty, Some(plan.bpm))?;
         println!(
             "    \"{}\" · {} s · {} kB · {:.1} BPM · {} notes",
             plan.title,
@@ -897,7 +999,7 @@ async fn fallbacks(providers: &Providers, out: &Path, force: bool) -> Result<(),
                 chart.notes
             );
         }
-        let entry = json!({ "title": plan.title, "audio": file, "prompt": prompt, "musicPrompt": plan.music_prompt, "bpm": chart.bpm, "notes": chart.notes });
+        let entry = json!({ "title": plan.title, "audio": file, "prompt": prompt, "musicPrompt": plan.music_prompt, "bpm": chart.bpm, "notes": chart.notes, "askedBpm": plan.bpm, "difficulty": plan.difficulty });
         let levels = manifest["levels"].as_array_mut().expect("set above");
         levels.retain(|level| level["audio"] != file.as_str());
         levels.push(entry);
@@ -1000,13 +1102,17 @@ async fn main() -> ExitCode {
             gemini_timing(&providers, &efforts, rounds, Duration::from_secs(pause)).await
         }
         Some("fallbacks") => {
-            fallbacks(&providers, &option("--out").unwrap_or_else(|| "web/public/fallback".into()), flag("--force")).await
+            let out = option("--out").unwrap_or_else(|| "web/public/fallback".into());
+            match flag("--rechart") {
+                true => rechart_fallbacks(&out),
+                false => fallbacks(&providers, &out, flag("--force")).await,
+            }
         }
         Some("commentary") => {
             let data_dir = option("--data").or_else(|| std::env::var("DATA_DIR").ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)).unwrap_or_else(|| "data".into());
             commentary(&providers, &data_dir, flag("--force")).await
         }
-        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force] [--out dir] | commentary [--force] [--data dir]".into()),
+        _ => Err("usage: beatmint-ai check | smoke [prompt] [--skip-gemini] [--skip-claude] [--models a,b] [--out dir] | boss [prompt] [--out dir] | gemini-timing [--efforts default,low] [--rounds n] [--pause s] | fallbacks [--force | --rechart] [--out dir] | commentary [--force] [--data dir]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

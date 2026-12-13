@@ -17,7 +17,7 @@ function deps(over: Partial<ForgeDeps> = {}) {
       return song
     },
     fetchSong: async (url) => (calls.push(['fetchSong', url]), bytes),
-    analyse: async (_song, difficulty) => (calls.push(['analyse', difficulty]), level),
+    analyse: async (_song, difficulty, askedBpm) => (calls.push(['analyse', difficulty, askedBpm]), level),
     upload: async (hash, title, _beatmap, _audio, prompt) => (calls.push(['upload', hash, title, prompt]), 'http://x/metadata.json'),
     mint: async (tokenUri, hash) => (calls.push(['mint', tokenUri, hash]), 7),
     ...over,
@@ -36,7 +36,8 @@ describe('forgeLevel', () => {
     expect(calls).toEqual([
       ['generate', 'synthwave night drive'],
       ['fetchSong', '/api/songs/s1/audio'],
-      ['analyse', 'hard'],
+      // The tempo the song was asked for goes to the engine, to settle half and double time.
+      ['analyse', 'hard', 150],
       ['upload', '0xabc', 'Night Drive', 'synthwave night drive'],
       ['mint', 'http://x/metadata.json', '0xabc'],
     ])
@@ -45,11 +46,11 @@ describe('forgeLevel', () => {
   it('makes a level from a backup song without the song service', async () => {
     const { all, calls } = deps({ generate: async () => Promise.reject(new Error('must not be called')) })
     const seen: ForgeStatus[] = []
-    const made = await forgeLevel({ kind: 'backup', title: 'Demo Loop', load: async () => bytes }, all, (status) => seen.push(status))
+    const made = await forgeLevel({ kind: 'backup', title: 'Demo Loop', askedBpm: 84, load: async () => bytes }, all, (status) => seen.push(status))
     expect(made.levelId).toBe(7)
     expect(seen.map((status) => status.stage)).toEqual(['analysing', 'analysing', 'uploading', 'minting'])
     expect(calls).toEqual([
-      ['analyse', 'normal'],
+      ['analyse', 'normal', 84],
       ['upload', '0xabc', 'Demo Loop', undefined],
       ['mint', 'http://x/metadata.json', '0xabc'],
     ])

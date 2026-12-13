@@ -616,13 +616,13 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
             return { bytes: await response.arrayBuffer(), type: response.headers.get('content-type') ?? 'audio/wav' }
           },
-          analyse: async (song, difficulty) => {
+          analyse: async (song, difficulty, askedBpm) => {
             await loadEngine()
             // decodeAudioData takes ownership of the buffer it is given, so it gets a copy.
             const buffer = await audioContext().decodeAudioData(song.bytes.slice(0))
             // Let the status paint before the synchronous analysis runs.
             await new Promise(requestAnimationFrame)
-            return buildLevel(toMono(buffer), buffer.sampleRate, difficulty, true)
+            return buildLevel(toMono(buffer), buffer.sampleRate, difficulty, true, askedBpm)
           },
           upload: uploadLevel,
           mint: async (tokenUri, hash) => {
@@ -736,7 +736,7 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
                 key={entry.audio}
                 className="btn btn-small btn-ghost"
                 disabled={!canMint}
-                onClick={() => void make({ kind: 'backup', title: entry.title, load: async () => ({ bytes: await fetchFallbackAudio(entry), type: 'audio/mpeg' }) })}
+                onClick={() => void make({ kind: 'backup', title: entry.title, askedBpm: entry.askedBpm, load: async () => ({ bytes: await fetchFallbackAudio(entry), type: 'audio/mpeg' }) })}
               >
                 {entry.title}
               </button>

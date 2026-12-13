@@ -14,6 +14,11 @@ const HARMONICS: [f64; 3] = [1.0, 2.0, 4.0];
 const MIN_CONFIDENCE: f64 = 0.15;
 const MIN_CONTRAST: f64 = 4.0;
 const STRONG_ONSETS_PER_SECOND: f64 = 4.0;
+/// The tempos a detector confuses with the real one: twice, half, and the two a dotted
+/// rhythm suggests. A song asked for at 84 BPM whose eighth notes are loud reads as 168.
+const RELATED: [f64; 4] = [2.0, 0.5, 1.5, 2.0 / 3.0];
+/// How far from such a ratio the detected tempo may be and still count as that confusion.
+const RELATED_TOLERANCE: f64 = 0.08;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Tempo {
@@ -118,6 +123,27 @@ fn beat_phase(onsets: &[Onset], period_ms: f64, sixteenth_phase_ms: f64) -> (f64
 /// Best-fitting tempo grid, or `None` when there are too few onsets. Check
 /// [`Tempo::is_steady`] before relying on it.
 pub fn estimate(onsets: &[Onset]) -> Option<Tempo> {
+    estimate_near(onsets, None)
+}
+
+/// The tempo `detected` should have been, when it is close to 2, 1/2, 3/2 or 2/3 of the
+/// tempo the song was asked for. `None` when it is near the asked tempo already, or
+/// unrelated to it.
+pub fn related_tempo(detected_bpm: f64, asked_bpm: f64) -> Option<f64> {
+    if !(detected_bpm > 0.0 && asked_bpm > 0.0) {
+        return None;
+    }
+    RELATED
+        .into_iter()
+        .find(|ratio| (detected_bpm / (asked_bpm * ratio) - 1.0).abs() <= RELATED_TOLERANCE)
+        .map(|ratio| detected_bpm / ratio)
+}
+
+/// Like [`estimate`], knowing the tempo the song was asked for. When the best-fitting grid
+/// is twice, half, 3/2 or 2/3 of that (within 8%), the grid near the asked tempo is used
+/// instead, as long as the onsets follow it steadily too. Without `asked_bpm`, or when the
+/// detected tempo is unrelated to it, this is exactly [`estimate`].
+pub fn estimate_near(onsets: &[Onset], asked_bpm: Option<f64>) -> Option<Tempo> {
     if onsets.len() < 8 {
         return None;
     }
@@ -156,30 +182,51 @@ pub fn estimate(onsets: &[Onset]) -> Option<Tempo> {
 
     // The winner may be half or double the felt tempo. Compare the octave neighbours,
     // penalising grids where many beats are empty.
-    let mut best: Option<(Tempo, f64)> = None;
-    for factor in [0.5, 1.0, 2.0] {
-        let candidate = coarse.0 * factor;
-        if !(MIN_BPM..=MAX_BPM).contains(&candidate) {
-            continue;
-        }
+    let grid_at = |candidate: f64| {
         let (bpm, confidence) = refine(&weighted, total_weight, candidate);
         let period_ms = 60_000.0 / bpm;
         let (_, phase) = probe(&weighted, 4.0 / period_ms);
         let sixteenth_phase = (-phase / TAU * (period_ms / 4.0)).rem_euclid(period_ms / 4.0);
         let (offset_ms, fill) = beat_phase(onsets, period_ms, sixteenth_phase);
         let score = confidence * prior(bpm) * (0.5 + 0.5 * fill);
+        let tempo = Tempo {
+            period_ms,
+            offset_ms,
+            confidence,
+            contrast: confidence / typical,
+        };
+        (tempo, score)
+    };
+    let mut best: Option<(Tempo, f64)> = None;
+    for factor in [0.5, 1.0, 2.0] {
+        let candidate = coarse.0 * factor;
+        if !(MIN_BPM..=MAX_BPM).contains(&candidate) {
+            continue;
+        }
+        let (tempo, score) = grid_at(candidate);
         if best.as_ref().is_none_or(|(_, s)| score > *s) {
-            best = Some((
-                Tempo {
-                    period_ms,
-                    offset_ms,
-                    confidence,
-                    contrast: confidence / typical,
-                },
-                score,
-            ));
+            best = Some((tempo, score));
         }
     }
+    let detected = best.map(|(tempo, _)| tempo)?;
 
-    best.map(|(tempo, _)| tempo)
+    // The song was asked for at a tempo this one is a simple multiple of: the detector
+    // locked on to the eighth notes, the half-time backbeat or a dotted figure. Look for
+    // the grid near what was asked: the best fit within 2.5% of the expected tempo.
+    if let Some(expected) = asked_bpm.and_then(|asked| related_tempo(detected.bpm(), asked)) {
+        let mut near = (expected, f64::MIN);
+        let mut bpm = expected * 0.975;
+        while bpm <= expected * 1.025 {
+            let fit = alignment(&weighted, total_weight, 60_000.0 / bpm);
+            if fit > near.1 {
+                near = (bpm, fit);
+            }
+            bpm += 0.1;
+        }
+        let (corrected, _) = grid_at(near.0);
+        if corrected.is_steady() {
+            return Some(corrected);
+        }
+    }
+    Some(detected)
 }

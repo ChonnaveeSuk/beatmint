@@ -16,14 +16,23 @@ pub fn engine_version() -> String {
 }
 
 /// `pcm` is mono samples in -1..1; `difficulty` is 0 easy, 1 normal, 2 hard. Returns beatmap JSON.
+/// `asked_bpm` is the tempo the song was asked for, when it was made from a prompt: a
+/// detected tempo that is twice, half, 3/2 or 2/3 of it is put right.
 #[wasm_bindgen(js_name = generateBeatmap)]
-pub fn generate_beatmap(pcm: &[f32], sample_rate: u32, difficulty: u8) -> Result<String, JsError> {
+pub fn generate_beatmap(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: u8,
+    asked_bpm: Option<f64>,
+) -> Result<String, JsError> {
     let difficulty = Difficulty::from_u8(difficulty)
         .ok_or_else(|| JsError::new("difficulty must be 0, 1 or 2"))?;
-    Ok(serde_json::to_string(&crate::generate(
+    Ok(serde_json::to_string(&crate::generate_asked(
         pcm,
         sample_rate,
         difficulty,
+        false,
+        asked_bpm,
     )?)?)
 }
 
@@ -34,13 +43,16 @@ pub fn generate_boss_beatmap(
     pcm: &[f32],
     sample_rate: u32,
     difficulty: u8,
+    asked_bpm: Option<f64>,
 ) -> Result<String, JsError> {
     let difficulty = Difficulty::from_u8(difficulty)
         .ok_or_else(|| JsError::new("difficulty must be 0, 1 or 2"))?;
-    Ok(serde_json::to_string(&crate::generate_boss(
+    Ok(serde_json::to_string(&crate::generate_asked(
         pcm,
         sample_rate,
         difficulty,
+        true,
+        asked_bpm,
     )?)?)
 }
 

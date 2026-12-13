@@ -22,7 +22,6 @@ function check(name, condition, detail = '') {
 }
 
 const boss = (page) => page.evaluate(() => window.__beatmintBoss?.() ?? null)
-const songNow = (page) => page.evaluate(() => window.__beatmintSongNow?.() ?? null)
 
 /**
  * A stand-in player with a person's spread of timing (about ±25 ms). Each press is handed to

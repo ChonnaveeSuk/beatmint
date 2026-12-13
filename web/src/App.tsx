@@ -31,6 +31,8 @@ type Screen = 'home' | 'play' | 'result' | 'calibrate'
 
 interface Analysed extends Track {
   mono: Float32Array
+  /** The tempo the song was asked for, if it was made from a prompt. */
+  askedBpm?: number
   /** The audio as it would be stored for other players: original file bytes, or a WAV of the samples. */
   source: { bytes: ArrayBuffer; type: string }
 }
@@ -107,7 +109,7 @@ function App() {
   }, [])
 
   /** Returns the level that came out of it, or null. `fromPrompt` keeps the prompt flow's progress on screen. */
-  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty, fromPrompt = false): Promise<StageSet | null> => {
+  const analyse = async (title: string, load: () => Promise<Loaded>, forDifficulty: Difficulty, fromPrompt = false, askedBpm?: number): Promise<StageSet | null> => {
     if (!fromPrompt) {
       setForge(null)
       setTrackPrompt('')
@@ -123,8 +125,8 @@ function App() {
       // Let the status paint before the synchronous analysis runs.
       await new Promise(requestAnimationFrame)
       const mono = toMono(buffer)
-      setTrack({ title, buffer, mono, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
-      const built = buildLevel(mono, buffer.sampleRate, forDifficulty, features.bossMode)
+      setTrack({ title, buffer, mono, askedBpm, source: source ?? { bytes: encodeWav(mono, buffer.sampleRate), type: 'audio/wav' } })
+      const built = buildLevel(mono, buffer.sampleRate, forDifficulty, features.bossMode, askedBpm)
       setLevel(built)
       return { title, buffer, level: built }
     } catch (reason) {
@@ -168,6 +170,7 @@ function App() {
       },
       plan.difficulty,
       true,
+      plan.bpm,
     )
     setForge(made ? { stage: 'ready', title: plan.title, since: performance.now() } : null)
   }
@@ -177,7 +180,7 @@ function App() {
     if (!track) return
     try {
       setError('')
-      setLevel(buildLevel(track.mono, track.buffer.sampleRate, next, features.bossMode))
+      setLevel(buildLevel(track.mono, track.buffer.sampleRate, next, features.bossMode, track.askedBpm))
     } catch (reason) {
       setLevel(null)
       setError(`สร้างโน้ตระดับนี้ไม่ได้ (${reason instanceof Error ? reason.message : String(reason)})`)
@@ -393,7 +396,7 @@ function App() {
         onPlayNow={playNow}
         onchain={!!chain}
         fallbacks={fallbacks}
-        onFallback={(entry) => analyse(entry.title, async () => decodeBytes(await fetchFallbackAudio(entry), 'audio/mpeg'), difficulty)}
+        onFallback={(entry) => analyse(entry.title, async () => decodeBytes(await fetchFallbackAudio(entry), 'audio/mpeg'), difficulty, false, entry.askedBpm)}
         onDifficulty={changeDifficulty}
         onStart={start}
         onCalibrate={() => setScreen('calibrate')}

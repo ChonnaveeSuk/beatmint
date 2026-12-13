@@ -22,13 +22,13 @@ export interface SongBytes {
 }
 
 /** Where the song comes from: the song service, or a song that needs no service at all. */
-export type ForgeSource = { kind: 'prompt'; prompt: string } | { kind: 'backup'; title: string; load: () => Promise<SongBytes> }
+export type ForgeSource = { kind: 'prompt'; prompt: string } | { kind: 'backup'; title: string; askedBpm?: number; load: () => Promise<SongBytes> }
 
 export interface ForgeDeps {
   generate(prompt: string, onStatus: (status: SongStatus) => void): Promise<GeneratedSong>
   fetchSong(url: string): Promise<SongBytes>
-  /** Decodes the song and charts it, with a rage phase for the boss. */
-  analyse(song: SongBytes, difficulty: Difficulty): Promise<Level>
+  /** Decodes the song and charts it, with a rage phase for the boss. `askedBpm` is the tempo the song was asked for. */
+  analyse(song: SongBytes, difficulty: Difficulty, askedBpm?: number): Promise<Level>
   /** Stores the level on the server; returns the token URI. */
   upload(hash: string, title: string, beatmap: Beatmap, audio: SongBytes, prompt?: string): Promise<string>
   /** Mints the level; null when the wallet's owner turned the transaction down. */
@@ -81,7 +81,7 @@ export async function forgeLevel(source: ForgeSource, deps: ForgeDeps, onStatus:
       song = await source.load()
     }
     enter('analysing')
-    const level = await deps.analyse(song, difficulty)
+    const level = await deps.analyse(song, difficulty, source.kind === 'prompt' ? bpm : source.askedBpm)
     enter('uploading')
     const tokenUri = await deps.upload(level.hash, title ?? 'BeatMint level', level.beatmap, song, prompt)
     enter('minting')

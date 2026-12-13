@@ -3,7 +3,7 @@
 use crate::beatmap::{Beatmap, Difficulty, FORMAT, LANES, Note, Section};
 use crate::boss::loudest_section;
 use crate::onset::{BANDS, Onset, pick_onsets, spectral_flux};
-use crate::tempo::{Tempo, estimate};
+use crate::tempo::{Tempo, estimate, estimate_near};
 
 /// Time the player gets before the first note and after the last one.
 const LEAD_IN_MS: f64 = 1000.0;
@@ -566,7 +566,21 @@ pub fn generate(
     sample_rate: u32,
     difficulty: Difficulty,
 ) -> Result<Beatmap, GenerateError> {
-    build(pcm, sample_rate, difficulty, false)
+    build(pcm, sample_rate, difficulty, false, None)
+}
+
+/// [`generate`] (or [`generate_boss`] with `boss`) for a song that was asked for at a known
+/// tempo. A detected tempo that is twice, half, 3/2 or 2/3 of `asked_bpm` (within 8%) is
+/// replaced by the grid near `asked_bpm`, and the notes are placed on that grid. With
+/// `None`, or a detected tempo unrelated to it, the result is the same as without.
+pub fn generate_asked(
+    pcm: &[f32],
+    sample_rate: u32,
+    difficulty: Difficulty,
+    boss: bool,
+    asked_bpm: Option<f64>,
+) -> Result<Beatmap, GenerateError> {
+    build(pcm, sample_rate, difficulty, boss, asked_bpm)
 }
 
 /// Builds the beatmap of a boss level: the same chart as [`generate`], except that the
@@ -578,7 +592,7 @@ pub fn generate_boss(
     sample_rate: u32,
     difficulty: Difficulty,
 ) -> Result<Beatmap, GenerateError> {
-    build(pcm, sample_rate, difficulty, true)
+    build(pcm, sample_rate, difficulty, true, None)
 }
 
 fn build(
@@ -586,6 +600,7 @@ fn build(
     sample_rate: u32,
     difficulty: Difficulty,
     boss: bool,
+    asked_bpm: Option<f64>,
 ) -> Result<Beatmap, GenerateError> {
     if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
         return Err(GenerateError::SampleRate(sample_rate));
@@ -608,7 +623,7 @@ fn build(
     let profile_jack_gap_ms = profile.jack_gap_ms;
 
     let onsets = pick_onsets(&spectral_flux(pcm, sample_rate));
-    let tempo = estimate(&onsets).filter(Tempo::is_steady);
+    let tempo = estimate_near(&onsets, asked_bpm).filter(Tempo::is_steady);
     let candidates = place_on_grid(&onsets, tempo, profile.subdivisions);
     let (mut selected, intro_end_ms) = intro_ramp(thin(candidates, &profile, duration_ms));
     let rage = if boss && !selected.is_empty() {
