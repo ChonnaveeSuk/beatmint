@@ -257,6 +257,114 @@ shots label="after": (_with-stack "SHOT_LABEL=" + label + " node e2e/shots.mjs")
 # if this prompt was made before) and the announcer speaks on the result screen.
 record-demo: (_with-stack "node e2e/record-demo.mjs")
 
+# If the PDF cannot be made (no Chromium for Playwright), open target/RUNBOOK_DEMO_DAY.html
+# in a browser and print it (Ctrl+P, A4).
+# The demo-day runbook as an A4 PDF to print and carry: target/RUNBOOK_DEMO_DAY.pdf
+runbook:
+    #!/usr/bin/env python3
+    import html, os, re, shutil, subprocess, sys
+    lines = open('docs/RUNBOOK_DEMO_DAY.md', encoding='utf-8').read().splitlines()
+
+    def inline(text):
+        parts = text.split('`')
+        out = []
+        for i, part in enumerate(parts):
+            part = html.escape(part)
+            if i % 2:
+                out.append('<code>' + part + '</code>')
+            else:
+                out.append(re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', part))
+        return ''.join(out)
+
+    body, para, i = [], [], 0
+    def flush():
+        if para:
+            body.append('<p>' + ' '.join(inline(t) for t in para) + '</p>')
+            para.clear()
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if stripped.startswith('```'):
+            flush()
+            code, i = [], i + 1
+            while i < len(lines) and not lines[i].strip().startswith('```'):
+                code.append(lines[i][indent:])
+                i += 1
+            body.append('<pre style="margin-left:%.1fem">%s</pre>' % (indent * 0.6, html.escape('\n'.join(code))))
+        elif stripped.startswith('|'):
+            flush()
+            rows = []
+            while i < len(lines) and lines[i].strip().startswith('|'):
+                cells = [c.strip() for c in lines[i].strip().strip('|').split('|')]
+                if not all(re.fullmatch(r':?-+:?', c) for c in cells):
+                    rows.append(cells)
+                i += 1
+            i -= 1
+            head = ''.join('<th>' + inline(c) + '</th>' for c in rows[0])
+            rest = ''.join('<tr>' + ''.join('<td>' + inline(c) + '</td>' for c in row) + '</tr>' for row in rows[1:])
+            body.append('<table><tr>' + head + '</tr>' + rest + '</table>')
+        elif stripped.startswith('#'):
+            flush()
+            level = len(stripped) - len(stripped.lstrip('#'))
+            body.append('<h%d>%s</h%d>' % (level, inline(stripped[level:].strip()), level))
+        elif re.match(r'(- |\d+\. )', stripped):
+            flush()
+            mark, text = stripped.split(' ', 1)
+            mark = '•' if mark == '-' else mark
+            body.append('<div class="li" style="margin-left:%.1fem"><span>%s</span>%s</div>' % (indent * 0.6, mark, inline(text)))
+        elif not stripped:
+            flush()
+        elif indent and body and body[-1].startswith('<div class="li"'):
+            body[-1] = body[-1][:-len('</div>')] + ' ' + inline(stripped) + '</div>'
+        else:
+            para.append(stripped)
+        i += 1
+    flush()
+
+    style = """
+    body { font-family: 'Noto Sans Thai', 'TH Sarabun New', sans-serif; font-size: 10pt; line-height: 1.34; color: #000; }
+    h1 { font-size: 15pt; margin: 0 0 3pt; }
+    h2 { font-size: 12pt; margin: 9pt 0 3pt; padding-top: 3pt; border-top: 1.5pt solid #000; page-break-after: avoid; }
+    p { margin: 2pt 0; }
+    .li { margin: 1pt 0; padding-left: 1.3em; text-indent: -1.3em; }
+    .li span { display: inline-block; width: 1.3em; text-indent: 0; font-weight: bold; }
+    pre { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.5pt; background: #eee; border: 0.7pt solid #999; padding: 3pt 5pt; margin: 2pt 0 3pt; white-space: pre-wrap; page-break-inside: avoid; }
+    code { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.8pt; background: #eee; padding: 0 2pt; }
+    pre code { background: none; }
+    table { border-collapse: collapse; width: 100%; margin: 3pt 0; font-size: 9.5pt; }
+    th, td { border: 0.7pt solid #666; padding: 2pt 4pt; vertical-align: top; text-align: left; }
+    th { background: #ddd; }
+    tr { page-break-inside: avoid; }
+    """
+    page = '<!doctype html><html lang="th"><head><meta charset="utf-8"><style>' + style + '</style></head><body>' + '\n'.join(body) + '</body></html>'
+    open('target/RUNBOOK_DEMO_DAY.html', 'w', encoding='utf-8').write(page)
+    # Chromium (installed for the e2e) lays out Thai next to code and bold correctly;
+    # wkhtmltopdf overlapped them.
+    printer = """
+    const { chromium } = require('playwright')
+    ;(async () => {
+      const browser = await chromium.launch()
+      const page = await browser.newPage()
+      await page.goto('file://' + process.argv[1])
+      await page.evaluate(() => document.fonts.ready)
+      await page.pdf({ path: process.argv[2], format: 'A4', printBackground: true, margin: { top: '11mm', bottom: '13mm', left: '12mm', right: '12mm' },
+        displayHeaderFooter: true, headerTemplate: '<span></span>',
+        footerTemplate: '<div style="width:100%;text-align:center;font-size:8px"><span class="pageNumber"></span>/<span class="totalPages"></span></div>' })
+      await browser.close()
+    })()
+    """
+    made = subprocess.run(['node', '-e', printer, os.path.abspath('target/RUNBOOK_DEMO_DAY.html'), os.path.abspath('target/RUNBOOK_DEMO_DAY.pdf')], cwd='web')
+    if made.returncode != 0:
+        print('could not make the PDF: open target/RUNBOOK_DEMO_DAY.html in a browser and print it (Ctrl+P, A4)')
+        print('  explorer.exe "$(wslpath -w target/RUNBOOK_DEMO_DAY.html)"')
+        sys.exit(1)
+    pages = ''
+    if shutil.which('pdfinfo'):
+        info = subprocess.run(['pdfinfo', 'target/RUNBOOK_DEMO_DAY.pdf'], capture_output=True, text=True).stdout
+        pages = ' · ' + next((l.split()[-1] for l in info.splitlines() if l.startswith('Pages:')), '?') + ' pages A4'
+    print('target/RUNBOOK_DEMO_DAY.pdf' + pages)
+
 # The Boss Rush backup video for the stage, into target/demo-video/ (not committed): the
 # projector screen and a phone recorded on a local chain (Boss Rush, 3 forms), then cut, with
 # Thai captions and the game's own sounds put back, into beatmint-demo.mp4 (2-3 min) and
