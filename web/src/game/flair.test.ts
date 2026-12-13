@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_FLASH_MS, RING_MS, SQUASH_MS, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GLOW_COMBO, GRADE_SIZE, LANE_DARK_MS, LANE_FLASH_MS, MISS_EDGE_MS, RING_MS, SQUASH_MS, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
 
 describe('a hit', () => {
   it('squashes the receptor, springs it back past rest, and leaves it at rest', () => {
@@ -85,5 +85,20 @@ describe('the combo', () => {
   it('brings FEVER! in big and settles it', () => {
     expect(feverPop(0)).toBeCloseTo(1.8)
     expect(feverPop(600)).toBeCloseTo(1, 2)
+  })
+})
+
+describe('a miss', () => {
+  it('flashes the screen edges red and lets them fade', () => {
+    expect(missEdge(0)).toBeCloseTo(0.6)
+    expect(missEdge(MISS_EDGE_MS / 2)).toBeLessThan(missEdge(0))
+    expect(missEdge(MISS_EDGE_MS)).toBe(0)
+    expect(missEdge(-1)).toBe(0)
+  })
+
+  it('darkens the lane for about 150 ms, never so much that a note there is lost', () => {
+    expect(laneDark(0)).toBeLessThanOrEqual(0.5)
+    expect(laneDark(0)).toBeGreaterThan(0.3)
+    expect(laneDark(LANE_DARK_MS)).toBe(0)
   })
 })

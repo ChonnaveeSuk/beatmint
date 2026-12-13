@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js
 import type { BossSprite } from '../boss'
 import type { Beatmap } from '../engine'
 import { Effects } from './effects'
-import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneFlash, receptorSquash, ringAt } from './flair'
+import { FEVER_COMBO, GRADE_SIZE, RING_POOL, beatAccent, beatOnGrid, beatPulse, comboGlow, feverPop, gradeHop, gradePop, laneDark, laneFlash, missEdge, receptorSquash, ringAt } from './flair'
 import { GRADE_LABELS, LANE_COLORS, LANE_KEYS } from './lanes'
 import { countdownDigit } from './sfx'
 
@@ -69,19 +69,22 @@ function ringTexture(): Texture {
   return Texture.from(canvas)
 }
 
-/** A soft bar of light, clear at both sides and bright in the middle; stretched and tinted. */
-function glowTexture(): Texture {
+/**
+ * A soft bar of light, clear at both sides and bright in the middle; stretched and tinted.
+ * Across (left to right), or `down` (top to bottom).
+ */
+function glowTexture(down = false): Texture {
   const canvas = document.createElement('canvas')
-  canvas.width = 64
-  canvas.height = 4
+  canvas.width = down ? 4 : 64
+  canvas.height = down ? 64 : 4
   const context = canvas.getContext('2d')
   if (context) {
-    const gradient = context.createLinearGradient(0, 0, 64, 0)
+    const gradient = down ? context.createLinearGradient(0, 0, 0, 64) : context.createLinearGradient(0, 0, 64, 0)
     gradient.addColorStop(0, 'rgba(255,255,255,0)')
     gradient.addColorStop(0.5, 'rgba(255,255,255,1)')
     gradient.addColorStop(1, 'rgba(255,255,255,0)')
     context.fillStyle = gradient
-    context.fillRect(0, 0, 64, 4)
+    context.fillRect(0, 0, canvas.width, canvas.height)
   }
   return Texture.from(canvas)
 }
@@ -151,6 +154,11 @@ export class Stage {
   private readonly beatBg = new Sprite(Texture.WHITE)
   private readonly screenEdges: Sprite[] = []
   private beatShown = 0
+  // A miss: the screen's edges flash red (left, right, top, bottom) and the lane darkens.
+  private readonly missEdges: Sprite[] = []
+  private readonly laneDarks: Sprite[] = []
+  private readonly missLaneAt = new Float64Array(4).fill(-1e9)
+  private missAt = -1e9
   private comboChangedAt = -1e9
   private shakeAt = -1e9
   private shakeSize = 0
@@ -262,6 +270,20 @@ export class Stage {
       sprite.visible = false
       this.edgeGlows.push(sprite)
     }
+    const glowDown = glowTexture(true)
+    for (let side = 0; side < 4; side++) {
+      const sprite = new Sprite(side < 2 ? glow : glowDown)
+      sprite.anchor.set(side < 2 ? 0.5 : 0, side < 2 ? 0 : 0.5)
+      sprite.tint = 0xff2a4a
+      sprite.visible = false
+      this.missEdges.push(sprite)
+    }
+    for (let lane = 0; lane < 4; lane++) {
+      const shade = new Sprite(Texture.WHITE)
+      shade.tint = 0x000000
+      shade.visible = false
+      this.laneDarks.push(shade)
+    }
     const ring = ringTexture()
     for (let i = 0; i < RING_POOL; i++) {
       const sprite = new Sprite(ring)
@@ -271,7 +293,8 @@ export class Stage {
       this.rings.push(sprite)
     }
 
-    app.stage.addChild(this.spectrum, this.feverBg, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(this.spectrum, this.feverBg, this.background, this.beatBg, ...this.screenEdges, ...this.edgeGlows, ...this.laneFlashes, ...this.receptors, this.notes, ...this.laneDarks, this.effects, ...this.rings, this.juice.layer, ...this.keyLabels, this.guide, ...this.guideLabels)
+    app.stage.addChild(...this.missEdges)
     app.stage.addChild(this.comboText, this.comboLabel, this.feverText, this.judgeText, this.gradeText, this.scoreText, this.milestoneText)
   }
 
@@ -363,6 +386,8 @@ export class Stage {
     this.noteState[note] = MISSED
     this.judgedGrade = MISS
     this.judgedAt = nowMs
+    this.missAt = nowMs
+    this.missLaneAt[this.beatmap.notes[note].lane] = nowMs
     this.shake(nowMs, 3)
   }
 
@@ -424,6 +449,19 @@ export class Stage {
     this.beatBg.position.set(left, 0)
     this.beatBg.setSize(laneWidth * 4, hitY + bar)
     const edgeWidth = (this.wide ? 70 : 26) * unit
+    const redWidth = (this.wide ? 110 : 40) * unit
+    this.missEdges[0].position.set(0, 0)
+    this.missEdges[1].position.set(width, 0)
+    this.missEdges[0].setSize(redWidth * 2, height)
+    this.missEdges[1].setSize(redWidth * 2, height)
+    this.missEdges[2].position.set(0, 0)
+    this.missEdges[3].position.set(0, height)
+    this.missEdges[2].setSize(width, redWidth * 2)
+    this.missEdges[3].setSize(width, redWidth * 2)
+    for (let lane = 0; lane < 4; lane++) {
+      this.laneDarks[lane].position.set(left + lane * laneWidth, 0)
+      this.laneDarks[lane].setSize(laneWidth, height)
+    }
     for (let side = 0; side < 2; side++) {
       this.screenEdges[side].position.set(side ? width : 0, 0)
       this.screenEdges[side].setSize(edgeWidth * 2, height)
@@ -514,6 +552,7 @@ export class Stage {
     }
     this.drawBeat(nowMs)
     this.drawCombo(nowMs, combo)
+    this.drawMiss(nowMs)
 
     const ring = this.ringPoint
     for (let i = 0; i < RING_POOL; i++) {
@@ -631,6 +670,20 @@ export class Stage {
     this.beatShown = pulse
   }
 
+  /** After a miss the screen's edges flash red and the missed note's lane darkens. Full effects only. */
+  private drawMiss(nowMs: number): void {
+    const red = this.motion ? missEdge(nowMs - this.missAt) : 0
+    for (let side = 0; side < 4; side++) {
+      this.missEdges[side].visible = red > 0
+      this.missEdges[side].alpha = red
+    }
+    for (let lane = 0; lane < 4; lane++) {
+      const shade = this.motion ? laneDark(nowMs - this.missLaneAt[lane]) : 0
+      this.laneDarks[lane].visible = shade > 0
+      this.laneDarks[lane].alpha = shade
+    }
+  }
+
   /**
    * The lanes' edges glow from 20 in a row, brighter on each beat; from 50, FEVER! and the
    * background takes a new colour on every beat, until a miss ends the combo. Full effects only.
@@ -673,8 +726,13 @@ export class Stage {
   }
 
   /** What the extra effects are showing now; for the end-to-end test. */
-  flair(): { fever: boolean; glow: number; beat: number } {
-    return { fever: this.inFever, glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0, beat: this.beatShown }
+  flair(): { fever: boolean; glow: number; beat: number; missRed: number } {
+    return {
+      fever: this.inFever,
+      glow: this.edgeGlows[0].visible ? this.edgeGlows[0].alpha : 0,
+      beat: this.beatShown,
+      missRed: this.missEdges[0].visible ? this.missEdges[0].alpha : 0,
+    }
   }
 
   /**

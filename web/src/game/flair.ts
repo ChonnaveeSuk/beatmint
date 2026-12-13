@@ -113,3 +113,26 @@ export function feverPop(ageMs: number): number {
 export function beatAccent(beat: number): number {
   return ((beat % 4) + 4) % 4 === 0 ? 1 : 0.55
 }
+
+// ---- a miss
+
+/** The screen's edges flash red this long. */
+export const MISS_EDGE_MS = 260
+/** The missed note's lane stays dark this long. */
+export const LANE_DARK_MS = 150
+
+/** Alpha of the red at the screen's edges `ageMs` after a miss. */
+export function missEdge(ageMs: number): number {
+  if (!(ageMs >= 0 && ageMs < MISS_EDGE_MS)) return 0
+  const fade = 1 - ageMs / MISS_EDGE_MS
+  return 0.6 * fade * fade
+}
+
+/**
+ * Alpha of the shade over the missed note's lane. Light enough that a note coming down the
+ * same lane in those 150 ms is still plain to see.
+ */
+export function laneDark(ageMs: number): number {
+  if (!(ageMs >= 0 && ageMs < LANE_DARK_MS)) return 0
+  return 0.42 * (1 - ageMs / LANE_DARK_MS)
+}
