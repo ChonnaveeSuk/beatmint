@@ -5,6 +5,7 @@ pub mod announcer;
 pub mod boss;
 pub mod chain;
 pub mod config;
+pub mod gate;
 pub mod host;
 pub mod providers;
 pub mod raid;
@@ -787,7 +788,11 @@ async fn boss_for_song(state: &AppState, plan: &ai::SongPlan, prompt: &str) -> b
         let speak = |line: boss::Line| {
             let text = boss.line(line).to_string();
             async move {
-                let spoken = tokio::time::timeout(BOSS_VOICE_WAIT, providers.speak(&text)).await;
+                let spoken = tokio::time::timeout(
+                    BOSS_VOICE_WAIT,
+                    providers.speak(&text, gate::Priority::Show),
+                )
+                .await;
                 (
                     line,
                     spoken.unwrap_or_else(|_| Err("ElevenLabs speech: no voice in time".into())),

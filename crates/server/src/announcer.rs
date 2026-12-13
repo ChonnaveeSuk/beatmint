@@ -8,6 +8,7 @@
 //! When Claude cannot be used, the built-in line for the slot is stored and voiced instead.
 //! It stays until `beatmint-ai commentary --force` writes the lines again.
 
+use crate::gate::Priority;
 use crate::providers::{Moment, Providers};
 use crate::store::Store;
 use std::collections::HashSet;
@@ -129,7 +130,7 @@ impl Announcer {
         text: &str,
     ) -> Result<(), String> {
         let made = async {
-            let audio = providers.speak(text).await?;
+            let audio = providers.speak(text, Priority::Commentary).await?;
             store
                 .save_commentary_audio(&slot.name(), &audio)
                 .await

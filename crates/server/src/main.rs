@@ -94,9 +94,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match (config.mock_ai, &providers) {
         (true, _) => println!("songs come from the built-in mock (MOCK_AI=1)"),
         (false, Some(p)) => println!(
-            "songs are made by {} and ElevenLabs {}",
+            "songs are made by {} and ElevenLabs {} (at most {} ElevenLabs requests at a time)",
             p.llm_order(),
-            p.music_model
+            p.music_model,
+            p.elevenlabs_at_once()
         ),
         (false, None) => println!(
             "song generation is off: set GEMINI_API_KEY or ANTHROPIC_API_KEY, and ELEVENLABS_API_KEY, or MOCK_AI=1"

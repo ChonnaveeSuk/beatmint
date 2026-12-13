@@ -13,6 +13,7 @@ use beatmint_engine::{Difficulty, generate, generate_boss};
 use beatmint_server::ai::{self, SongPlan};
 use beatmint_server::announcer::{Announcer, Slot, VARIANTS};
 use beatmint_server::boss;
+use beatmint_server::gate::Priority;
 use beatmint_server::providers::{Moment, Providers, SONG_MS};
 use beatmint_server::store::Store;
 use serde_json::{Value, json};
@@ -149,6 +150,10 @@ fn check(providers: &Providers) {
         providers.commentary_model,
         providers.music_model,
         providers.speech_model
+    );
+    println!(
+        "ElevenLabs: at most {} requests at the same time (ELEVENLABS_MAX_CONCURRENCY)",
+        providers.elevenlabs_at_once()
     );
     if !providers.can_plan() {
         println!("no language model key: plans, bosses and lines will be the built-in ones");
@@ -431,7 +436,7 @@ async fn smoke(
         }
         println!("    line: {line}");
         let started = Instant::now();
-        match providers.speak(&line).await {
+        match providers.speak(&line, Priority::Commentary).await {
             Ok(voice) => {
                 let took = seconds(started);
                 let path = out.join("commentary.mp3");
@@ -644,7 +649,11 @@ async fn boss_smoke(providers: &Providers, prompt: &str, out: &Path) -> Result<(
             let text = made_boss.line(line).to_string();
             async move {
                 let started = Instant::now();
-                (line, providers.speak(&text).await, seconds(started))
+                (
+                    line,
+                    providers.speak(&text, Priority::Show).await,
+                    seconds(started),
+                )
             }
         };
         let [opening, half, victory, defeat] = boss::Line::ALL;

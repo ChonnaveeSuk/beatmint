@@ -18,6 +18,7 @@
 
 use crate::ai::{self, SongPlan};
 use crate::boss::Boss;
+use crate::gate::{self, Gate, Priority};
 use beatmint_engine::Difficulty;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -206,6 +207,8 @@ pub struct Providers {
     gemini_tuning: Arc<Mutex<GeminiTuning>>,
     anthropic_key: Option<String>,
     elevenlabs_key: Option<String>,
+    /// Every request to ElevenLabs waits here for a place; shared by every copy.
+    eleven: Arc<Gate>,
     voice_id: Option<String>,
     pub plan_model: String,
     pub commentary_model: String,
@@ -310,16 +313,55 @@ fn var(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// The start of an error body, on one line, for a log or a terminal.
-fn excerpt(body: &str) -> String {
-    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    flat.chars().take(300).collect()
+/// What a failed reply says, short enough for a log line: the status, the service's own
+/// code when it gives one, and the start of its message. Never the whole body.
+pub fn brief(status: u16, body: &str) -> String {
+    const MESSAGE_CHARS: usize = 120;
+    let one_line = |text: &str| -> String {
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        match flat.chars().count() > MESSAGE_CHARS {
+            true => flat.chars().take(MESSAGE_CHARS).collect::<String>() + "...",
+            false => flat,
+        }
+    };
+    let Ok(json) = serde_json::from_str::<Value>(body) else {
+        return format!("HTTP {status}: {}", one_line(body))
+            .trim_end_matches([':', ' '])
+            .to_string();
+    };
+    // Gemini wraps its error in a list; ElevenLabs calls it `detail`; the others `error`.
+    let json = json.get(0).unwrap_or(&json);
+    let inner = [&json["error"], &json["detail"], json]
+        .into_iter()
+        .find(|v| v.is_object() || v.is_string())
+        .unwrap_or(json);
+    let code = ["code", "status", "type"]
+        .into_iter()
+        .find_map(|name| inner[name].as_str())
+        .filter(|code| code.len() <= 60);
+    let message = inner["message"].as_str().or(inner.as_str()).unwrap_or("");
+    let mut line = format!("HTTP {status}");
+    if let Some(code) = code {
+        line.push_str(&format!(" {code}"));
+    }
+    if !message.is_empty() {
+        line.push_str(&format!(": {}", one_line(message)));
+    }
+    line
+}
+
+/// True for the 429 that means "too many requests at the same time", which is worth
+/// another try a moment later. Any other 429 (the credit has run out) is not.
+fn is_concurrency_limit(status: u16, body: &str) -> bool {
+    status == 429
+        && serde_json::from_str::<Value>(body)
+            .is_ok_and(|json| json["detail"]["code"] == "concurrent_limit_exceeded")
 }
 
 async fn failed(what: &str, response: reqwest::Response) -> String {
-    let status = response.status();
+    let status = response.status().as_u16();
     let body = response.text().await.unwrap_or_default();
-    format!("{what}: HTTP {status}: {}", excerpt(&body))
+    format!("{what}: {}", brief(status, &body))
 }
 
 /// Why no music came back. `refused` when the music service turned the request itself down.
@@ -372,6 +414,7 @@ impl Providers {
             gemini_tuning: Default::default(),
             anthropic_key: var("ANTHROPIC_API_KEY"),
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
+            eleven: Gate::from_env(),
             voice_id: var("ELEVENLABS_VOICE_ID"),
             plan_model: var("ANTHROPIC_MODEL").unwrap_or_else(|| "claude-opus-5-5".into()),
             commentary_model: var("ANTHROPIC_COMMENTARY_MODEL")
@@ -398,6 +441,7 @@ impl Providers {
             gemini_tuning: Default::default(),
             anthropic_key: Some("test-anthropic".into()),
             elevenlabs_key: Some("test-eleven".into()),
+            eleven: Gate::new(gate::DEFAULT_MAX),
             voice_id: Some("voice1".into()),
             plan_model: "claude-opus-5-5".into(),
             commentary_model: "claude-opus-5-5".into(),
@@ -407,6 +451,12 @@ impl Providers {
             elevenlabs_url: base_url.into(),
             http: reqwest::Client::new(),
         }
+    }
+
+    /// For tests: the same services behind another gate.
+    pub fn with_gate(mut self, gate: Arc<Gate>) -> Providers {
+        self.eleven = gate;
+        self
     }
 
     /// For tests: the same, with Gemini's key set and Gemini at `base_url` too.
@@ -430,6 +480,11 @@ impl Providers {
             gemini_key: None,
             ..self.clone()
         }
+    }
+
+    /// How many requests to ElevenLabs run at the same time.
+    pub fn elevenlabs_at_once(&self) -> usize {
+        self.eleven.max()
     }
 
     pub fn has_gemini(&self) -> bool {
@@ -542,15 +597,15 @@ impl Providers {
             } else if json_mode && text.contains("response_format") {
                 tuning.json_mode_refused = true;
             }
-            return Err(format!("HTTP {status}: {}", excerpt(&text)));
+            return Err(brief(status.as_u16(), &text));
         }
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
-            let why = match status.as_u16() {
-                429 => " (over the quota)",
-                _ => "",
-            };
-            return Err(format!("HTTP {status}{why}: {}", excerpt(&text)));
+            let said = brief(status.as_u16(), &text);
+            return Err(match status.as_u16() {
+                429 => format!("{said} (over the quota)"),
+                _ => said,
+            });
         }
         let reply: Value = match response.json().await {
             Ok(reply) => reply,
@@ -870,39 +925,78 @@ impl Providers {
         Ok(answered.value)
     }
 
-    /// ElevenLabs Music composes `SONG_MS` of instrumental music. Returns an MP3.
-    pub async fn compose(&self, music_prompt: &str) -> Result<Vec<u8>, ComposeError> {
+    /// One request to ElevenLabs that answers with audio. It waits at the gate for a place
+    /// and keeps it until the audio has arrived whole. A 429 `concurrent_limit_exceeded`
+    /// (something outside this program is using the account too) is tried again after
+    /// 400, 800 and 1600 ms; every other failure, any other 429 included, is final.
+    async fn elevenlabs(
+        &self,
+        what: &str,
+        priority: Priority,
+        timeout: Duration,
+        path: &str,
+        body: Value,
+    ) -> Result<Vec<u8>, ComposeError> {
         let key = self
             .elevenlabs_key
             .as_ref()
             .ok_or("ELEVENLABS_API_KEY is not set".to_string())?;
-        let response = self
-            .http
-            .post(format!(
-                "{}/v1/music?output_format=mp3_44100_128",
-                self.elevenlabs_url
-            ))
-            .header("xi-api-key", key)
-            .timeout(MUSIC_TIMEOUT)
-            .json(&json!({
-                "prompt": music_prompt,
-                "music_length_ms": SONG_MS,
-                "model_id": self.music_model,
-                "force_instrumental": true,
-            }))
-            .send()
+        let _place = self
+            .eleven
+            .enter(priority)
             .await
-            .map_err(|e| format!("ElevenLabs Music: {e}"))?;
-        let status = response.status().as_u16();
-        if !response.status().is_success() {
+            .map_err(|e| format!("{what}: {e}"))?;
+        let mut tries = 0;
+        loop {
+            let response = self
+                .http
+                .post(format!("{}{path}", self.elevenlabs_url))
+                .header("xi-api-key", key)
+                .timeout(timeout)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("{what}: {}", e.without_url()))?;
+            let status = response.status().as_u16();
+            if response.status().is_success() {
+                return Ok(audio(what, response).await?);
+            }
+            let text = response.text().await.unwrap_or_default();
+            if is_concurrency_limit(status, &text) && tries < gate::RETRIES {
+                tokio::time::sleep(self.eleven.retry_wait(tries)).await;
+                tries += 1;
+                continue;
+            }
+            let again = match tries {
+                0 => String::new(),
+                n => format!(" (after {n} more tries)"),
+            };
             return Err(ComposeError {
                 // The request itself was turned down, as opposed to the account or the service
                 // being in trouble: these are the two statuses an API uses for that.
                 refused: status == 400 || status == 422,
-                message: failed("ElevenLabs Music", response).await,
+                message: format!("{what}: {}{again}", brief(status, &text)),
             });
         }
-        Ok(audio("ElevenLabs Music", response).await?)
+    }
+
+    /// ElevenLabs Music composes `SONG_MS` of instrumental music. Returns an MP3.
+    pub async fn compose(&self, music_prompt: &str) -> Result<Vec<u8>, ComposeError> {
+        let body = json!({
+            "prompt": music_prompt,
+            "music_length_ms": SONG_MS,
+            "model_id": self.music_model,
+            "force_instrumental": true,
+        });
+        let path = "/v1/music?output_format=mp3_44100_128";
+        self.elevenlabs(
+            "ElevenLabs Music",
+            Priority::Show,
+            MUSIC_TIMEOUT,
+            path,
+            body,
+        )
+        .await
     }
 
     /// The song for `plan`. A brief from the built-in rewrite quotes the player's own words;
@@ -924,11 +1018,9 @@ impl Providers {
     }
 
     /// ElevenLabs reads `text` (Thai) aloud in the configured voice. Returns an MP3.
-    pub async fn speak(&self, text: &str) -> Result<Vec<u8>, String> {
-        let key = self
-            .elevenlabs_key
-            .as_ref()
-            .ok_or("ELEVENLABS_API_KEY is not set")?;
+    /// `Priority::Show` for a boss's voice; `Priority::Commentary` for the announcer, whose
+    /// line is dropped when it would have to queue for more than three seconds.
+    pub async fn speak(&self, text: &str, priority: Priority) -> Result<Vec<u8>, String> {
         let voice = self
             .voice_id
             .as_ref()
@@ -936,26 +1028,16 @@ impl Providers {
         if !voice.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err("ELEVENLABS_VOICE_ID should be letters and digits only".into());
         }
-        let response = self
-            .http
-            .post(format!(
-                "{}/v1/text-to-speech/{voice}?output_format=mp3_44100_128",
-                self.elevenlabs_url
-            ))
-            .header("xi-api-key", key)
-            .timeout(SPEECH_TIMEOUT)
-            .json(&json!({
-                "text": text,
-                "model_id": self.speech_model,
-                "language_code": "th",
-            }))
-            .send()
-            .await
-            .map_err(|e| format!("ElevenLabs speech: {e}"))?;
-        if !response.status().is_success() {
-            return Err(failed("ElevenLabs speech", response).await);
-        }
-        audio("ElevenLabs speech", response).await
+        let body = json!({
+            "text": text,
+            "model_id": self.speech_model,
+            "language_code": "th",
+        });
+        let path = format!("/v1/text-to-speech/{voice}?output_format=mp3_44100_128");
+        let spoken = self
+            .elevenlabs("ElevenLabs speech", priority, SPEECH_TIMEOUT, &path, body)
+            .await;
+        Ok(spoken?)
     }
 }
 
@@ -1448,7 +1530,213 @@ mod tests {
             providers.compose("fast edm, 150 BPM").await.unwrap().len(),
             4000
         );
-        assert_eq!(providers.speak("เล่นได้ดี!").await.unwrap().len(), 2000);
+        assert_eq!(
+            providers
+                .speak("เล่นได้ดี!", Priority::Commentary)
+                .await
+                .unwrap()
+                .len(),
+            2000
+        );
+    }
+
+    /// What the stand-in for a busy ElevenLabs account has seen.
+    #[derive(Default)]
+    struct Busy {
+        inside: usize,
+        most_inside: usize,
+        requests: usize,
+        turned_away: usize,
+        /// Requests still to be answered "too many at once" whatever the real count is.
+        pretend_full: usize,
+    }
+
+    /// ElevenLabs as the Starter plan behaves: a fourth request at the same time is
+    /// answered 429 `concurrent_limit_exceeded`, in the words of the real service.
+    async fn busy_elevenlabs() -> (String, Arc<Mutex<Busy>>) {
+        async fn answer(State(busy): State<Arc<Mutex<Busy>>>, Json(body): Json<Value>) -> Response {
+            let limit = |code: &str, message: &str| {
+                let detail =
+                    json!({ "type": "rate_limit_error", "code": code, "message": message });
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({ "detail": detail })),
+                )
+                    .into_response()
+            };
+            let text = body["text"]
+                .as_str()
+                .or(body["prompt"].as_str())
+                .unwrap_or_default();
+            {
+                let mut busy = busy.lock().unwrap();
+                busy.requests += 1;
+                if text == "no credit" {
+                    return limit("quota_exceeded", "This request exceeds your quota.");
+                }
+                if busy.inside >= 3 || busy.pretend_full > 0 {
+                    busy.pretend_full = busy.pretend_full.saturating_sub(1);
+                    busy.turned_away += 1;
+                    return limit(
+                        "concurrent_limit_exceeded",
+                        "Too many concurrent requests. Your current subscription is associated with a maximum of 3 concurrent requests (running in parallel).",
+                    );
+                }
+                busy.inside += 1;
+                busy.most_inside = busy.most_inside.max(busy.inside);
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            busy.lock().unwrap().inside -= 1;
+            vec![5u8; 3000].into_response()
+        }
+        use axum::response::{IntoResponse, Response};
+        let busy = Arc::new(Mutex::new(Busy::default()));
+        let app = Router::new()
+            .route("/v1/music", post(answer))
+            .route("/v1/text-to-speech/{voice}", post(answer))
+            .with_state(busy.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, busy)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn ten_jobs_at_once_all_succeed_and_never_more_than_three_reach_elevenlabs() {
+        let (url, busy) = busy_elevenlabs().await;
+        // One gate, as in the server: every copy of `Providers` shares it.
+        let providers = Providers::at(&url);
+        let mut jobs = Vec::new();
+        for n in 0..10 {
+            let providers = providers.clone();
+            jobs.push(tokio::spawn(async move {
+                match n % 5 {
+                    0 => providers.compose("a song").await.map_err(String::from),
+                    1 | 2 => providers.speak("เสียงบอส", Priority::Show).await,
+                    _ => providers.speak("เสียงพากย์", Priority::Commentary).await,
+                }
+            }));
+        }
+        for job in jobs {
+            assert_eq!(job.await.unwrap().map(|audio| audio.len()), Ok(3000));
+        }
+        let busy = busy.lock().unwrap();
+        assert_eq!(
+            busy.most_inside, 3,
+            "the gate fills the three places and no more"
+        );
+        assert_eq!(busy.turned_away, 0, "no request was ever the fourth");
+        assert_eq!(busy.requests, 10);
+    }
+
+    #[tokio::test]
+    async fn a_concurrency_429_is_tried_again_three_times_and_any_other_429_never() {
+        let (url, busy) = busy_elevenlabs().await;
+        let quick = || Gate::with(3, Duration::from_secs(3), Duration::from_millis(5));
+        let providers = Providers::at(&url).with_gate(quick());
+        // Someone else is using the account: full for the first two tries, free on the third.
+        busy.lock().unwrap().pretend_full = 2;
+        let spoken = providers.speak("เสียงบอส", Priority::Show).await;
+        assert_eq!(spoken.map(|audio| audio.len()), Ok(3000));
+        assert_eq!(busy.lock().unwrap().requests, 3);
+        // Still full after the third new try: four requests in all, then it has failed.
+        *busy.lock().unwrap() = Busy {
+            pretend_full: 99,
+            ..Busy::default()
+        };
+        let error = providers.compose("a song").await.unwrap_err();
+        assert!(!error.refused);
+        assert_eq!(
+            error.message,
+            "ElevenLabs Music: HTTP 429 concurrent_limit_exceeded: Too many concurrent requests. Your current subscription is associated with a maximum of 3 concurrent requests (running i... (after 3 more tries)"
+        );
+        assert_eq!(busy.lock().unwrap().requests, 4);
+        // Out of credit is a 429 too, and asking again would not help.
+        *busy.lock().unwrap() = Busy::default();
+        let error = providers
+            .speak("no credit", Priority::Show)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "ElevenLabs speech: HTTP 429 quota_exceeded: This request exceeds your quota."
+        );
+        assert_eq!(busy.lock().unwrap().requests, 1);
+        // The place at the gate was given back each time.
+        assert!(
+            providers
+                .speak("เสียงพากย์", Priority::Commentary)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn commentary_does_not_queue_behind_a_full_gate_for_long() {
+        let (url, busy) = busy_elevenlabs().await;
+        let gate = Gate::with(1, Duration::from_millis(60), Duration::from_millis(5));
+        let providers = Providers::at(&url).with_gate(gate.clone());
+        let held = gate.enter(Priority::Show).await.unwrap();
+        let error = providers
+            .speak("เสียงพากย์", Priority::Commentary)
+            .await
+            .unwrap_err();
+        assert!(
+            error.starts_with("ElevenLabs speech: skipped: no free place"),
+            "{error}"
+        );
+        assert_eq!(
+            busy.lock().unwrap().requests,
+            0,
+            "a dropped line costs nothing"
+        );
+        drop(held);
+        assert!(
+            providers
+                .speak("เสียงพากย์", Priority::Commentary)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn an_error_from_a_service_is_cut_down_to_its_status_code_and_message() {
+        let eleven = r#"{"detail":{"type":"rate_limit_error","code":"concurrent_limit_exceeded","message":"Too many concurrent requests."}}"#;
+        assert_eq!(
+            brief(429, eleven),
+            "HTTP 429 concurrent_limit_exceeded: Too many concurrent requests."
+        );
+        let gemini = r#"[{"error":{"code":503,"message":"The model is overloaded.\nPlease try again later.","status":"UNAVAILABLE","details":[{"@type":"x","big":"blob"}]}}]"#;
+        assert_eq!(
+            brief(503, gemini),
+            "HTTP 503 UNAVAILABLE: The model is overloaded. Please try again later."
+        );
+        let claude = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}"#;
+        assert_eq!(
+            brief(400, claude),
+            "HTTP 400 invalid_request_error: Your credit balance is too low"
+        );
+        assert_eq!(
+            brief(422, r#"{"detail":"bad\n shape"}"#),
+            "HTTP 422: bad shape"
+        );
+        assert_eq!(
+            brief(502, "<html>Bad\n Gateway</html>"),
+            "HTTP 502: <html>Bad Gateway</html>"
+        );
+        assert_eq!(brief(500, ""), "HTTP 500");
+        let long = brief(
+            500,
+            &json!({ "error": { "message": "x".repeat(900) } }).to_string(),
+        );
+        assert_eq!(long.chars().count(), "HTTP 500: ".len() + 120 + 3);
+        assert!(is_concurrency_limit(429, eleven));
+        assert!(!is_concurrency_limit(500, eleven));
+        assert!(!is_concurrency_limit(
+            429,
+            r#"{"detail":{"code":"quota_exceeded"}}"#
+        ));
+        assert!(!is_concurrency_limit(429, "Too Many Requests"));
     }
 
     #[tokio::test]
