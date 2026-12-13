@@ -1486,8 +1486,10 @@ mod tests {
             .unwrap()
             .stdout;
         let first_loud = decoded
-            .chunks_exact(2)
-            .position(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() > 3000)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .position(|pair| i16::from_le_bytes(*pair).unsigned_abs() > 3000)
             .unwrap();
         assert!(
             first_loud < 44_100 * 30 / 1000,
