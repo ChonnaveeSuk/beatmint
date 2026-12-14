@@ -116,17 +116,40 @@ html.still .slide *, html.print .slide *, .still * {
 
 /* ---------- 3 idea ---------- */
 .s-idea { background: var(--pink); color: var(--bg); }
-.s-idea .kicker { left: 120px; top: 120px; color: var(--bg); }
-.s-idea .l1 { left: 120px; top: 200px; font-size: 120px; font-weight: 700; line-height: 1.1; }
-.s-idea .l2 { left: 124px; top: 380px; font-size: 80px; font-weight: 700; line-height: 1.15; color: var(--ink); text-shadow: 5px 5px 0 rgba(13, 10, 31, 0.55); }
-.s-idea .l3 { left: 124px; top: 500px; display: flex; align-items: baseline; gap: 36px; font-size: 80px; font-weight: 700; }
-.s-idea .l3 .big { font-family: 'Press Start 2P', monospace; font-weight: 400; font-size: 280px; line-height: 1; color: var(--yellow); text-shadow: 12px 12px 0 var(--bg); }
-.prompt { position: absolute; left: 120px; top: 880px; width: 1180px; height: 100px; background: var(--bg); color: var(--lime); display: flex; align-items: center; padding: 0 36px; box-sizing: border-box; font-size: 42px; font-weight: 600; box-shadow: 10px 10px 0 rgba(13, 10, 31, 0.5); }
-.prompt .gt { color: var(--dim); margin-right: 20px; }
-.prompt .typed { display: inline-block; overflow: hidden; white-space: nowrap; max-width: 0; animation: type 2.2s steps(28, end) var(--d, 0.8s) forwards; }
-@keyframes type { to { max-width: 760px; } }
-.prompt .cursor { display: inline-block; width: 22px; height: 52px; background: var(--lime); margin-left: 8px; animation: blink 1s infinite; }
-.s-idea .note15 { left: 1360px; top: 900px; width: 440px; font-size: 28px; font-weight: 600; color: var(--bg); line-height: 1.3; }
+.s-idea .kicker { left: 120px; top: 90px; color: var(--bg); }
+.s-idea .l1 { left: 120px; top: 132px; font-size: 96px; font-weight: 700; line-height: 1.15; }
+.s-idea .l2 { left: 124px; top: 262px; font-size: 64px; font-weight: 700; line-height: 1.2; color: var(--ink); text-shadow: 5px 5px 0 rgba(13, 10, 31, 0.55); }
+/* Slide 3 moves by script (idea below): every frame is a function of the time, so a still is the same code. */
+.term { position: absolute; left: 120px; top: 400px; width: 1680px; height: 108px; box-sizing: border-box; padding: 0 40px; display: flex; align-items: center; background: var(--bg); color: var(--lime); font-size: 46px; font-weight: 600; box-shadow: 10px 10px 0 rgba(13, 10, 31, 0.45); }
+.term .gt { color: var(--dim); margin-right: 22px; }
+.term .typed { white-space: pre; }
+.term .cursor { display: inline-block; width: 24px; height: 54px; margin-left: 6px; background: var(--lime); }
+.term .run { margin-left: auto; font-size: 24px; color: var(--dim); }
+.load { position: absolute; left: 120px; top: 548px; width: 1680px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.load .track { position: relative; height: 18px; background: rgba(13, 10, 31, 0.22); overflow: hidden; }
+.load .track b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--bg); }
+.load .seg span { display: block; margin-top: 10px; font-size: 32px; font-weight: 700; line-height: 1.3; color: rgba(13, 10, 31, 0.45); }
+.load .seg.on span, .load .seg.done span { color: var(--bg); }
+.load .seg.done span::before { content: '✓ '; }
+.out { position: absolute; top: 670px; height: 300px; box-sizing: border-box; padding: 24px 30px; background: var(--bg); color: var(--ink); border: 4px solid var(--c); box-shadow: 10px 10px 0 rgba(13, 10, 31, 0.45); transform-origin: 50% 80%; opacity: 0; }
+.out .lab { font-size: 24px; color: var(--c); }
+.out h3 { font-size: 40px; font-weight: 700; line-height: 1.2; margin-top: 12px; }
+.out .meta { font-size: 26px; color: var(--dim); margin-top: 4px; }
+.out.wave { left: 120px; width: 620px; --c: var(--cyan); }
+.out.wave .bars { position: absolute; left: 30px; right: 30px; bottom: 24px; height: 112px; display: flex; align-items: flex-end; gap: 6px; }
+.out.wave .bars i { flex: 1; height: 50%; background: var(--pink); }
+.out.wave .bars i:nth-child(4n+2) { background: var(--cyan); }
+.out.wave .bars i:nth-child(4n+3) { background: var(--yellow); }
+.out.wave .bars i:nth-child(4n+4) { background: var(--lime); }
+.out.boss { left: 780px; width: 560px; --c: var(--yellow); display: flex; align-items: center; gap: 26px; }
+.out.boss svg { flex: none; width: 176px; height: 176px; }
+.out.boss h3 { font-size: 44px; margin-top: 8px; }
+.out.boss .say { font-size: 26px; line-height: 1.35; color: var(--dim); margin-top: 8px; }
+.out.token { left: 1380px; width: 420px; --c: var(--lime); }
+.out.token .no { font-family: 'Press Start 2P', monospace; font-size: 34px; line-height: 1.2; margin-top: 26px; }
+.out.token .own { font-size: 40px; font-weight: 700; color: var(--pink); margin-top: 14px; }
+.out.token .hash { font-size: 24px; color: var(--dim); margin-top: 22px; }
+.s-idea .fast { left: 1200px; top: 1012px; width: 600px; text-align: right; font-size: 28px; font-weight: 600; }
 
 /* ---------- 4 / hidden: clips ---------- */
 .s-video { background: #000; }
@@ -373,17 +396,40 @@ html.print .chip { display: none; }
 </section>
 
 <!-- 3 ======================================================== -->
-<section class="slide s-idea" data-title="ไอเดีย" data-time="12">
+<section class="slide s-idea" data-title="ไอเดีย" data-time="15">
   <p class="abs kicker">IDEA</p>
   <p class="abs l1">พิมพ์หนึ่งประโยค</p>
   <p class="abs l2">ได้ด่านใหม่ที่ยังไม่มีใครเคยเล่น</p>
-  <p class="abs l3"><span>ใน</span><span class="big">15</span><span>วินาที</span></p>
-  <div class="prompt"><span class="gt">&gt;</span><span class="typed">หมอลำ EDM งานวัด บอสสุดท้าย</span><span class="cursor"></span></div>
-  <p class="abs note15">เพลงใหม่ บอสใหม่ และ NFT ของด่าน ออกมาพร้อมกัน</p>
+  <div class="term"><span class="gt">&gt;</span><span class="typed" id="idea-typed"></span><span class="cursor" id="idea-cursor"></span><span class="run px" id="idea-run">1/3</span></div>
+  <div class="load">
+    <div class="seg"><div class="track"><b></b></div><span>AI แต่งเพลง</span></div>
+    <div class="seg"><div class="track"><b></b></div><span>สร้างบอส</span></div>
+    <div class="seg"><div class="track"><b></b></div><span>mint บน KUB Chain</span></div>
+  </div>
+  <div class="out wave" id="idea-wave">
+    <p class="lab px">SONG</p>
+    <h3 id="idea-title"></h3>
+    <p class="meta" id="idea-bpm"></p>
+    <div class="bars" id="idea-bars"></div>
+  </div>
+  <div class="out boss" id="idea-boss">
+    <svg id="idea-sprite" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"></svg>
+    <div><p class="lab px">BOSS</p><h3 id="idea-name"></h3><p class="say" id="idea-line"></p></div>
+  </div>
+  <div class="out token" id="idea-nft">
+    <p class="lab px">LEVEL NFT</p>
+    <p class="no" id="idea-no"></p>
+    <p class="own">เจ้าของ 70%</p>
+    <p class="hash" id="idea-hash"></p>
+  </div>
+  <p class="abs fast">ไม่ถึงครึ่งนาที</p>
   <aside class="notes">
     <p>BeatMint แก้ด้วยประโยคเดียว</p>
-    <p>พิมพ์ว่าอยากฟังอะไร</p>
-    <p>15 วินาที ได้ด่านใหม่ที่ยังไม่มีใครเคยเล่น</p>
+    <p>พิมพ์ว่าอยากฟังอะไร AI แต่งเพลงใหม่ให้</p>
+    <p>สร้างบอสพร้อมชื่อและบทพูด แล้ว mint ด่านเป็น NFT บน KUB Chain</p>
+    <p>ทั้งหมดนี้ไม่ถึงครึ่งนาที</p>
+    <p>ทุกชุดบนจอมาจากการทดสอบจริง เช่น metalcore ได้บอสชื่อ "ปีศาจกลองคู่"</p>
+    <p>คนพิมพ์เป็นเจ้าของด่าน ได้ 70% ของค่าเล่นทุกรอบ</p>
   </aside>
 </section>
 
@@ -691,7 +737,7 @@ html.print .chip { display: none; }
   </div>
   <aside class="notes">
     <p>สรุปเป็นตัวเลข</p>
-    <p>15 วินาที จาก prompt ถึงด่าน</p>
+    <p>15 วินาที จาก prompt ถึงด่าน ตอนวัดในเครื่อง บนเวทีเผื่อ 15–20 วินาที</p>
     <p>test 618 ตัว ผ่านทั้งหมด</p>
     <p>ภาพกับเสียงไม่ไหลออกจากกัน ตลอดทั้งเพลง</p>
     <p>ค่า gas ต่อผู้เล่นใหม่ 0.016 tKUB</p>
@@ -731,7 +777,7 @@ html.print .chip { display: none; }
   <aside class="notes">
     <p>คลิปเต็ม 2:22 สำหรับตอนเน็ตล่ม</p>
     <p>[เปิดพร้อมเสียง กด M ปิด/เปิดเสียง กด D กลับหน้าเดิม]</p>
-    <p>เล่าตามคลิป: พิมพ์ prompt → AI สร้างด่าน 15 วินาที → มือถือเข้าเล่น → บอส 3 ร่าง</p>
+    <p>เล่าตามคลิป: พิมพ์ prompt → AI สร้างด่าน (ในคลิป 15 วินาที บน chain ในเครื่อง) → มือถือเข้าเล่น → บอส 3 ร่าง</p>
   </aside>
 </section>
 
@@ -748,6 +794,7 @@ html.print .chip { display: none; }
   if (params.has('still')) root.classList.add('still')
   if (params.has('print')) root.classList.add('print')
   const PRINT = params.has('print')
+  const IDEA_STILL = params.get('idea') === null ? 'done' : (isNaN(Number(params.get('idea'))) ? params.get('idea') : Number(params.get('idea')))
   if (!PRINT && !params.has('still')) root.classList.add('live')
 
   const stage = document.getElementById('stage')
@@ -756,6 +803,125 @@ html.print .chip { display: none; }
   const total = slides.length
   const state = { index: 0, onHidden: false, black: false, digits: '', mutedTeaser: true, mutedDemo: false, timerStart: 0, timerPaused: 0, timerRunning: false }
   let notesWin = null
+
+
+  // ---- slide 3: a prompt is typed, three steps load, then the song, the boss and the NFT pop out.
+  // The three runs are real (fixtures/boss-smoke): prompt, song title, BPM, boss name, its opening
+  // line, the level hash of that beatmap + song and the sprite the game draws from that hash.
+  const IDEA_RUNS = [{"from": "fixtures/boss-smoke/report.json", "prompt": "หมอลำซิ่ง 150 BPM งานวัด", "title": "หมอลำซิ่งงานวัด", "bpm": 150, "boss": "ไก่ป่าลำซิ่ง", "line": "พร้อมจะเต้นตามฉันไหมล่ะ ดูว่าจังหวะใครจะไม่หลุด", "hash": "0x4f5c75310ab53c866e33f98197f873b8494a2fa9fa6323ae420a64df593c14c7", "sprite": {"size": 16, "cells": "0141000000001410001210000001210000012111111210000000112222110000000122222222100000122222222221000122225225222210012222622622221001222222222222100122222222222210001333311333310000013322223310000000142332410000000001333310000000000131131000000000001001000000", "palette": ["", "#05030f", "hsl(3 78% 58%)", "hsl(3 70% 40%)", "hsl(224 90% 62%)", "#ffffff", "#05030f"]}, "loud": [0, 71, 83, 86, 82, 78, 97, 83, 81, 84, 79, 76, 98, 78, 83, 86, 77, 85, 91, 80, 85, 79, 82, 90, 93, 80, 88, 80, 86, 93, 89, 83, 87, 77, 79, 99, 83, 82, 84, 78, 77, 100, 84, 84, 83, 76, 84, 95, 81, 87, 78, 82, 87, 92, 80, 87, 84, 81, 94, 89, 80, 87, 75, 80, 95, 81, 81, 85, 79, 83, 97, 79, 82, 82, 75, 85, 96, 79, 88, 74, 77, 89, 88, 83, 89, 77, 92, 65, 5, 2, 2, 1, 1, 0, 0, 0]}, {"from": "fixtures/boss-smoke/metalcore/report.json", "prompt": "metalcore หนักๆ 160 BPM บอสปีศาจ", "title": "ปีศาจเมทัลคอร์", "bpm": 160, "boss": "ปีศาจกลองคู่", "line": "มาเลย ข้ารอพวกเจ้าอยู่ แสดงฝีมือให้ดูหน่อย", "hash": "0x2c2c70a839d36e3a99ca1af4fb121bdb041ca84a4d969e2b6d702f4d935fb476", "sprite": {"size": 16, "cells": "0000000000000000000000000000000000000100001000000000141111410000000122222222100000122222222221000012225225222100012222622622221001222222222222100122222222222210001323111132310000133334433331000001423333241000000013322331000000001311113100000000010000100000", "palette": ["", "#05030f", "hsl(175 78% 58%)", "hsl(175 70% 40%)", "hsl(330 90% 62%)", "#ffffff", "#05030f"]}, "loud": [93, 79, 83, 88, 85, 85, 86, 75, 91, 79, 83, 86, 85, 86, 88, 77, 94, 79, 84, 87, 85, 85, 90, 78, 95, 87, 85, 88, 85, 85, 87, 77, 93, 78, 84, 87, 85, 86, 86, 78, 93, 80, 85, 89, 86, 88, 92, 77, 95, 83, 91, 91, 88, 90, 90, 80, 100, 89, 90, 95, 89, 92, 93, 83, 98, 85, 90, 93, 90, 93, 95, 83, 97, 85, 89, 92, 87, 87, 90, 79, 94, 85, 89, 94, 90, 90, 89, 83, 95, 85, 88, 94, 90, 89, 88, 95]}, {"from": "fixtures/boss-smoke/luktung/report.json", "prompt": "ลูกทุ่ง EDM งานวัด", "title": "งานวัดลูกทุ่งบีท", "bpm": 128, "boss": "เจ้าตุ้มโยก", "line": "มาแล้ว! ข้าจะโยกให้เจ้าตามไม่ทันเลยดูสิ", "hash": "0x52c8a7b00063e58f4f1ae4027bf8c5bc232edda3f142fd6637f07ac0f30b2289", "sprite": {"size": 16, "cells": "0000000000000000000001000010000000001411114100000001222222221000000122222222100000122222222221000122255225522210012222622622221000122222222221000012344114432100000122233222100000012233332210000000133223310000000013311331000000000110011000000000000000000000", "palette": ["", "#05030f", "hsl(354 78% 58%)", "hsl(354 70% 40%)", "hsl(166 90% 62%)", "#ffffff", "#05030f"]}, "loud": [94, 92, 93, 92, 93, 92, 94, 88, 92, 91, 92, 90, 93, 92, 93, 88, 93, 93, 92, 92, 93, 92, 92, 89, 94, 92, 93, 92, 93, 91, 92, 89, 96, 94, 98, 98, 96, 94, 95, 94, 98, 96, 98, 97, 97, 96, 96, 93, 97, 96, 97, 97, 97, 96, 96, 91, 96, 94, 97, 98, 83, 51, 50, 45, 93, 94, 97, 94, 95, 94, 97, 92, 97, 96, 100, 96, 98, 95, 99, 94, 98, 95, 98, 93, 97, 96, 97, 93, 96, 95, 96, 96, 97, 95, 97, 93]}]
+  const idea = (() => {
+    const $ = (id) => document.getElementById(id)
+    const slide = document.querySelector('.s-idea')
+    const segs = [...slide.querySelectorAll('.load .seg')].map((el) => ({ el, fill: el.querySelector('b') }))
+    const outs = [$('idea-wave'), $('idea-boss'), $('idea-nft')]
+    const barsBox = $('idea-bars')
+    const bars = Array.from({ length: 24 }, () => barsBox.appendChild(document.createElement('i')))
+    const sprite = $('idea-sprite')
+    // seconds: typing starts, per letter, pause before Enter, each loading step, gap, between pops, a pop, hold, fade
+    const T = { start: 0.4, per: 0.07, pause: 0.45, step: 0.8, gap: 0.15, pop: 0.3, popLen: 0.4, hold: 3.2, fade: 0.45 }
+    const graphemes = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'grapheme' }) : null
+    const runs = IDEA_RUNS.map((run) => {
+      const chars = graphemes ? [...graphemes.segment(run.prompt)].map((s) => s.segment) : Array.from(run.prompt)
+      const typed = T.start + chars.length * T.per
+      const load = typed + T.pause
+      const results = load + 3 * T.step + T.gap
+      const settled = results + 2 * T.pop + T.popLen
+      const end = settled + T.hold + T.fade
+      const lo = Math.min(...run.loud.slice(1))
+      const hi = Math.max(...run.loud)
+      const level = run.loud.map((v) => 0.18 + 0.82 * Math.max(0, (v - lo) / (hi - lo || 1)))
+      return { ...run, chars, typed, load, results, settled, end, level }
+    })
+    const total = runs.reduce((sum, run) => sum + run.end, 0)
+    const clamp = (x) => Math.max(0, Math.min(1, x))
+
+    function spriteSvg(s) {
+      // One rect per run of equal cells in a row, like drawSprite's one pixel per cell.
+      let out = ''
+      for (let y = 0; y < s.size; y++) {
+        for (let x = 0; x < s.size; ) {
+          const c = s.cells[y * s.size + x]
+          let w = 1
+          while (x + w < s.size && s.cells[y * s.size + x + w] === c) w++
+          if (c !== '0') out += `<rect x="${x}" y="${y}" width="${w}" height="1" fill="${s.palette[Number(c)]}"/>`
+          x += w
+        }
+      }
+      return out
+    }
+    let shown = -1
+    let shownChars = -1
+    function setRun(i) {
+      const run = runs[i]
+      $('idea-title').textContent = run.title
+      $('idea-bpm').textContent = `${run.bpm} BPM · ElevenLabs Music`
+      $('idea-name').textContent = run.boss
+      $('idea-line').textContent = `“${run.line}”`
+      $('idea-no').textContent = `LEVEL #${i + 1}`
+      $('idea-hash').textContent = `hash ${run.hash.slice(0, 10)}…${run.hash.slice(-4)}`
+      $('idea-run').textContent = `${i + 1}/${runs.length}`
+      sprite.setAttribute('viewBox', `0 0 ${run.sprite.size} ${run.sprite.size}`)
+      sprite.innerHTML = spriteSvg(run.sprite)
+      shown = i
+      shownChars = -1
+    }
+    function pop(t) {
+      // ease-out-back: grows past full size a little and settles
+      const p = clamp(t / T.popLen)
+      const q = p - 1
+      const e = p === 0 ? 0 : 1 + 2.70158 * q * q * q + 1.70158 * q * q
+      return { o: clamp(p * 2.5), s: 0.72 + 0.28 * e, y: Math.round((1 - e) * 40) }
+    }
+    function draw(i, t) {
+      const run = runs[i]
+      if (i !== shown) setRun(i)
+      const n = Math.max(0, Math.min(run.chars.length, Math.floor((t - T.start) / T.per)))
+      if (n !== shownChars) { $('idea-typed').textContent = run.chars.slice(0, n).join(''); shownChars = n }
+      const fade = clamp((t - (run.end - T.fade)) / T.fade)
+      const typing = t >= T.start && t < run.typed
+      // solid while typing, otherwise on and off once a second
+      $('idea-cursor').style.opacity = typing || Math.floor(t * 2) % 2 === 0 ? String(1 - fade) : '0'
+      $('idea-typed').style.opacity = String(1 - fade)
+      segs.forEach((seg, k) => {
+        const p = clamp((t - run.load - k * T.step) / T.step)
+        seg.fill.style.width = `${(p * 100).toFixed(1)}%`
+        seg.el.style.opacity = String(1 - fade)
+        seg.el.classList.toggle('on', p > 0 && p < 1)
+        seg.el.classList.toggle('done', p >= 1)
+      })
+      outs.forEach((el, k) => {
+        const p = pop(t - run.results - k * T.pop)
+        el.style.opacity = String(p.o * (1 - fade))
+        el.style.transform = `translateY(${p.y}px) scale(${p.s.toFixed(3)})${k === 2 ? ' rotate(-1.5deg)' : ''}`
+      })
+      // the bars walk through the real song's loudness, one step a beat, and bounce on the beat
+      const beats = Math.max(0, t - run.results) * run.bpm / 60
+      const pulse = Math.exp(-4 * (beats % 1))
+      const off = Math.floor(beats)
+      bars.forEach((bar, k) => { bar.style.height = `${Math.round(run.level[(off + k) % run.level.length] * (0.7 + 0.3 * pulse) * 100)}%` })
+      sprite.style.transform = `translateY(${-Math.round(6 * pulse)}px)`
+    }
+    function at(seconds) {
+      let t = ((seconds % total) + total) % total
+      let i = 0
+      while (i < runs.length - 1 && t >= runs[i].end) { t -= runs[i].end; i++ }
+      draw(i, t)
+    }
+    let raf = 0
+    let t0 = 0
+    function frame(now) { at((now - t0) / 1000); raf = requestAnimationFrame(frame) }
+    function start() { stop(); t0 = performance.now(); at(0); raf = requestAnimationFrame(frame) }
+    function stop() { if (raf) cancelAnimationFrame(raf); raf = 0 }
+    // named moments of the first run, for stills and checks
+    function phase(name) {
+      const r = runs[0]
+      if (name === 'typing') return T.start + Math.round(r.chars.length * 0.6) * T.per + 0.01
+      if (name === 'loading') return r.load + 1.45 * T.step
+      return r.settled + 0.8
+    }
+    function still(moment) { stop(); at(typeof moment === 'number' ? moment : phase(moment || 'done')) }
+    return { start, stop, still, at, phase, total, runs: runs.length, running: () => raf !== 0, slide }
+  })()
 
   // ---- 1920x1080, scaled to the window with its shape kept
   function fit() {
@@ -794,6 +960,9 @@ html.print .chip { display: none; }
       }
       slide.classList.toggle('active', on)
     }
+    if (shown === idea.slide && !root.classList.contains('still')) idea.start()
+    else if (shown === idea.slide) idea.still(IDEA_STILL)
+    else if (idea.running()) idea.still('done')
     const video = videoOf(shown)
     if (video && !root.classList.contains('still')) {
       video.muted = shown === hidden ? state.mutedDemo : state.mutedTeaser
@@ -1019,8 +1188,9 @@ html.print .chip { display: none; }
   }
   addEventListener('hashchange', () => { fromHash(); render() })
   fromHash()
+  idea.still(IDEA_STILL)
   render()
-  window.__deck = { go, total, state }
+  window.__deck = { go, total, state, idea }
 })()
 </script>
 </body>
