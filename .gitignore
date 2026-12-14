@@ -34,3 +34,7 @@ fixtures/demo-video/
 .playwright-mcp/
 web/e2e/failure*.png
 *.recovery.lock
+
+# pitch deck: the clips and their stills are copies of target/demo-video, kept local
+pitch/media/*
+!pitch/media/stack.png
