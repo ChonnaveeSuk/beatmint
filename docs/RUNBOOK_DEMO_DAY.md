@@ -82,7 +82,7 @@ explorer.exe "$(wslpath -w target)"
 | AI ล่ม (Claude/Gemini) | ไม่ต้องทำอะไร ถ้าเกิน 20 วิ server ใช้แผนในตัวเอง ด่านยังมา แต่บอสเป็นแบบในตัว |
 | ElevenLabs เครดิตหมด / 429 | จอขึ้น "บริการแต่งเพลงใช้ไม่ได้ตอนนี้" ให้กดเพลงใต้ "เพลงสำรอง (ไม่ต้องใช้ AI)" ถ้า terminal ขึ้น 429 บ่อย ลด `ELEVENLABS_MAX_CONCURRENCY` แล้ว restart ตอนพักระหว่างรอบ |
 | tunnel หลุด (1033/530, สแกน QR แล้วเปิดไม่ขึ้น) | รอ 30 วิ เพราะ cloudflared ต่อใหม่เอง ถ้าไม่กลับ กด Ctrl+C แล้วรัน `just tunnel-named` ใหม่ ที่อยู่และ QR ยังเหมือนเดิม |
-| เน็ตล่ม | ต่อ hotspot ถ้าไม่มีเน็ตเลย เปิดคลิปสำรองด้วย `explorer.exe "$(wslpath -w target/demo-video)"` แล้วเลือก `beatmint-demo.mp4` (2:20) หรือ `beatmint-teaser.mp4` (0:30) หรือเปิดจาก USB |
+| เน็ตล่ม | ต่อ hotspot ถ้าไม่มีเน็ตเลย เปิดคลิปสำรองด้วย `explorer.exe "$(wslpath -w target/demo-video)"` แล้วเลือก `beatmint-demo.mp4` (2:22) หรือ `beatmint-teaser.mp4` (0:30) หรือเปิดจาก USB |
 | relayer tKUB หมด (ท้ายจอ host ขึ้น "ต่ำกว่า … เติมก่อนที่ guest จะเล่นไม่ได้", guest จ่ายไม่ได้) | ใช้ MetaMask โอน tKUB ไปที่ `0x46994227122956135FBc5752070Ee91860319b11` หรือขอ faucet |
 | คนกดสร้างด่านถล่ม | ตั้ง `PUBLIC_CREATE=0` แล้ว restart (ดูข้อ 6) จอ host ยังสร้างด่านได้ |
 | HP ไม่ลด | ดูมือถือผู้เล่น: ถ้าขึ้น "ส่งคะแนนไม่ได้" ให้กด "ลองใหม่" รอบที่เล่นแบบ AUTO ไม่นับ เช็กยอด relayer เช็กว่าท้ายจอ host ขึ้น "ติดต่อ chain ไม่ได้" หรือไม่ ดูค่าจริงได้ที่ `https://beatmint.party/api/raid/<เลขด่าน>` |
