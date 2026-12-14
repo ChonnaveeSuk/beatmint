@@ -131,8 +131,23 @@ async function playRun(on, beatmapHash, skipEvery) {
     },
     { beatmapHash, skipEvery },
   )
-  await button(on, 'ส่งคะแนนขึ้น chain').waitFor({ timeout: 90_000 })
+  // The result screen, with its leaderboard panel (a button for a wallet, a guest's run sent by itself).
+  await on.locator('.result .submit').waitFor({ timeout: 90_000 })
   return Number(await on.locator('.result .score').first().textContent())
+}
+
+/** A guest's run goes up by itself through the relayer: nothing is pressed. */
+async function autoSubmitted(on, failsFirst = false) {
+  check('a guest has no submit button to press: the run is sent by itself', (await button(on, 'ส่งคะแนนขึ้น chain').count()) === 0)
+  const status = on.locator('[data-testid=auto-submit]')
+  if (failsFirst) {
+    await on.locator('[data-testid=auto-submit][data-state=failed]').waitFor({ timeout: 30_000 })
+    check('a send that fails says so, with a button to try again', (await status.innerText()).includes('ส่งคะแนนไม่ได้') && (await on.locator('[data-testid=auto-submit-retry]').isVisible()), await status.innerText())
+    await on.locator('[data-testid=auto-submit-retry]').click()
+  }
+  await on.locator('[data-testid=auto-submit][data-state=sent]').waitFor({ timeout: 30_000 })
+  check('and the result screen says it was sent', (await status.innerText()).includes('ส่งคะแนนแล้ว'), await status.innerText())
+  return Number((await on.locator('[data-testid=signed-score]').textContent()).replace(/\D/g, ''))
 }
 
 async function submitScore(on) {
@@ -210,6 +225,14 @@ try {
     await voiceHeld
     await route.fulfill({ contentType: 'audio/wav', body: beep() })
   })
+  // The relayer refuses the guest's first score once (as when it is busy): the result screen
+  // must say so and offer to try again; nothing reaches the chain until it does.
+  let refuseScore = true
+  await guestPage.route('**/api/guest/score', async (route) => {
+    if (!refuseScore) return route.continue()
+    refuseScore = false
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'relayer_busy', message: 'the relayer is busy, try again' }) })
+  })
   const guestShown = await playRun(guestPage, hash, 3)
   check('the result is on screen before the announcer has spoken', (await guestPage.evaluate(() => document.documentElement.dataset.voice)) === undefined)
   releaseVoice()
@@ -220,7 +243,7 @@ try {
   check('the player can mute the announcer, and the choice is kept', await guestPage.evaluate(() => JSON.parse(localStorage.getItem('beatmint.settings.v1')).voice === false))
   check('guest was funded, paid through the relayer and played', guestShown > 0, `score ${guestShown}`)
   check('guest paid one fee out of the 100 USDT from the faucet', (await usdtBalance(usdt, guest)) === 99_000_000n)
-  const guestSigned = await submitScore(guestPage)
+  const guestSigned = await autoSubmitted(guestPage, true)
   check('server signed the same score the guest saw', guestSigned === guestShown, `${guestSigned} vs ${guestShown}`)
   check('guest still has no gas coin: the relayer paid', BigInt(await rpc('eth_getBalance', [guest, 'latest'])) === 0n)
   check('relayer spent gas', BigInt(await rpc('eth_getBalance', [relayer, 'latest'])) < relayerGasBefore)

@@ -166,7 +166,7 @@ try {
     },
     { plan: notes, xs: [0, 1, 2, 3].map(laneX), y },
   )
-  await page.locator('button', { hasText: 'ส่งคะแนนขึ้น chain' }).waitFor({ timeout: 60_000 })
+  await page.locator('.result .submit').waitFor({ timeout: 60_000 })
   const touchDelay = stats(measured.touch)
   const keyDelay = stats(measured.key)
   console.log(`      touch → game delay in this headless browser: median ${touchDelay.median.toFixed(0)} ms, max ${touchDelay.max.toFixed(0)} ms over ${touchDelay.n} touches · keyboard median ${keyDelay.median.toFixed(1)} ms over ${keyDelay.n} (not representative of a phone)`)
@@ -175,16 +175,13 @@ try {
   check('the touch run hit most notes on time', score > 50000, `score ${score}`)
   console.log(`      touch run: score ${score} · ${tally}`)
 
-  if (bossMode) {
-    const untouched = await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json()
-    check('a finished run does no damage until the server has checked it', untouched.damage === raidBefore.damage && untouched.plays === raidBefore.plays, JSON.stringify(untouched))
-  }
-  await page.locator('button', { hasText: 'ส่งคะแนนขึ้น chain' }).tap()
-  await page.locator('.submit [data-tx=success]', { hasText: 'ส่งคะแนน' }).waitFor({ timeout: 30_000 })
-  check('the guest submitted from the phone through the relayer', true)
+  // Nothing is tapped after the run: the guest's score goes up by itself through the relayer.
+  check('the phone has no submit button to tap', (await page.locator('button', { hasText: 'ส่งคะแนนขึ้น chain' }).count()) === 0)
+  await page.locator('[data-testid=auto-submit][data-state=sent]').waitFor({ timeout: 30_000 })
+  check('the guest\'s score was sent from the phone through the relayer without a tap', (await page.locator('[data-testid=auto-submit]').innerText()).includes('ส่งคะแนนแล้ว'))
   if (bossMode) {
     const raidAfter = await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json()
-    check('the checked run took hit points off the shared boss', raidAfter.plays === raidBefore.plays + 1 && (raidAfter.damage > raidBefore.damage || raidBefore.defeated), `${raidBefore.damage} → ${raidAfter.damage}`)
+    check('the run took hit points off the shared boss (/api/raid), with no tap', raidAfter.plays === raidBefore.plays + 1 && (raidAfter.hp < raidBefore.hp || raidBefore.defeated), `hp ${raidBefore.hp} → ${raidAfter.hp}`)
     await hostPage.waitForFunction((hp) => Number(document.querySelector('[data-testid=host-raid-hp]')?.textContent.replace(/[^0-9/]/g, '').split('/')[0]) === hp, raidAfter.hp, { timeout: 3000 })
     check('the host screen showed the new hit points within a second or so, without a reload', true)
     const top = await hostPage.locator('[data-testid=host-raid-top] li').allTextContents()
@@ -212,6 +209,14 @@ try {
   check('one click turns the announcer on', (await sound.getAttribute('aria-pressed')) === 'true')
   const playsAfter = parseInt(await hostPage.locator('[data-testid=host-plays]').textContent(), 10)
   check('the host play counter went up by one', playsAfter === playsBefore + 1, `${playsBefore} → ${playsAfter}`)
+  // A reload of the phone sends nothing again: the run counted once, on chain and on the boss.
+  const raidSent = bossMode ? await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json() : null
+  await page.reload()
+  await page.locator('[data-testid=calibrate-link]').waitFor({ timeout: 30_000 })
+  await page.waitForTimeout(3000)
+  const rowsReloaded = await hostPage.locator('.host-ranks li').count()
+  const raidReloaded = bossMode ? await (await fetch(`${WEB}/api/raid/${LEVEL}`)).json() : null
+  check('a reload of the phone sends nothing again', rowsReloaded === rowsBefore + 1 && (!bossMode || (raidReloaded.plays === raidSent.plays && raidReloaded.damage === raidSent.damage)) && (await page.locator('[data-testid=auto-submit]').count()) === 0, `${rowsReloaded} rows · ${JSON.stringify(raidReloaded && { plays: raidReloaded.plays, damage: raidReloaded.damage })}`)
   check('no uncaught errors in the pages', pageErrors.length === 0, pageErrors.join(' | '))
 
   console.log(`\nMOBILE E2E PASSED: ${steps.length} checks`)

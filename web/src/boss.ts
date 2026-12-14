@@ -27,12 +27,51 @@ export function seededRandom(seed: string): () => number {
   }
 }
 
+/** The forms of a Boss Rush: 1 is the boss itself, 2 its angry form, 3 its last. */
+export type BossForm = 1 | 2 | 3
+
+/** A form number from anywhere (the server, a URL); anything else is the first form. */
+export function asForm(value: unknown): BossForm {
+  return value === 2 || value === 3 ? value : 1
+}
+
 /**
  * Pixel art made from nothing but the seed: a mirrored blob with eyes, horns or ears, and
  * feet. No picture is loaded and no existing character is copied; two levels with
  * different hashes get different creatures, and the same level always gets the same one.
+ *
+ * A later form (Boss Rush) is the same creature grown: its body a cell (angry form) or two
+ * (last form) thicker on every side, in other colours, with red eyes and a pair of horns,
+ * and a crown on the last form. The first form is drawn exactly as it always was.
  */
-export function bossSprite(seed: string): BossSprite {
+export function bossSprite(seed: string, form: BossForm = 1): BossSprite {
+  const { body, top, hue, accent } = creature(seed)
+  if (form === 1) {
+    const palette = ['', '#05030f', `hsl(${hue} 78% 58%)`, `hsl(${hue} 70% 40%)`, `hsl(${accent} 90% 62%)`, '#ffffff', '#05030f']
+    return { size: SPRITE_SIZE, cells: outlined(body, SPRITE_SIZE), palette }
+  }
+  return { size: formSize(form), cells: outlined(grown(body, top, form), formSize(form)), palette: formPalette(hue, accent, form) }
+}
+
+/** Cells on a side of a form's sprite: room for its thicker body, its horns and its crown. */
+export function formSize(form: BossForm): number {
+  return SPRITE_SIZE + 4 * (form - 1)
+}
+
+/** How much larger a form is drawn than the first, on top of its thicker body. */
+export const FORM_SCALE: Record<BossForm, number> = { 1: 1, 2: 1.12, 3: 1.25 }
+
+/** Index 7 horn, 8 crown gold, 9 the crown's jewel. */
+function formPalette(hue: number, accent: number, form: BossForm): string[] {
+  const shift = form === 2 ? 120 : 240
+  const body = (hue + shift) % 360
+  const spot = (accent + shift) % 360
+  const [light, dark] = form === 2 ? [56, 36] : [48, 30]
+  return ['', '#05030f', `hsl(${body} 85% ${light}%)`, `hsl(${body} 80% ${dark}%)`, `hsl(${spot} 95% 62%)`, '#ffffff', '#ff1f3d', '#f2e6cf', '#ffd23f', '#ff3b5c']
+}
+
+/** The creature of a seed before its outline, and its colours: what every form starts from. */
+function creature(seed: string): { body: Uint8Array; top: number; hue: number; accent: number } {
   const random = seededRandom(seed)
   const size = SPRITE_SIZE
   const half = size / 2
@@ -81,7 +120,14 @@ export function bossSprite(seed: string): BossSprite {
   const mouthY = Math.min(bottom - 1, eyeY + 3 + Math.floor(random() * 2))
   for (let x = half - 1 - Math.floor(random() * 2); x < half; x++) set(x, mouthY, 1)
 
-  // A dark outline on every empty cell that touches the creature.
+  const hue = Math.floor(random() * 360)
+  const accent = (hue + 150 + Math.floor(random() * 90)) % 360
+  return { body, top, hue, accent }
+}
+
+/** A dark outline on every empty cell that touches the creature. */
+function outlined(body: Uint8Array, size: number): Uint8Array {
+  const at = (x: number, y: number) => y * size + x
   const cells = body.slice()
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -95,14 +141,86 @@ export function bossSprite(seed: string): BossSprite {
       if (touches) cells[at(x, y)] = 1
     }
   }
+  return cells
+}
 
-  const hue = Math.floor(random() * 360)
-  const accent = (hue + 150 + Math.floor(random() * 90)) % 360
-  const palette = ['', '#05030f', `hsl(${hue} 78% 58%)`, `hsl(${hue} 70% 40%)`, `hsl(${accent} 90% 62%)`, '#ffffff', '#05030f']
-  return { size, cells, palette }
+/**
+ * The first form's body, grown for a later form: every cell of the body spreads `grow`
+ * cells around it (as body or shade, so the face stays as it was), whatever stood above the
+ * head is lifted to sit on the bigger head, and horns, and on the last form a crown, are
+ * added. Mirrored like the first form, because every step is.
+ */
+function grown(base: Uint8Array, top: number, form: BossForm): Uint8Array {
+  const grow = form - 1
+  const size = formSize(form)
+  const left = 2 * grow
+  const down = 3 * grow
+  const cells = new Uint8Array(size * size)
+  const at = (x: number, y: number) => y * size + x
+  const put = (x: number, y: number, value: number) => {
+    if (x >= 0 && x < size && y >= 0 && y < size) cells[at(x, y)] = value
+  }
+  const mirror = (x: number, y: number, value: number) => {
+    put(x, y, value)
+    put(size - 1 - x, y, value)
+  }
+  const each = (visit: (x: number, y: number, value: number) => void) => {
+    for (let y = 0; y < SPRITE_SIZE; y++) {
+      for (let x = 0; x < SPRITE_SIZE; x++) {
+        const value = base[y * SPRITE_SIZE + x]
+        if (value) visit(x, y, value)
+      }
+    }
+  }
+  // The thicker body first (shade wherever a shaded cell reaches, so both sides match),
+  // then the first form's own cells over it.
+  const spread = (from: (value: number) => boolean, value: number) =>
+    each((x, y, cell) => {
+      if (y < top || !from(cell)) return
+      for (let dy = -grow; dy <= grow; dy++) {
+        for (let dx = -grow; dx <= grow; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) <= grow) put(x + left + dx, y + down + dy, value)
+        }
+      }
+    })
+  spread(() => true, 2)
+  spread((cell) => cell === 3, 3)
+  each((x, y, value) => put(x + left, y + (y < top ? down - grow : down), value))
+
+  const head = top + down - grow
+  const centre = size / 2
+  // Horns from the sides of the head, curving out and up.
+  let edge = centre - 1
+  for (let x = 0; x < centre; x++) {
+    const cell = cells[at(x, head + 1)]
+    if (cell === 2 || cell === 3) {
+      edge = x
+      break
+    }
+  }
+  // On the last form they stand clear of the crown, however narrow the head.
+  const horn = form === 3 ? Math.min(edge, centre - 5) : edge
+  mirror(horn + 1, head - 1, 7)
+  mirror(horn, head - 2, 7)
+  mirror(horn - 1, head - 3, 4)
+  // The last form wears a crown: a band with a jewel and three points.
+  if (form === 3) {
+    for (let x = centre - 3; x < centre; x++) mirror(x, head - 1, 8)
+    mirror(centre - 1, head - 1, 9)
+    for (const x of [centre - 3, centre - 1]) {
+      mirror(x, head - 2, 8)
+      mirror(x, head - 3, 8)
+    }
+  }
+  return cells
 }
 
 /** Paints a sprite onto a canvas, one canvas pixel per cell; CSS scales it up without smoothing. */
+/** The same boss in reds: what it looks like for a moment when a hit lands. */
+export function hurtSprite(sprite: BossSprite): BossSprite {
+  return { ...sprite, palette: sprite.palette.map((colour, index) => (index === 0 ? colour : index === 1 ? '#4a0010' : index === 5 ? '#ffd6dc' : index === 6 ? '#2a0008' : '#ff2140')) }
+}
+
 export function drawSprite(canvas: HTMLCanvasElement, sprite: BossSprite): void {
   canvas.width = sprite.size
   canvas.height = sprite.size
@@ -142,6 +260,19 @@ export interface BossData {
   fallback?: boolean
   /** The lines that have a recorded voice. */
   voiced?: BossLine[]
+  /** Boss Rush: its angry form and its last form, each a boss of its own. */
+  forms?: BossData[]
+}
+
+/** One form of a boss; a form it does not have (an older server) is the boss itself. */
+export function bossForm(data: BossData | null | undefined, form: BossForm): BossData | null | undefined {
+  if (!data || form === 1) return data
+  return data.forms?.[form - 2] ?? data
+}
+
+/** Where a form's recorded line is: `boss-opening.mp3` for the first form, `boss2-opening.mp3` for the next. */
+export function voiceFile(form: BossForm, line: BossLine): string {
+  return `boss${form === 1 ? '' : form}-${line}.mp3`
 }
 
 /** The boss as the game screen uses it. */
@@ -154,6 +285,8 @@ export interface BossCast {
   voice: Partial<Record<BossLine, string>>
   /** Set in a raid: the shared hit points and the damage the party had done when this run began. */
   raid?: { maxHp: number; damage: number }
+  /** Set in a Boss Rush raid: the form fought, and where it is in the rush ("BOSS 2/3"). */
+  rush?: { form: BossForm; tier: number; tiers: number }
 }
 
 /** What a boss says in a level that has no boss of its own (a local file, the demo track). */
@@ -169,14 +302,18 @@ const BOSS_LINES: BossLine[] = ['opening', 'half', 'victory', 'defeat']
 /**
  * `data` is what the server sent, if anything; `base` is where its voices live
  * (`/api/songs/<id>` or `/api/levels/<hash>`). Anything missing or misshapen falls back to
- * the house lines, so a fight always has something to say.
+ * the house lines, so a fight always has something to say. `form` picks one of a Boss Rush
+ * boss's forms; a form that is missing or misshapen is the boss's first form.
  */
-export function castBoss(data: BossData | null | undefined, base: string | null): BossCast {
-  const usable = !!data && typeof data.name === 'string' && data.name.trim() !== '' && !!data.lines && BOSS_LINES.every((line) => typeof data.lines[line] === 'string' && data.lines[line].trim() !== '')
-  if (!usable) return { lines: HOUSE_LINES, voice: {} }
+export function castBoss(data: BossData | null | undefined, base: string | null, form: BossForm = 1): BossCast {
+  const usable = (boss: BossData | null | undefined): boss is BossData =>
+    !!boss && typeof boss.name === 'string' && boss.name.trim() !== '' && !!boss.lines && BOSS_LINES.every((line) => typeof boss.lines[line] === 'string' && boss.lines[line].trim() !== '')
+  const chosen = bossForm(data, form)
+  const [boss, file] = usable(chosen) ? [chosen, form] : ([data, 1] as const)
+  if (!usable(boss)) return { lines: HOUSE_LINES, voice: {} }
   const voice: Partial<Record<BossLine, string>> = {}
-  if (base) for (const line of data.voiced ?? []) if (BOSS_LINES.includes(line)) voice[line] = `${base}/boss-${line}.mp3`
-  return { name: data.name, personality: data.personality || undefined, lines: data.lines, voice }
+  if (base) for (const line of boss.voiced ?? []) if (BOSS_LINES.includes(line)) voice[line] = `${base}/${voiceFile(file, line)}`
+  return { name: boss.name, personality: boss.personality || undefined, lines: boss.lines, voice }
 }
 
 /** What the result screen says about the fight. */
@@ -189,6 +326,8 @@ export interface BossOutcome {
   own?: number
   /** The level hash the sprite and name were made from. */
   seed: string
+  /** The form fought, for its sprite; absent for the first. */
+  form?: BossForm
   maxHp: number
   damage: number
   won: boolean
@@ -240,7 +379,7 @@ export class BossFight {
     const line: BossLine = this.defeated ? 'defeat' : 'victory'
     // A raid that is not over has no winner yet: the boss keeps its gloating for later.
     const speaks = !cast?.raid || this.defeated
-    return { name, seed, maxHp: this.maxHp, damage: this.dealt, won: this.defeated, line: speaks ? cast?.lines[line] : undefined, voiceUrl: speaks ? cast?.voice[line] : undefined, own: cast?.raid ? this.own : undefined }
+    return { name, seed, form: cast?.rush?.form, maxHp: this.maxHp, damage: this.dealt, won: this.defeated, line: speaks ? cast?.lines[line] : undefined, voiceUrl: speaks ? cast?.voice[line] : undefined, own: cast?.raid ? this.own : undefined }
   }
 }
 

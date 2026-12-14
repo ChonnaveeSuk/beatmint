@@ -23,6 +23,7 @@ sol! {
     function submitScoreFor(uint256 playId, uint256 score, uint256 deadline, bytes signature) external;
     function claimPrizeFor(uint256 levelId, uint256 round) external;
     function mint(string uri, bytes32 beatmapHash) external returns (uint256 levelId);
+    function closeRound(uint256 levelId) external;
 
     function balanceOf(address account) external view returns (uint256);
     function allowance(address owner, address spender) external view returns (uint256);
@@ -41,6 +42,9 @@ sol! {
     error RoundNotClosed();
     error NotWinner();
     error PrizeAlreadyClaimed();
+    error NotLevelOwner();
+    error RoundTooYoung(uint256 closableAt);
+    error RoundEmpty();
     error FaucetCooldown(uint256 availableAt);
     error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed);
     error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed);
@@ -83,6 +87,11 @@ pub enum RelayCall {
     MintLevel {
         token_uri: String,
         beatmap_hash: B256,
+    },
+    /// Ends a level's round; only its owner can. The host's minter sends this for the levels
+    /// it minted, never the guests' relayer.
+    CloseRound {
+        level_id: u64,
     },
 }
 
@@ -174,6 +183,13 @@ impl RelayCall {
                 claimPrizeForCall {
                     levelId: U256::from(*level_id),
                     round: U256::from(*round),
+                }
+                .abi_encode(),
+            ),
+            RelayCall::CloseRound { level_id } => (
+                config.vault,
+                closeRoundCall {
+                    levelId: U256::from(*level_id),
                 }
                 .abi_encode(),
             ),
@@ -332,7 +348,7 @@ fn quantity(value: &Value) -> Result<U256, String> {
 
 /// Turns a failed simulation into something a person can read.
 pub fn explain_revert(error: &str) -> String {
-    let known: [(&[u8; 4], &str); 14] = [
+    let known: [(&[u8; 4], &str); 17] = [
         (
             &BadSignature::SELECTOR,
             "the signature is not valid for this request",
@@ -370,6 +386,18 @@ pub fn explain_revert(error: &str) -> String {
         (
             &ERC2612InvalidSigner::SELECTOR,
             "the approval signature is not valid",
+        ),
+        (
+            &NotLevelOwner::SELECTOR,
+            "only the level's owner can close its round",
+        ),
+        (
+            &RoundTooYoung::SELECTOR,
+            "the round is too young to close: wait until a minute after its first play",
+        ),
+        (
+            &RoundEmpty::SELECTOR,
+            "nobody has paid to play in this round yet",
         ),
     ];
     let lower = error.to_lowercase();
@@ -670,6 +698,25 @@ mod tests {
             let (to, data) = call.encode(&config());
             assert_eq!(to, target, "{call:?}");
             assert_eq!(data[..4], selector, "{call:?}");
+        }
+    }
+
+    #[test]
+    fn closing_a_round_goes_to_the_vault_and_its_refusals_are_explained() {
+        let (to, data) = RelayCall::CloseRound { level_id: 7 }.encode(&config());
+        assert_eq!(to, VAULT);
+        let decoded = closeRoundCall::abi_decode(&data).unwrap();
+        assert_eq!(decoded.levelId, U256::from(7));
+        for (selector, text) in [
+            (NotLevelOwner::SELECTOR, "owner"),
+            (RoundTooYoung::SELECTOR, "too young"),
+            (RoundEmpty::SELECTOR, "nobody has paid"),
+        ] {
+            let error = format!(
+                "execution reverted: 0x{}",
+                alloy_primitives::hex::encode(selector)
+            );
+            assert!(explain_revert(&error).contains(text), "{error}");
         }
     }
 

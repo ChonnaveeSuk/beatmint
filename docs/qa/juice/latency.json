@@ -1,0 +1,48 @@
+{
+  "measuredAt": "2026-12-13T10:37:25.100Z",
+  "userAgent": "159.0.8154.6",
+  "unthrottled": {
+    "hits": 49,
+    "keys": 49,
+    "fromEventToSoundStart": {
+      "count": 49,
+      "p50Ms": 23.8,
+      "p95Ms": 59.5,
+      "maxMs": 63
+    },
+    "insideTheHandler": {
+      "count": 49,
+      "p50Ms": 0.2,
+      "p95Ms": 0.4,
+      "maxMs": 0.9
+    },
+    "waitBeforeTheHandler": {
+      "count": 49,
+      "p50Ms": 23.5,
+      "p95Ms": 59.2,
+      "maxMs": 62.8
+    }
+  },
+  "cpu4x": {
+    "hits": 37,
+    "keys": 37,
+    "fromEventToSoundStart": {
+      "count": 37,
+      "p50Ms": 38.5,
+      "p95Ms": 78.9,
+      "maxMs": 96.2
+    },
+    "insideTheHandler": {
+      "count": 37,
+      "p50Ms": 0.9,
+      "p95Ms": 2.1,
+      "maxMs": 3.7
+    },
+    "waitBeforeTheHandler": {
+      "count": 37,
+      "p50Ms": 37.4,
+      "p95Ms": 78.4,
+      "maxMs": 95.9
+    }
+  }
+}

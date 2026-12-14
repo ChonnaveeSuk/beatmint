@@ -1042,6 +1042,51 @@ html.playing body {
   color: var(--ink);
 }
 
+.play-sfx {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -6px 0;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.play-sfx[aria-pressed='false'] {
+  opacity: 0.55;
+}
+
+/* "ลูกเล่น: เต็ม / น้อย": a 44 px target around a small pill. */
+.play-fx {
+  min-height: 44px;
+  margin: -6px 0;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.play-fx span {
+  display: inline-block;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  border: 2px solid var(--cyan);
+  border-radius: 999px;
+}
+
+.play-fx[aria-pressed='false'] span {
+  color: var(--dim);
+  border-color: var(--panel-edge);
+}
+
 @media (pointer: coarse) {
   .keys-only {
     display: none;
@@ -1349,6 +1394,86 @@ html.playing body {
 .host-raid-top li b {
   margin-left: auto;
   color: var(--yellow);
+}
+
+.host-raid-tier {
+  margin-left: 10px;
+  padding: 2px 8px;
+  color: var(--black);
+  background: var(--cyan);
+}
+
+/* The host closes the round from the projector screen; the server's wallet sends it. */
+.host-close {
+  margin-top: 12px;
+}
+
+.host-close .host-foot {
+  margin: 6px 0 0;
+}
+
+/* Boss Rush: the last form has fallen. Over the whole screen for about ten seconds. */
+.host-rush-done {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  z-index: 20;
+  width: min(92vw, 980px);
+  padding: clamp(18px, 3vw, 40px);
+  text-align: center;
+  color: var(--ink);
+  background: var(--panel);
+  border: 4px solid var(--yellow);
+  box-shadow:
+    10px 10px 0 var(--black),
+    0 0 0 100vmax rgb(5 3 15 / 0.6);
+  transform: translate(-50%, -50%);
+}
+
+.host-rush-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(22px, 4.4vw, 64px);
+  line-height: 1.2;
+  color: var(--yellow);
+  text-shadow: 4px 4px 0 var(--pink);
+}
+
+.host-rush-sub {
+  margin: 12px 0 20px;
+  font-size: clamp(16px, 2vw, 30px);
+}
+
+.host-rush-done ol {
+  margin: 8px auto 0;
+  padding: 0;
+  max-width: 640px;
+  list-style: none;
+}
+
+.host-rush-done li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0;
+  font-size: clamp(16px, 2vw, 30px);
+}
+
+.host-rush-done li b {
+  margin-left: auto;
+  color: var(--yellow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .host-rush-done {
+    animation: host-rush-in 0.4s ease-out;
+  }
+}
+
+@keyframes host-rush-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
 }
 
 @media (max-width: 760px) {
@@ -2242,9 +2367,20 @@ html.playing body {
 }
 
 .boss-figure {
+  position: relative;
   flex: none;
   width: 56px;
   height: 56px;
+}
+
+/* The boss in reds, over the boss, seen only for a moment when a hit lands. */
+.boss-hurt {
+  position: absolute;
+  inset: 0;
+  background: center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .boss-info {
@@ -2385,6 +2521,16 @@ html.playing body {
   border-color: var(--lime);
 }
 
+/* The boss bursts into pixels drawn on the stage under its box: the box lets them show
+   through (whatever colour the rage phase gave it), and the boss itself is gone. */
+.play.boss-exploding .boss {
+  background: transparent;
+}
+
+.play.boss-gone .boss-figure {
+  visibility: hidden;
+}
+
 .play-wide .boss {
   gap: 18px;
   padding: 10px 16px;
@@ -2428,6 +2574,33 @@ html.playing body {
   font-size: 0.7em;
   color: var(--black);
   background: var(--yellow);
+}
+
+/* Boss Rush: where this form is in the rush, "BOSS 2/3". */
+.boss-tier-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 0.7em;
+  color: var(--black);
+  background: var(--cyan);
+}
+
+/* A later form is drawn grown (on a larger grid) and shown larger: `scale`, not `transform`,
+   so it adds to the flinch, the bob and the fall instead of replacing them. On the play
+   screen the figure is scaled, so the red flash over it is too. */
+.boss-sprite.boss-form-2,
+.boss-figure-form-2 {
+  scale: 1.12;
+}
+
+.boss-sprite.boss-form-3,
+.boss-figure-form-3 {
+  scale: 1.25;
+  transform-origin: 50% 70%;
+}
+
+.boss-figure .boss-sprite {
+  scale: none;
 }
 
 /* What the boss says, under its bar. It never takes a tap from the lanes. */
@@ -2718,7 +2891,8 @@ html.playing body {
     font-size: 18px;
   }
 
-  .play-quit {
+  .play-quit,
+  .play-sfx {
     font-size: 22px;
   }
 
@@ -2892,4 +3066,12 @@ html.playing body {
   .result .tx {
     padding: 12px 14px;
   }
+}
+
+/* A guest's score going up by itself after a run. */
+.auto-submit-step {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.85em;
+  opacity: 0.8;
 }

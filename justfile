@@ -201,9 +201,13 @@ e2e *scripts="flow.mjs mobile.mjs": build-wasm
     echo "e2e output kept in $logs"
 
 # `just e2e` with boss mode on (as it is by default), plus the boss fight itself at projector and phone size (win
-# and lose, rage phase, result screen). Writes docs/screenshots/boss-*.png.
+# and lose, rage phase, result screen), and the hit and miss effects (the same result with them on and off,
+# key-to-sound time, sparks, the boss flinching and bursting), and a Boss Rush of three forms closed round by round
+# from the host screen, and the second round of effects (Minty clear of the notes at five screen sizes, the combo
+# lights and fever frame by frame, the "ลูกเล่น" button, the buzz on a hit). Writes docs/screenshots/boss-*.png,
+# docs/qa/juice/ and docs/qa/rush/.
 e2e-boss:
-    BOSS_MODE=1 just e2e flow.mjs mobile.mjs boss.mjs host-forge.mjs
+    BOSS_MODE=1 BOSS_TIERS=3 RAID_PARTY_SIZE=4 just e2e flow.mjs mobile.mjs boss.mjs host-forge.mjs juice.mjs rush.mjs juice2.mjs
 
 # A local chain, the server (MOCK_AI) on :8797 and the web app on :5183, then `command` in web/.
 # Runs beside `just preview`, but not beside `just e2e` or `just dev-local`: one anvil on :8545.
@@ -254,6 +258,134 @@ shots label="after": (_with-stack "SHOT_LABEL=" + label + " node e2e/shots.mjs")
 # REAL_AI=1 just record-demo makes the song with the real services (about $0.12, or nothing
 # if this prompt was made before) and the announcer speaks on the result screen.
 record-demo: (_with-stack "node e2e/record-demo.mjs")
+
+# If the PDF cannot be made (no Chromium for Playwright), open target/RUNBOOK_DEMO_DAY.html
+# in a browser and print it (Ctrl+P, A4).
+# The demo-day runbook as an A4 PDF to print and carry: target/RUNBOOK_DEMO_DAY.pdf
+runbook:
+    #!/usr/bin/env python3
+    import html, os, re, shutil, subprocess, sys
+    lines = open('docs/RUNBOOK_DEMO_DAY.md', encoding='utf-8').read().splitlines()
+
+    def inline(text):
+        parts = text.split('`')
+        out = []
+        for i, part in enumerate(parts):
+            part = html.escape(part)
+            if i % 2:
+                out.append('<code>' + part + '</code>')
+            else:
+                out.append(re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', part))
+        return ''.join(out)
+
+    body, para, i = [], [], 0
+    def flush():
+        if para:
+            body.append('<p>' + ' '.join(inline(t) for t in para) + '</p>')
+            para.clear()
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if stripped.startswith('```'):
+            flush()
+            code, i = [], i + 1
+            while i < len(lines) and not lines[i].strip().startswith('```'):
+                code.append(lines[i][indent:])
+                i += 1
+            body.append('<pre style="margin-left:%.1fem">%s</pre>' % (indent * 0.6, html.escape('\n'.join(code))))
+        elif stripped.startswith('|'):
+            flush()
+            rows = []
+            while i < len(lines) and lines[i].strip().startswith('|'):
+                cells = [c.strip() for c in lines[i].strip().strip('|').split('|')]
+                if not all(re.fullmatch(r':?-+:?', c) for c in cells):
+                    rows.append(cells)
+                i += 1
+            i -= 1
+            head = ''.join('<th>' + inline(c) + '</th>' for c in rows[0])
+            rest = ''.join('<tr>' + ''.join('<td>' + inline(c) + '</td>' for c in row) + '</tr>' for row in rows[1:])
+            body.append('<table><tr>' + head + '</tr>' + rest + '</table>')
+        elif stripped.startswith('#'):
+            flush()
+            level = len(stripped) - len(stripped.lstrip('#'))
+            body.append('<h%d>%s</h%d>' % (level, inline(stripped[level:].strip()), level))
+        elif re.match(r'(- |\d+\. )', stripped):
+            flush()
+            mark, text = stripped.split(' ', 1)
+            mark = '•' if mark == '-' else mark
+            body.append('<div class="li" style="margin-left:%.1fem"><span>%s</span>%s</div>' % (indent * 0.6, mark, inline(text)))
+        elif not stripped:
+            flush()
+        elif indent and body and body[-1].startswith('<div class="li"'):
+            body[-1] = body[-1][:-len('</div>')] + ' ' + inline(stripped) + '</div>'
+        else:
+            para.append(stripped)
+        i += 1
+    flush()
+
+    style = """
+    body { font-family: 'Noto Sans Thai', 'TH Sarabun New', sans-serif; font-size: 10pt; line-height: 1.34; color: #000; }
+    h1 { font-size: 15pt; margin: 0 0 3pt; }
+    h2 { font-size: 12pt; margin: 9pt 0 3pt; padding-top: 3pt; border-top: 1.5pt solid #000; page-break-after: avoid; }
+    p { margin: 2pt 0; }
+    .li { margin: 1pt 0; padding-left: 1.3em; text-indent: -1.3em; }
+    .li span { display: inline-block; width: 1.3em; text-indent: 0; font-weight: bold; }
+    pre { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.5pt; background: #eee; border: 0.7pt solid #999; padding: 3pt 5pt; margin: 2pt 0 3pt; white-space: pre-wrap; page-break-inside: avoid; }
+    code { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.8pt; background: #eee; padding: 0 2pt; }
+    pre code { background: none; }
+    table { border-collapse: collapse; width: 100%; margin: 3pt 0; font-size: 9.5pt; }
+    th, td { border: 0.7pt solid #666; padding: 2pt 4pt; vertical-align: top; text-align: left; }
+    th { background: #ddd; }
+    tr { page-break-inside: avoid; }
+    """
+    page = '<!doctype html><html lang="th"><head><meta charset="utf-8"><style>' + style + '</style></head><body>' + '\n'.join(body) + '</body></html>'
+    open('target/RUNBOOK_DEMO_DAY.html', 'w', encoding='utf-8').write(page)
+    # Chromium (installed for the e2e) lays out Thai next to code and bold correctly;
+    # wkhtmltopdf overlapped them.
+    printer = """
+    const { chromium } = require('playwright')
+    ;(async () => {
+      const browser = await chromium.launch()
+      const page = await browser.newPage()
+      await page.goto('file://' + process.argv[1])
+      await page.evaluate(() => document.fonts.ready)
+      await page.pdf({ path: process.argv[2], format: 'A4', printBackground: true, margin: { top: '11mm', bottom: '13mm', left: '12mm', right: '12mm' },
+        displayHeaderFooter: true, headerTemplate: '<span></span>',
+        footerTemplate: '<div style="width:100%;text-align:center;font-size:8px"><span class="pageNumber"></span>/<span class="totalPages"></span></div>' })
+      await browser.close()
+    })()
+    """
+    made = subprocess.run(['node', '-e', printer, os.path.abspath('target/RUNBOOK_DEMO_DAY.html'), os.path.abspath('target/RUNBOOK_DEMO_DAY.pdf')], cwd='web')
+    if made.returncode != 0:
+        print('could not make the PDF: open target/RUNBOOK_DEMO_DAY.html in a browser and print it (Ctrl+P, A4)')
+        print('  explorer.exe "$(wslpath -w target/RUNBOOK_DEMO_DAY.html)"')
+        sys.exit(1)
+    pages = ''
+    if shutil.which('pdfinfo'):
+        info = subprocess.run(['pdfinfo', 'target/RUNBOOK_DEMO_DAY.pdf'], capture_output=True, text=True).stdout
+        pages = ' · ' + next((l.split()[-1] for l in info.splitlines() if l.startswith('Pages:')), '?') + ' pages A4'
+    print('target/RUNBOOK_DEMO_DAY.pdf' + pages)
+
+# The Boss Rush backup video for the stage, into target/demo-video/ (not committed): the
+# projector screen and a phone recorded on a local chain (Boss Rush, 3 forms), then cut, with
+# Thai captions and the game's own sounds put back, into beatmint-demo.mp4 (2-3 min) and
+# beatmint-teaser.mp4 (30 s), with a still every 10 s in frames/. MOCK_AI by default;
+# REAL_AI=1 just record-rush-demo makes the level with the real services (one Claude request,
+# one song and twelve voice lines; a retake reuses them from target/demo-video/cache/).
+record-rush-demo:
+    BOSS_MODE=1 BOSS_TIERS=3 RAID_PARTY_SIZE=4 just _with-stack "node e2e/record-rush-demo.mjs"
+    cd web && node e2e/demo-edit.mjs
+
+# 15 s of the second round of effects (full, then the light set after the "ลูกเล่น" button) with
+# the game's own sound, on a local chain with MOCK_AI: target/demo-video/juice2.mp4 (not
+# committed) and stills at desktop and phone size in docs/qa/juice2/.
+record-juice2:
+    BOSS_MODE=1 BOSS_TIERS=3 RAID_PARTY_SIZE=4 just _with-stack "node e2e/record-juice2.mjs"
+
+# Cuts the last raw recording of record-rush-demo again (captions, timing), calling nothing.
+demo-edit:
+    cd web && node e2e/demo-edit.mjs
 
 # 50 guests join, pay, play and submit at the same moment on a fresh local chain.
 # LOAD_PLAYERS=100 just load for more; ANVIL_BLOCK_TIME=5 just load for a chain with real block times.
@@ -531,6 +663,11 @@ ai-smoke *args:
 boss-smoke *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- boss "$@"
 
+# The ElevenLabs account's usage counter (character_count) and limit this billing period, from
+# GET /v1/user/subscription. Read it before and after a job to see what the job cost. No key is printed.
+eleven-credits:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- credits
+
 # Times Gemini alone (free; no ElevenLabs, no Claude, no chain) on the request a boss level
 # makes, once per round for each reasoning_effort. "default" sends none. 20 requests at most.
 #   just gemini-timing        just gemini-timing --efforts default,low,medium --rounds 3
@@ -543,6 +680,17 @@ gemini-timing *args:
 # DATA_DIR the server will use. `--force` throws the old ones away first.
 warm-commentary *args:
     cargo run --release -q -p beatmint-server --bin beatmint-ai -- commentary {{args}}
+
+# The game's sound effects (web/public/sfx/ + manifest.json): hit-perfect, hit-great,
+# hit-good, miss, boss-hurt, boss-rage, boss-defeated and combo, made by ElevenLabs Sound
+# Effects (eleven_text_to_sound_v3) through the same gate as the server (no more than
+# ELEVENLABS_MAX_CONCURRENCY at a time). 0.5 s each, 2 s for boss-rage and boss-defeated:
+# about 280 credits for all eight. ffmpeg cuts the silence before each sound. ElevenLabs'
+# answers are kept in fixtures/sfx-raw/ (not committed): sounds already there are not made
+# again; `--force` remakes them; `--reprocess` calls no service and only trims again.
+# Without these files the game plays sounds it makes itself.
+make-sfx *args:
+    cargo run --release -q -p beatmint-server --bin beatmint-ai -- sfx {{args}}
 
 # The four backup levels for the stage (web/public/fallback/ + manifest.json), made by the
 # real services: about $0.50 for all four. Songs already there are kept; `--force` remakes them.

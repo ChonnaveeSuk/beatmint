@@ -17,6 +17,10 @@
 //! - Music: `POST /v1/music` (`music_v1` is removed on 2027-01-31, hence `music_v2_5`).
 //! - Speech: `POST /v1/text-to-speech/{voice_id}`. Thai needs `eleven_v3` or `eleven_v4`
 //!   family models; `eleven_multilingual_v2` and the flash models do not speak it.
+//! - Sound effects (13 Dec): `POST /v1/sound-generation` with `text`, `duration_seconds`
+//!   (0.5 to 30), `prompt_influence` (0 to 1) and `model_id`. `eleven_text_to_sound_v2` is
+//!   deprecated (removed on 2027-03-01) yet still the API's default, so the model is always
+//!   named: `eleven_text_to_sound_v3`. 40 credits a second when the duration is given.
 //!
 //! Keys are read from the environment and never printed.
 
@@ -35,6 +39,12 @@ pub const SONG_MS: u32 = 45_000;
 const PLAN_TIMEOUT: Duration = Duration::from_secs(60);
 const MUSIC_TIMEOUT: Duration = Duration::from_secs(240);
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(30);
+const SFX_TIMEOUT: Duration = Duration::from_secs(60);
+/// The shortest and longest sound effect the API makes, in seconds.
+pub const SFX_SECONDS: (f64, f64) = (0.5, 30.0);
+/// Sound effects follow their prompt closely: a game's sounds should be what was asked for.
+/// The API's default is 0.3; the range is 0 to 1.
+const SFX_PROMPT_INFLUENCE: f64 = 0.6;
 
 const COMMENTARY_TIMEOUT: Duration = Duration::from_secs(20);
 const BOSS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -197,7 +207,15 @@ personal. No rude or vulgar words, nothing frightening, nothing violent beyond c
 bluster. It is an original character: do not use or imitate the name or likeness of any \
 existing character, artist, band or brand, even if the player named one.
 
-Return, all in Thai:
+The boss has three forms that tell one short story, fought one after another: the room \
+beats its first form, it comes back as an angry form, bigger and fiercer, and then it fights \
+with everything it has left in its final form. Each later form is the same creature: its \
+name may build on the first form's name (a word for the new form added to it), its \
+personality says how it has changed, and its opening line shows that it is back. The angry \
+form's defeat line may warn that one more form is coming; the final form's defeat line \
+praises the whole room for beating every form. Still playful and never mean, in every form.
+
+Return, all in Thai, for the first form:
 - name: the boss's name, one to three words, no quotation marks.
 - personality: one short sentence describing its character, at most about ten words.
 - opening: what it says as the fight starts, a challenge.
@@ -205,6 +223,9 @@ Return, all in Thai:
 - victory: what it says when the song ends and it still stands: it gloats kindly and \
 invites another try.
 - defeat: what it says when it is beaten: a good loser who praises the players.
+And the same six things, under the same rules, for each later form:
+- angry_form: the second form, the one it comes back in after its first defeat.
+- final_form: its last form.
 
 Each of the four lines is one line of spoken Thai, at most about fifteen words (no more \
 than five seconds when said aloud), in everyday \
@@ -282,6 +303,8 @@ pub struct Providers {
     pub claude_model: String,
     pub music_model: String,
     pub speech_model: String,
+    /// The sound effects model (`ELEVENLABS_SFX_MODEL`).
+    pub sfx_model: String,
     anthropic_url: String,
     elevenlabs_url: String,
     http: reqwest::Client,
@@ -527,14 +550,23 @@ struct PlanReply {
     difficulty: Difficulty,
 }
 
+/// One form of a boss as a model writes it.
 #[derive(Deserialize)]
-struct BossReply {
+struct FormReply {
     name: String,
     personality: String,
     opening: String,
     half: String,
     victory: String,
     defeat: String,
+}
+
+#[derive(Deserialize)]
+struct BossReply {
+    #[serde(flatten)]
+    first: FormReply,
+    angry_form: FormReply,
+    final_form: FormReply,
 }
 
 #[derive(Deserialize)]
@@ -557,7 +589,8 @@ fn plan_schema() -> Value {
     })
 }
 
-fn boss_schema() -> Value {
+/// One form of a boss: a name, a personality and its four lines.
+fn form_schema() -> Value {
     let line = json!({ "type": "string" });
     json!({
         "type": "object",
@@ -568,6 +601,20 @@ fn boss_schema() -> Value {
         "required": ["name", "personality", "opening", "half", "victory", "defeat"],
         "additionalProperties": false
     })
+}
+
+/// The boss: its first form, with its two later forms beside the first form's fields.
+fn boss_schema() -> Value {
+    let mut schema = form_schema();
+    schema["properties"]["angry_form"] = form_schema();
+    schema["properties"]["final_form"] = form_schema();
+    for later in ["angry_form", "final_form"] {
+        schema["required"]
+            .as_array_mut()
+            .expect("an array")
+            .push(json!(later));
+    }
+    schema
 }
 
 fn level_schema() -> Value {
@@ -616,7 +663,8 @@ fn read_plan(prompt: &str, plan: PlanReply) -> Result<(SongPlan, Option<String>)
     Ok((plan, title_fault))
 }
 
-fn read_boss(reply: BossReply) -> Result<Boss, String> {
+/// One form, under the rules every boss keeps: the lengths, the words, no numbers.
+fn read_form(reply: &FormReply) -> Result<Boss, String> {
     let boss = crate::boss::checked(
         &reply.name,
         &reply.personality,
@@ -633,6 +681,37 @@ fn read_boss(reply: BossReply) -> Result<Boss, String> {
         return Err("a line of the boss has a number".to_string());
     }
     Ok(boss)
+}
+
+/// The boss and its later forms, and what had to be replaced. A first form that breaks a
+/// rule is an error (the caller then uses the built-in boss, forms and all); a later form
+/// that breaks one is replaced by the built-in form, and the rest of the boss is kept.
+fn read_boss(reply: BossReply) -> Result<(Boss, Option<String>), String> {
+    let mut boss = read_form(&reply.first)?;
+    let built_in = crate::boss::built_in_forms(&boss);
+    let mut replaced = Vec::new();
+    for ((which, form), instead) in [("angry", &reply.angry_form), ("final", &reply.final_form)]
+        .into_iter()
+        .zip(built_in)
+    {
+        match read_form(form) {
+            Ok(form) => boss.forms.push(form),
+            Err(e) => {
+                replaced.push(format!("the built-in {which} form is used: {e}"));
+                boss.forms.push(instead);
+            }
+        }
+    }
+    Ok((boss, (!replaced.is_empty()).then(|| replaced.join(" · "))))
+}
+
+/// What `GET /v1/user/subscription` says about the account's usage this billing period.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct ElevenUsage {
+    /// "The number of characters used by the user."
+    pub character_count: u64,
+    /// "The maximum number of characters allowed in the current billing period."
+    pub character_limit: u64,
 }
 
 impl Providers {
@@ -670,6 +749,8 @@ impl Providers {
             claude_model: var("CLAUDE_MODEL").unwrap_or_else(|| CLAUDE_MODEL.into()),
             music_model: var("ELEVENLABS_MUSIC_MODEL").unwrap_or_else(|| "music_v2_5".into()),
             speech_model: var("ELEVENLABS_TTS_MODEL").unwrap_or_else(|| "eleven_v4_turbo".into()),
+            sfx_model: var("ELEVENLABS_SFX_MODEL")
+                .unwrap_or_else(|| "eleven_text_to_sound_v3".into()),
             anthropic_url: var("ANTHROPIC_BASE_URL")
                 .unwrap_or_else(|| "https://api.anthropic.com".into()),
             elevenlabs_url: var("ELEVENLABS_BASE_URL")
@@ -698,6 +779,7 @@ impl Providers {
             claude_model: CLAUDE_MODEL.into(),
             music_model: "music_v2_5".into(),
             speech_model: "eleven_v4_turbo".into(),
+            sfx_model: "eleven_text_to_sound_v3".into(),
             anthropic_url: base_url.into(),
             elevenlabs_url: base_url.into(),
             http: reqwest::Client::new(),
@@ -837,6 +919,34 @@ impl Providers {
 
     pub fn can_speak(&self) -> bool {
         self.elevenlabs_key.is_some() && self.voice_id.is_some()
+    }
+
+    /// The account's usage counter and its limit for the billing period, from ElevenLabs'
+    /// `GET /v1/user/subscription` (`character_count`, `character_limit`). Read before and
+    /// after a job to see what it cost. Not through the gate: it makes nothing.
+    pub async fn eleven_usage(&self) -> Result<ElevenUsage, String> {
+        let key = self
+            .elevenlabs_key
+            .as_ref()
+            .ok_or("ELEVENLABS_API_KEY is not set".to_string())?;
+        let response = self
+            .http
+            .get(format!("{}/v1/user/subscription", self.elevenlabs_url))
+            .header("xi-api-key", key)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| format!("ElevenLabs subscription: {}", e.without_url()))?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format!(
+                "ElevenLabs subscription: HTTP {}: {}",
+                status.as_u16(),
+                text.chars().take(200).collect::<String>()
+            ));
+        }
+        serde_json::from_str(&text).map_err(|e| format!("ElevenLabs subscription: {e}"))
     }
 
     /// Names of the environment variables that are not set. Names only, never values.
@@ -1239,7 +1349,7 @@ impl Providers {
         let read = |text: &str| {
             let reply: BossReply =
                 serde_json::from_str(text).map_err(|e| format!("the reply is not a boss: {e}"))?;
-            read_boss(reply).map(|boss| (boss, None))
+            read_boss(reply)
         };
         let model = &self.claude_model;
         let schema = boss_schema();
@@ -1406,6 +1516,33 @@ impl Providers {
         }
     }
 
+    /// ElevenLabs Sound Effects makes `text` into a sound `seconds` long (0.5 to 30).
+    /// Returns an MP3. Goes through the same gate as every other ElevenLabs request.
+    pub async fn sound_effect(&self, text: &str, seconds: f64) -> Result<Vec<u8>, ComposeError> {
+        let (shortest, longest) = SFX_SECONDS;
+        if !(shortest..=longest).contains(&seconds) {
+            return Err(format!(
+                "a sound effect must be {shortest} to {longest} seconds long, not {seconds}"
+            )
+            .into());
+        }
+        let body = json!({
+            "text": text,
+            "duration_seconds": seconds,
+            "prompt_influence": SFX_PROMPT_INFLUENCE,
+            "model_id": self.sfx_model,
+        });
+        let path = "/v1/sound-generation?output_format=mp3_44100_128";
+        self.elevenlabs(
+            "ElevenLabs Sound Effects",
+            Priority::Show,
+            SFX_TIMEOUT,
+            path,
+            body,
+        )
+        .await
+    }
+
     /// ElevenLabs reads `text` (Thai) aloud in the configured voice. Returns an MP3.
     /// `Priority::Show` for a boss's voice; `Priority::Commentary` for the announcer, whose
     /// line is dropped when it would have to queue for more than three seconds.
@@ -1434,11 +1571,13 @@ fn read_level(prompt: &str, text: &str) -> Result<(LevelIdea, Option<String>), S
     let reply: LevelReply =
         serde_json::from_str(text).map_err(|e| format!("the reply is not a level: {e}"))?;
     let (plan, title_fault) = read_plan(prompt, reply.plan)?;
-    let boss = read_boss(reply.boss);
-    let boss_fault = boss
-        .as_ref()
-        .err()
-        .map(|e| format!("the built-in boss is used: {e}"));
+    let (boss, boss_fault) = match read_boss(reply.boss) {
+        Ok((boss, forms_replaced)) => (Ok(boss), forms_replaced),
+        Err(e) => (
+            Err(e.clone()),
+            Some(format!("the built-in boss is used: {e}")),
+        ),
+    };
     let replaced: Vec<String> = title_fault.into_iter().chain(boss_fault).collect();
     let replaced = (!replaced.is_empty()).then(|| replaced.join(" · "));
     Ok((LevelIdea { plan, boss }, replaced))
@@ -1466,6 +1605,17 @@ mod tests {
     use axum::routing::post;
     use axum::{Json, Router};
     use std::collections::HashMap;
+
+    /// A model's boss with its two later forms, each named after the first.
+    fn with_forms(mut boss: Value) -> Value {
+        let name = boss["name"].as_str().unwrap_or_default().trim().to_string();
+        let line = "ข้ากลับมาแล้วในร่างใหม่ ลองดูอีกทีสิ";
+        for (key, word) in [("angry_form", "ร่างโกรธ"), ("final_form", "ร่างสุดท้าย")]
+        {
+            boss[key] = json!({ "name": format!("{name} {word}"), "personality": "โกรธกว่าเดิม", "opening": line, "half": line, "victory": line, "defeat": line });
+        }
+        boss
+    }
 
     /// A stand-in for both services on a local port. It answers only requests shaped the
     /// way the documentation asks, so a drift in our requests fails here.
@@ -1529,7 +1679,9 @@ mod tests {
         });
         let line = "ลองดูสิว่านิ้วจะตามทันไหม";
         let mut finish = "stop";
-        let boss = json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line });
+        let boss = with_forms(
+            json!({ "name": "เจ้าซินธ์", "personality": "ขี้เล่นแต่ไม่ยอมแพ้", "opening": line, "half": line, "victory": line, "defeat": line }),
+        );
         let content = if system.contains("===== Part `boss` =====") {
             if user.contains("no boss part") {
                 json!({ "plan": plan }).to_string()
@@ -1537,6 +1689,15 @@ mod tests {
                 let mut counting = boss.clone();
                 counting["half"] = json!("เหลือ 50 แล้วนะเนี่ย");
                 json!({ "plan": plan, "boss": counting }).to_string()
+            } else if user.contains("angry form breaks") {
+                let mut broken = boss.clone();
+                broken["angry_form"]["defeat"] = json!("แพ้ 3 รอบแล้วนะ");
+                json!({ "plan": plan, "boss": broken }).to_string()
+            } else if user.contains("no later forms") {
+                let mut first = boss.clone();
+                first.as_object_mut().unwrap().remove("angry_form");
+                first.as_object_mut().unwrap().remove("final_form");
+                json!({ "plan": plan, "boss": first }).to_string()
             } else {
                 json!({ "plan": plan, "boss": boss }).to_string()
             }
@@ -1631,7 +1792,7 @@ mod tests {
                 let line = "ลองดูสิว่านิ้วจะตามทันไหม";
                 let text = json!({
                     "plan": { "music_prompt": "Instrumental luk thung, 128 BPM", "title": "จาก Claude", "bpm": 128, "difficulty": "normal" },
-                    "boss": { "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": line }
+                    "boss": with_forms(json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": line }))
                 });
                 return (
                     StatusCode::OK,
@@ -1642,13 +1803,13 @@ mod tests {
             }
             if body["output_config"]["format"]["schema"]["properties"]["opening"].is_object() {
                 let line = "ลองดูสิว่านิ้วจะตามทันไหม";
-                let text = if prompt.contains("rude boss") {
+                let text = with_forms(if prompt.contains("rude boss") {
                     json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": "ไอ้เหี้ยนี่เก่งจัง" })
                 } else if prompt.contains("counting boss") {
                     json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": "เหลือ 50 แล้วนะเนี่ย", "victory": line, "defeat": line })
                 } else {
                     json!({ "name": " ราชา\nลูกทุ่งนีออน ", "personality": "เจ้าถิ่นเวทีหมอลำที่ไม่ยอมแพ้ใคร", "opening": line, "half": "โอ๊ย เหลือครึ่งเดียวแล้ว", "victory": "รอบนี้ข้าชนะ มาใหม่นะ", "defeat": "ยอมแล้ว นิ้วไวจริง ๆ" })
-                };
+                });
                 return (
                     StatusCode::OK,
                     Json(
@@ -2010,6 +2171,31 @@ mod tests {
         );
         assert_eq!(level.value.plan.title, "จาก Claude");
         assert_eq!(level.value.boss.unwrap().name, "เจ้าบีต");
+        // Boss Rush: the same request brings the boss's two later forms, one story.
+        let level = providers.level_traced("synthwave").await.unwrap();
+        let boss = level.value.boss.unwrap();
+        let names: Vec<&str> = (1..=3).map(|form| boss.form(form).name.as_str()).collect();
+        assert_eq!(names, ["เจ้าซินธ์", "เจ้าซินธ์ ร่างโกรธ", "เจ้าซินธ์ ร่างสุดท้าย"]);
+        assert!(
+            boss.forms
+                .iter()
+                .all(|form| !form.fallback && form.forms.is_empty())
+        );
+        // A later form that breaks a rule is the built-in form; the rest of the boss stays.
+        let level = providers.level_traced("angry form breaks").await.unwrap();
+        assert_eq!(level.by, "Gemini");
+        let boss = level.value.boss.unwrap();
+        assert_eq!((boss.name.as_str(), boss.fallback), ("เจ้าซินธ์", false));
+        assert_eq!(boss.form(2), &crate::boss::built_in_forms(&boss)[0]);
+        assert_eq!(boss.form(3).name, "เจ้าซินธ์ ร่างสุดท้าย");
+        // The later forms are asked for: a reply without them is not the JSON asked for.
+        let level = providers.level_traced("no later forms").await.unwrap();
+        assert_eq!(level.by, "Claude");
+        assert!(
+            level.skipped[0].contains("angry_form"),
+            "{:?}",
+            level.skipped
+        );
         // The timing run asks Gemini alone, with exactly the effort it is given.
         let before = providers.gemini_tuning();
         let timed = providers
@@ -2497,6 +2683,8 @@ mod tests {
         assert_eq!(boss.name, "ราชา ลูกทุ่งนีออน");
         assert_eq!(boss.lines.half, "โอ๊ย เหลือครึ่งเดียวแล้ว");
         assert!(!boss.fallback && boss.voiced.is_empty());
+        assert_eq!(boss.form(2).name, "ราชา ลูกทุ่งนีออน ร่างโกรธ");
+        assert_eq!(boss.form(3).name, "ราชา ลูกทุ่งนีออน ร่างสุดท้าย");
 
         let rude = providers.boss("rude boss", "x").await.unwrap_err();
         assert!(rude.contains("never says"), "{rude}");
@@ -2555,5 +2743,94 @@ mod tests {
         assert!(!providers.can_plan() && providers.can_compose() && !providers.can_speak());
         let shown = format!("{providers:?}");
         assert!(!shown.contains("test-eleven") && shown.contains("ANTHROPIC_API_KEY"));
+    }
+
+    #[tokio::test]
+    async fn the_accounts_usage_is_read_from_the_subscription_with_the_key_and_nothing_else() {
+        async fn subscription(headers: HeaderMap) -> (StatusCode, String) {
+            if headers
+                .get("xi-api-key")
+                .is_some_and(|v| v == "test-eleven")
+            {
+                let body = json!({ "tier": "starter", "character_count": 12_345, "character_limit": 40_000, "next_character_count_reset_unix": 1_800_000_000 });
+                (StatusCode::OK, body.to_string())
+            } else {
+                (StatusCode::UNAUTHORIZED, "{}".into())
+            }
+        }
+        let app = Router::new().route("/v1/user/subscription", axum::routing::get(subscription));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let usage = Providers::at(&url).eleven_usage().await.unwrap();
+        assert_eq!(
+            usage,
+            ElevenUsage {
+                character_count: 12_345,
+                character_limit: 40_000
+            }
+        );
+        let mut keyless = Providers::at(&url);
+        keyless.elevenlabs_key = None;
+        assert!(
+            keyless
+                .eleven_usage()
+                .await
+                .unwrap_err()
+                .contains("ELEVENLABS_API_KEY")
+        );
+        let mut wrong = Providers::at(&url);
+        wrong.elevenlabs_key = Some("other".into());
+        let refused = wrong.eleven_usage().await.unwrap_err();
+        assert!(
+            refused.contains("401") && !refused.contains("other"),
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sound_effect_names_its_model_and_length_and_stays_in_the_apis_range() {
+        async fn sound(
+            headers: HeaderMap,
+            Query(query): Query<HashMap<String, String>>,
+            Json(body): Json<Value>,
+        ) -> (StatusCode, Vec<u8>) {
+            let shaped = headers
+                .get("xi-api-key")
+                .is_some_and(|v| v == "test-eleven")
+                && query
+                    .get("output_format")
+                    .is_some_and(|v| v == "mp3_44100_128")
+                && body["model_id"] == "eleven_text_to_sound_v3"
+                && body["duration_seconds"] == 0.5
+                && body["prompt_influence"] == 0.6
+                && body["text"] == "8-bit coin";
+            if shaped {
+                (StatusCode::OK, vec![5; 4000])
+            } else {
+                (StatusCode::UNPROCESSABLE_ENTITY, b"{}".to_vec())
+            }
+        }
+        let app = Router::new().route("/v1/sound-generation", post(sound));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let providers = Providers::at(&url);
+        assert_eq!(
+            providers.sound_effect("8-bit coin", 0.5).await.unwrap(),
+            vec![5; 4000]
+        );
+        let refused = providers.sound_effect("other", 0.5).await.unwrap_err();
+        assert!(refused.refused, "{refused}");
+        // Outside 0.5 to 30 seconds nothing is sent (and nothing is paid for).
+        for seconds in [0.3, 31.0] {
+            let error = providers
+                .sound_effect("8-bit coin", seconds)
+                .await
+                .unwrap_err();
+            assert!(error.message.contains("0.5 to 30"), "{error}");
+        }
     }
 }

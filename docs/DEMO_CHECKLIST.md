@@ -206,7 +206,9 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 - `just ai-check` บอกว่ามี `GEMINI_API_KEY` หรือไม่ (set / not set เท่านั้น) ลำดับ provider ที่จะใช้จริง และชื่อโมเดลของแต่ละตัว
 - สลับลำดับด้วย `LLM_ORDER=claude,gemini` ใน `.env` (ค่าเริ่มต้น `gemini,claude`; ตัวที่ไม่อยู่ในรายการจะไม่ถูกเรียก) ถ้า Gemini แกว่งในวันงานและ Claude มีเครดิต ให้ใช้ `claude,gemini`
 - `just ai-smoke` ขั้นที่ 1 ทดสอบ Gemini และจับเวลา · `just ai-smoke --skip-claude` ถ้ายังไม่มีเครดิต Claude
-- `just boss-smoke` สร้างบอส 1 ตัวครบขั้นตอนด้วยของจริง (แผนเพลง, บอส, เพลง, ด่านพร้อม rage phase, เสียงบอส 4 ประโยค) พิมพ์เวลาแต่ละขั้น ไม่แตะ chain ผลอยู่ใน `fixtures/boss-smoke/` ใช้เครดิต ElevenLabs มากกว่า `ai-smoke` เล็กน้อย
+- `just boss-smoke` สร้างบอส 1 ตัวครบขั้นตอนด้วยของจริง (แผนเพลง, บอส, เพลง, ด่านพร้อม rage phase, เสียงบอส 4 ประโยค แล้วเสียงร่าง 2–3 อีก 8 ประโยคแบบที่ server ทำเบื้องหลัง) พิมพ์เวลาแต่ละขั้น ไม่แตะ chain ผลอยู่ใน `fixtures/boss-smoke/` ใช้เครดิต ElevenLabs มากกว่า `ai-smoke` เล็กน้อย
+  - **วัดจริง 13 ธ.ค. 2026 (Boss Rush 3 ร่าง, Claude claude-haiku-5-5 ก่อน Gemini)**: ขั้น Level (brief เพลง + บอส 3 ร่างในคำขอเดียว) ใช้ 10.9 วินาที ("metalcore หนักๆ 160 BPM บอสปีศาจ") และ 11.8 วินาที ("ลูกทุ่ง EDM งานวัด") ต่ำกว่า `PLAN_WAIT` 20 วินาที จึงไม่ได้ปรับ ทั้งสองรอบ Claude เขียนร่าง 2–3 เอง ไม่ต้องใช้ร่างสำเร็จรูป ด่านพร้อมเล่นใน 19.2 และ 19.1 วินาที เสียงครบ 12 ไฟล์ ยาว 3.4–6.4 วินาทีต่อไฟล์
+  - `just eleven-credits` อ่านตัวนับการใช้งานของบัญชี ElevenLabs (`GET /v1/user/subscription`) ต้องใช้ key ที่มีสิทธิ์ `user_read` key ที่ใช้อยู่ตอนนี้ไม่มีสิทธิ์นี้ (ได้ 401) จึงยังอ่านไม่ได้
 
 ### ถ้า Claude ใช้ไม่ได้ (ไม่มีเครดิต / ล่ม / ช้าเกิน 20 วินาที)
 
@@ -240,6 +242,18 @@ Relayer คือ `0x46994227122956135FBc5752070Ee91860319b11` ดูยอด t
 - เปลี่ยนรุ่นได้ด้วย `CLAUDE_MODEL`, `GEMINI_MODEL`, `ELEVENLABS_MUSIC_MODEL`, `ELEVENLABS_TTS_MODEL` ใน `.env` (`music_v1` จะถูกถอด 31 ม.ค. 2027; เสียงไทยต้องเป็นตระกูล `eleven_v3` หรือ `eleven_v4`)
 
 ## วิดีโอ demo สำรอง
+
+### Boss Rush (14 ธ.ค.) · ใช้ตัวนี้
+
+`REAL_AI=1 just record-rush-demo` อัด Boss Rush 3 ร่างบน anvil (พอร์ต 8797/5183) แล้วตัดเป็น `target/demo-video/beatmint-demo.mp4` (2:20, H.264 1920x1080 30fps + AAC) และ `beatmint-teaser.mp4` (30 วิ) ไม่ commit
+ลำดับ: หน้าแรก → /host พิมพ์ "หมอลำ EDM งานวัด บอสสุดท้าย" → แถบความคืบหน้า → บอสร่าง 1 + QR → มือถือ (กรอบมุมขวาล่าง) เล่นจนจบ → ส่งคะแนนอัตโนมัติ → K.O. + TOP DAMAGE → "60 วินาทีต่อมา" → ปิดรอบ + บอสใหม่ → BOSS 2/3 → BOSS 3/3 → ALL BOSSES DEFEATED → โลโก้ + beatmint.party
+
+- ภาพเก็บจากเฟรมที่เบราว์เซอร์วาดจริงพร้อมเวลา ไม่กระตุกแบบ record-demo เดิม เสียงทุกเสียง (เพลง เสียงบอส เสียงพากย์ effect) ถูกวางกลับตามเวลาที่เกมเล่นจริง เหลื่อมไม่เกินราว 1 เฟรม ยกเว้นเพลงเบาๆ ใต้ฉากจอ host หลัง K.O. แรกที่ใส่เพิ่มเอง
+- บอตบนมือถือกดผ่าน press hook ของเกม (ไม่ใช่ AUTO คะแนนจึงขึ้น chain) guest อื่นเข้าผ่าน API
+- `just demo-edit` ตัดใหม่จาก `target/demo-video/raw/` โดยไม่เรียกบริการใด อัดใหม่ด้วย REAL_AI=1 จะใช้เพลงเดิมจาก `target/demo-video/cache/` (ไม่เสียเงิน แต่ฉากรอ AI จะสั้นลงเพราะได้จาก cache) ลบโฟลเดอร์นั้นถ้าอยากให้แต่งใหม่
+- ภาพนิ่งทุก 10 วิอยู่ใน `target/demo-video/frames/` ผลตรวจจอดำ/ภาพค้าง/ความดังอยู่ใน `edit-report.json`
+
+### flow หลักแบบเดิม (record-demo)
 
 `just record-demo` อัด flow หลักที่ 1920x1080 ลง `fixtures/demo-video/beatmint-demo.mp4` (ไม่ commit): หน้าแรก → พิมพ์ prompt → สร้างด่าน → mint → จ่าย → นับถอยหลัง → บอตเล่นทั้งเพลง → result → ส่งคะแนนขึ้น chain → หน้าด่านพร้อม leaderboard เวลาของแต่ละช่วงอยู่ใน `steps.json`
 

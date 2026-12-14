@@ -292,7 +292,14 @@ function App() {
           buffer,
           level: { beatmap, json: JSON.stringify(beatmap), hash: run.hash },
           info: { prompt: metadata?.prompt ?? undefined, creator: run.creator, levelId: run.levelId },
-          boss: features.bossMode ? { ...castBoss(metadata?.boss, `/api/levels/${run.hash}`), raid: party ? { maxHp: party.maxHp, damage: party.damage } : undefined } : undefined,
+          // In a Boss Rush the round decides which of the boss's forms is fought.
+          boss: features.bossMode
+            ? {
+                ...castBoss(metadata?.boss, `/api/levels/${run.hash}`, party?.form ?? 1),
+                raid: party ? { maxHp: party.maxHp, damage: party.damage } : undefined,
+                rush: party ? { form: party.form, tier: party.tier, tiers: party.tiers } : undefined,
+              }
+            : undefined,
         },
         false,
         false,
@@ -327,7 +334,11 @@ function App() {
           offsetMs={offsetMs}
           auto={auto}
           boss={features.bossMode ? (stage.boss ?? castBoss(null, null)) : undefined}
+          onSfx={(sfx) => updateSettings({ sfx })}
+          onEffects={(effects) => updateSettings({ effects })}
           onDone={(outcome) => {
+            // Development builds only: the whole result, for the end-to-end tests.
+            if (import.meta.env.DEV) (window as unknown as { __beatmintResult?: PlayResult }).__beatmintResult = outcome
             setResult(outcome)
             setCommentary(null)
             // AUTO PLAY and debug runs are not real runs; they get no commentary.

@@ -6,10 +6,10 @@ import { parseEventLogs } from 'viem'
 import { getBlock, readContract } from 'wagmi/actions'
 import type { Beatmap } from '../engine'
 import type { PlayResult } from '../screens/Play'
-import { submitBlocker } from '../submission'
+import { autoSubmitClaimed, autoSubmitKey, claimAutoSubmit, submitBlocker } from '../submission'
 import { levelsAbi, usdtAbi, vaultAbi } from './abi'
 import { type SignedScore, requestScore, uploadLevel } from './api'
-import { explainError, formatUsdt, sameAddress, shortAddress } from './format'
+import { explainError, formatUsdt, sameAddress, shortAddress, txUrl } from './format'
 import { type RelayerStatus, guestApi, loadRelayerStatus, signPermit, signPlay } from './guest'
 import { formatCoin, joinUrl, playsInRound } from '../host'
 import { QrCode } from '../QrCode'
@@ -18,12 +18,12 @@ import { type AiMode, MAX_PROMPT_CHARS, fetchLeaderLine, generateSong, loadAiMod
 import { buildLevel, loadEngine } from '../engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from '../fallback'
 import { loadFeatures } from '../features'
-import { type PasscodeAnswer, checkPasscode, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
+import { type PasscodeAnswer, checkPasscode, closeRoundOnServer, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
 import { FORGE_STAGES, ForgeError, type ForgeSource, type ForgeStatus, forgeLevel, forgeText } from '../hostForge'
 import { VOICE_BUDGET_MS, type Voice, newLeader, speak } from '../voice'
 import { type BossLine, bossName, castBoss, formatHp } from '../boss'
 import { BossSprite } from '../BossSprite'
-import { type RaidFeed, type RaidView, raidCue, watchRaid } from '../raid'
+import { RUSH_DONE_MS, type RaidFeed, type RaidFighter, type RaidView, bossOf, lastTier, raidCue, watchRaid } from '../raid'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
@@ -493,6 +493,18 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
   const [error, setError] = useState('')
   const [signed, setSigned] = useState<SignedScore | null>(null)
   const blocker = submitBlocker(result) ?? (sameAddress(account, run.player) ? null : 'สลับกลับไปใช้ wallet ที่จ่ายค่าเล่นรอบนี้ก่อน')
+  // A guest's run goes up by itself as soon as the result is on screen, through the relayer.
+  // A wallet player still presses the button (their wallet asks them to sign). AUTO PLAY and
+  // debug runs are never sent.
+  // A run that scored nothing (paid for, then left alone) is not sent by itself: it would
+  // only put a zero on the leaderboard. The button still sends it.
+  const scored = result.summary.score > 0
+  const autoSend = !!guest && !blocker && scored
+  const sentKey = autoSubmitKey(info.chainId, info.vault, run.playId)
+  // Sent by itself before (the result shown again, or a reload and the same open play played
+  // again): this time the player decides, with the button.
+  const [manual] = useState(() => autoSend && autoSubmitClaimed(sentKey))
+  const started = useRef(false)
 
   const submit = async () => {
     setError('')
@@ -532,13 +544,78 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
       setError(explainError(reason))
     }
   }
+  useEffect(() => {
+    if (!autoSend || manual || started.current) return
+    started.current = true
+    // The first render's submit is the one wanted: it sends the run on screen.
+    if (claimAutoSubmit(sentKey)) void Promise.resolve().then(submit)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per play, not once per render
+  }, [autoSend, manual, sentKey])
 
   const done = tx.state.phase === 'success'
+  const failed = !!error || tx.state.phase === 'failed'
+  const sending = !!step || tx.busy
+  const link = done && 'hash' in tx.state && tx.state.hash ? txUrl(info.explorerUrl, tx.state.hash) : null
+  const autoState = done ? 'sent' : sending ? 'sending' : failed ? 'failed' : manual ? 'manual' : 'sending'
   return (
     <section className="panel submit">
       <h3>LEADERBOARD · LEVEL #{run.levelId}</h3>
       {blocker ? (
         <p className="warn">{blocker}</p>
+      ) : guest && !scored && !done ? (
+        <>
+          <p className="hint" data-testid="auto-submit-skipped">รอบนี้ไม่ได้คะแนน เลยไม่ได้ส่งให้อัตโนมัติ ถ้าจะส่งก็กดได้</p>
+          <button type="button" className="btn" onClick={submit} disabled={sending}>
+            ส่งคะแนนขึ้น chain
+          </button>
+          {error && <p className="warn">ส่งคะแนนไม่ได้: {error}</p>}
+          <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest />
+        </>
+      ) : autoSend || (guest && done) ? (
+        <div className="auto-submit" data-testid="auto-submit" data-state={autoState}>
+          {autoState === 'sending' && (
+            <p className="busy" role="status">
+              กำลังส่งคะแนนขึ้น chain ให้อัตโนมัติ (ไม่เสียค่า gas)…
+              {step && <span className="auto-submit-step"> {step}</span>}
+            </p>
+          )}
+          {autoState === 'sent' && (
+            <p className="tx tx-success" role="status" data-tx="success">
+              <b>ส่งคะแนนแล้ว</b> · ขึ้น leaderboard ของรอบนี้
+              {link && (
+                <>
+                  {' · '}
+                  <a href={link} target="_blank" rel="noreferrer">
+                    ดูบน KubScan
+                  </a>
+                </>
+              )}
+            </p>
+          )}
+          {autoState === 'failed' && (
+            <>
+              <p className="warn" role="alert">
+                ส่งคะแนนไม่ได้: {error || (tx.state.phase === 'failed' ? tx.state.message : '')}
+              </p>
+              <button type="button" className="btn btn-primary" data-testid="auto-submit-retry" onClick={submit} disabled={sending}>
+                ลองใหม่
+              </button>
+            </>
+          )}
+          {autoState === 'manual' && (
+            <>
+              <p className="hint">คะแนนของ play นี้เคยถูกส่งให้อัตโนมัติไปแล้ว ถ้ายังไม่ขึ้น leaderboard กดส่งเองได้</p>
+              <button type="button" className="btn btn-primary" onClick={submit} disabled={sending}>
+                ส่งคะแนนขึ้น chain
+              </button>
+            </>
+          )}
+          {signed && (
+            <p className="hint" data-testid="signed-score">
+              คะแนนที่ server ยืนยัน: <b>{signed.score}</b>
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {!done && (
@@ -855,6 +932,10 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
   const [raid, setRaid] = useState<RaidView | null>(null)
   const [feed, setFeed] = useState<RaidFeed>('off')
   const [bossSaid, setBossSaid] = useState<{ line: BossLine; text: string } | null>(null)
+  /** Boss Rush: the last form has just fallen; the damage over the whole rush, shown for a while. */
+  const [rushDone, setRushDone] = useState<RaidFighter[] | null>(null)
+  /** The host closing the round from this screen, with the server's key. */
+  const [closing, setClosing] = useState<{ busy: boolean; error?: string; done?: boolean }>({ busy: false })
   /** Boss mode on the server: the host can make the next level from this screen. */
   const [bossMode, setBossMode] = useState(false)
   useEffect(() => {
@@ -865,15 +946,30 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
     if (levelId === null) return
     let before: RaidView | null = null
     let hide: ReturnType<typeof setTimeout> | undefined
+    let hideRush: ReturnType<typeof setTimeout> | undefined
+    // Lines already said in each round: a new form's opening is not said again when its first player joins.
+    const said = new Set<string>()
     const stop = watchRaid(
       levelId,
       (next) => {
         setRaid(next)
-        const cue = next ? raidCue(before, next) : null
+        const cue = next ? raidCue(before, next, said) : null
+        // A new round: the rush's last banner is over, and so is the close that brought it.
+        if (next && before && next.round !== before.round) {
+          setRushDone(null)
+          setClosing({ busy: false })
+        }
         before = next
         if (!next || !cue) return
+        // The last form of a Boss Rush fell: the whole room beat every form.
+        if (cue === 'defeat' && lastTier(next)) {
+          setRushDone(next.rush ?? next.top)
+          clearTimeout(hideRush)
+          hideRush = setTimeout(() => setRushDone(null), RUSH_DONE_MS)
+        }
         // The boss speaks to the room: its line on screen, and its voice when it has one.
-        const cast = castBoss(next.boss, `/api/levels/${next.hash}`)
+        // In a Boss Rush it is the form this round fights who speaks.
+        const cast = castBoss(next.boss, `/api/levels/${next.hash}`, next.form)
         setBossSaid({ line: cue, text: cast.lines[cue] })
         clearTimeout(hide)
         hide = setTimeout(() => setBossSaid(null), 9000)
@@ -888,9 +984,11 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
     return () => {
       stop()
       clearTimeout(hide)
+      clearTimeout(hideRush)
       bossVoice.current?.stop()
       setRaid(null)
       setBossSaid(null)
+      setRushDone(null)
     }
   }, [levelId])
 
@@ -963,18 +1061,61 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
 
   const join = joinUrl(window.location.origin, info.publicBaseUrl, levelId)
   const plays = playsInRound(level.current.pool, level.fee)
+  // The boss of this round: in a Boss Rush, the form the round on chain decides.
+  const fighting = raid ? bossOf(raid) : null
+  // A level the server minted is closed by the server, with the same key; any other level by
+  // its owner's wallet on the level page.
+  const serverOwns = !!info.hostMinter && sameAddress(level.owner, info.hostMinter)
+  const closableAt = level.current.startedAt + level.minRoundDuration
+  const tooYoung = level.current.pool > 0n && level.chainTime < closableAt
+  const closeRound = async () => {
+    setClosing({ busy: true })
+    try {
+      await closeRoundOnServer(levelId)
+      setClosing({ busy: false, done: true })
+    } catch (reason) {
+      setClosing({ busy: false, error: reason instanceof Error ? reason.message : String(reason) })
+    }
+  }
   return (
     <section className="host" data-level={levelId}>
+      {raid && rushDone && (
+        <div className="host-rush-done" role="status" data-testid="host-rush-done">
+          <p className="host-rush-title">ALL BOSSES DEFEATED</p>
+          <p className="host-rush-sub">ทั้งห้องปราบบอสครบทั้ง {raid.tiers} ร่าง</p>
+          <p className="eyebrow">TOP DAMAGE · รวมทุกร่าง</p>
+          {rushDone.length === 0 ? (
+            <p className="host-empty">ไม่มีใครตีโดน</p>
+          ) : (
+            <ol data-testid="host-rush-top">
+              {rushDone.map((fighter, index) => (
+                <li key={fighter.player} data-player={fighter.player} data-damage={fighter.damage}>
+                  <span className="board-rank">{index + 1}</span>
+                  <span className="mono">{shortAddress(fighter.player as Address)}</span>
+                  <b>{formatHp(fighter.damage)}</b>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
       {raid && (
-        <div className={`host-raid ${raid.defeated ? 'host-raid-down' : ''}`} data-testid="host-raid" data-feed={feed} data-seq={raid.seq}>
-          <BossSprite seed={raid.hash} className="host-raid-sprite" />
+        <div className={`host-raid ${raid.defeated ? 'host-raid-down' : ''}`} data-testid="host-raid" data-feed={feed} data-seq={raid.seq} data-round={raid.round} data-form={raid.form}>
+          <BossSprite seed={raid.hash} form={raid.form} className="host-raid-sprite" />
           <div className="host-raid-info">
-            <p className="eyebrow">BOSS RAID · ทุกคนในห้องช่วยกันตี</p>
+            <p className="eyebrow">
+              BOSS RAID · ทุกคนในห้องช่วยกันตี
+              {raid.tiers > 1 && (
+                <b className="host-raid-tier" data-testid="host-raid-tier">
+                  BOSS {raid.tier}/{raid.tiers}
+                </b>
+              )}
+            </p>
             <h2>
-              <span data-testid="host-raid-name">{raid.boss?.name || bossName(raid.hash)}</span>
+              <span data-testid="host-raid-name">{fighting?.name || bossName(raid.hash)}</span>
               {raid.defeated && <b className="host-raid-ko">K.O.</b>}
             </h2>
-            {raid.boss?.personality && <p className="host-raid-personality">{raid.boss.personality}</p>}
+            {fighting?.personality && <p className="host-raid-personality">{fighting.personality}</p>}
             <div className="host-raid-hp" role="progressbar" aria-label="พลังชีวิตของบอส" aria-valuemin={0} aria-valuemax={raid.maxHp} aria-valuenow={raid.hp}>
               <i style={{ transform: `scaleX(${(raid.hp / raid.maxHp).toFixed(4)})` }} />
             </div>
@@ -1068,6 +1209,29 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
         >
           {raid ? (sound ? '🔊 เสียงบอสและประกาศอันดับ 1: เปิด' : '🔇 เสียงบอสและประกาศอันดับ 1: ปิด') : sound ? '🔊 เสียงประกาศอันดับ 1: เปิด' : '🔇 เสียงประกาศอันดับ 1: ปิด'}
         </button>
+        {serverOwns ? (
+          <div className="host-close">
+            <button type="button" className="btn btn-small" data-testid="host-close-round" disabled={closing.busy || closing.done || level.current.pool === 0n || tooYoung} onClick={() => void closeRound()}>
+              {closing.busy ? 'กำลังปิดรอบ…' : raid ? 'ปิดรอบ + บอสใหม่' : 'ปิดรอบ'}
+            </button>
+            <p className="host-foot" data-testid="host-close-note">
+              {closing.done
+                ? 'ปิดรอบแล้ว รอบใหม่กำลังเริ่ม'
+                : level.current.pool === 0n
+                  ? 'ปิดรอบได้เมื่อมีคนจ่ายเล่นในรอบนี้แล้ว'
+                  : tooYoung
+                    ? `ปิดรอบได้หลัง ${new Date(Number(closableAt) * 1000).toLocaleTimeString()}`
+                    : `คะแนนสูงสุดของรอบได้เงินรางวัล · server ปิดรอบด้วย wallet ${shortAddress(info.hostMinter as Address)} ซึ่งจ่ายค่า gas`}
+            </p>
+            {closing.error && (
+              <p className="warn" data-testid="host-close-error">
+                ปิดรอบไม่สำเร็จ: {closing.error}
+              </p>
+            )}
+          </div>
+        ) : (
+          raid?.defeated && <p className="host-foot">ปิดรอบได้ที่หน้าด่าน ด้วย wallet ที่ถือ NFT ของด่านนี้</p>
+        )}
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
             relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} tKUB

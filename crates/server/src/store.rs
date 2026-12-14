@@ -1,7 +1,7 @@
 //! Levels and issued scores on the filesystem, under `DATA_DIR`.
 
 use crate::ai::SongPlan;
-use crate::boss::{Boss, Line};
+use crate::boss::{Boss, Line, voice_file};
 use beatmint_engine::Beatmap;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -18,6 +18,10 @@ pub struct LevelMeta {
     /// The level's boss; only levels made with boss mode on have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss: Option<Boss>,
+    /// The song the boss was made with. The voices of its later forms are recorded after
+    /// the level is stored, so they are found there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boss_song: Option<String>,
 }
 
 /// The one score the server agreed to sign for a paid play.
@@ -112,21 +116,29 @@ impl Store {
             return Ok(false);
         }
         // The boss's voice was recorded with the song; the level keeps its own copy. A line
-        // whose recording cannot be copied is simply not voiced in this level.
+        // whose recording cannot be copied is simply not voiced in this level (until the
+        // song has it: see `Store::level_boss_voice`).
+        let boss_song = boss.and_then(|(_, song)| song).map(str::to_string);
         let boss = match boss {
             Some((boss, song)) => {
                 let mut boss = boss.clone();
-                let mut voiced = Vec::new();
-                for line in std::mem::take(&mut boss.voiced) {
-                    let Some(song) = song else { break };
-                    let from = self.song(song).join(line.file());
-                    let to = self.level(hash).join(line.file());
-                    tokio::fs::create_dir_all(self.level(hash)).await?;
-                    if tokio::fs::copy(from, to).await.is_ok() {
-                        voiced.push(line);
+                for form in 1..=crate::boss::FORMS {
+                    let Some(each) = boss.form_mut(form) else {
+                        continue;
+                    };
+                    let mut voiced = Vec::new();
+                    for line in std::mem::take(&mut each.voiced) {
+                        let Some(song) = song else { break };
+                        let file = crate::boss::voice_file(form, line);
+                        let from = self.song(song).join(&file);
+                        let to = self.level(hash).join(&file);
+                        tokio::fs::create_dir_all(self.level(hash)).await?;
+                        if tokio::fs::copy(from, to).await.is_ok() {
+                            voiced.push(line);
+                        }
                     }
+                    each.voiced = voiced;
                 }
-                boss.voiced = voiced;
                 Some(boss)
             }
             None => None,
@@ -142,6 +154,7 @@ impl Store {
             audio_type: None,
             prompt: prompt.map(str::to_string),
             boss,
+            boss_song,
         };
         Self::write(
             dir.join("meta.json"),
@@ -292,25 +305,75 @@ impl Store {
         Self::write(self.song(id).join("boss.json"), &json).await
     }
 
+    /// `form` is 1 for the boss itself, 2 and 3 for its later forms.
     pub async fn save_song_boss_voice(
         &self,
         id: &str,
+        form: usize,
         line: Line,
         audio: &[u8],
     ) -> std::io::Result<()> {
-        Self::write(self.song(id).join(line.file()), audio).await
+        Self::write(self.song(id).join(voice_file(form, line)), audio).await
     }
 
-    pub async fn song_boss_voice(&self, id: &str, line: Line) -> std::io::Result<Option<Vec<u8>>> {
-        Self::read_bytes(self.song(id).join(line.file())).await
+    pub async fn song_boss_voice(
+        &self,
+        id: &str,
+        form: usize,
+        line: Line,
+    ) -> std::io::Result<Option<Vec<u8>>> {
+        Self::read_bytes(self.song(id).join(voice_file(form, line))).await
     }
 
+    /// The level's own copy, or the song's when the level has none: a later form's voice is
+    /// often recorded after the level was stored.
     pub async fn level_boss_voice(
         &self,
         hash: &str,
+        form: usize,
         line: Line,
     ) -> std::io::Result<Option<Vec<u8>>> {
-        Self::read_bytes(self.level(hash).join(line.file())).await
+        if let Some(bytes) = Self::read_bytes(self.level(hash).join(voice_file(form, line))).await?
+        {
+            return Ok(Some(bytes));
+        }
+        match self.meta(hash).await?.and_then(|meta| meta.boss_song) {
+            Some(song) if crate::ai::is_song_id(&song) => {
+                self.song_boss_voice(&song, form, line).await
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The level's boss with all its forms, and every line that has a voice by now. A level
+    /// made before Boss Rush gets the built-in later forms; one made before boss mode, the
+    /// built-in boss for its music. None for a level this server does not hold.
+    pub async fn level_boss(&self, hash: &str) -> std::io::Result<Option<Boss>> {
+        let Some(meta) = self.meta(hash).await? else {
+            return Ok(None);
+        };
+        let mut boss = match meta.boss {
+            Some(boss) => boss,
+            None => crate::boss::fallback(meta.prompt.as_deref().unwrap_or_default(), &meta.title),
+        }
+        .with_forms();
+        // The song's boss is written again when its later forms have their voices.
+        let song = meta.boss_song.filter(|song| crate::ai::is_song_id(song));
+        if let Some(newer) = match song {
+            Some(song) => self.song_boss(&song).await.ok().flatten(),
+            None => None,
+        } {
+            for (form, newer) in boss.forms.iter_mut().zip(newer.forms) {
+                if form.name == newer.name {
+                    for line in newer.voiced {
+                        if !form.voiced.contains(&line) {
+                            form.voiced.push(line);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Some(boss))
     }
 
     async fn read_bytes(path: PathBuf) -> std::io::Result<Option<Vec<u8>>> {
