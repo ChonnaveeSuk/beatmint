@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>BeatMint ทำงานอย่างไร</title>
+<!--
+  ต้นฉบับของ target/BEATMINT_HOW_IT_WORKS.pdf (ไม่ commit PDF)
+  ฟอนต์และภาพมาจาก pitch/ ชุดเดียวกับ pitch deck พิมพ์ด้วย Chromium (Playwright) ขนาด A4
+  ทุกตัวเลขมาจาก repo ณ 14 ธ.ค. 2026 และบอกที่มาไว้ข้างตัวเลข
+-->
+<style>
+@font-face { font-family: 'Chakra Petch'; src: url('../pitch/fonts/chakra-petch-thai-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC; }
+@font-face { font-family: 'Chakra Petch'; src: url('../pitch/fonts/chakra-petch-thai-600-normal.woff2') format('woff2'); font-weight: 600; unicode-range: U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC; }
+@font-face { font-family: 'Chakra Petch'; src: url('../pitch/fonts/chakra-petch-thai-700-normal.woff2') format('woff2'); font-weight: 700; unicode-range: U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC; }
+@font-face { font-family: 'Chakra Petch'; src: url('../pitch/fonts/chakra-petch-latin-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Chakra Petch'; src: url('../pitch/fonts/chakra-petch-latin-600-normal.woff2') format('woff2'); font-weight: 600; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Chakra Petch'; src: url('../pitch/fonts/chakra-petch-latin-700-normal.woff2') format('woff2'); font-weight: 700; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Press Start 2P'; src: url('../pitch/fonts/press-start-2p-latin-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+
+/* The deck's palette (web/src/styles.css). On a light page the bright colours are accents
+   only; every word is printed in ink so the page reads the same in black and white. */
+:root {
+  --bg: #0d0a1f; --panel: #17123a; --edge: #2c2463; --ink: #0d0a1f; --dim: #4a4470;
+  --pink: #ff3d81; --cyan: #35e0ff; --yellow: #ffd23f; --lime: #7dff5a;
+  --tint: #f3f0ff; --rule: #c9c2ea;
+}
+@page { size: A4; margin: 13mm 14mm 15mm; }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font-family: 'Chakra Petch', sans-serif; font-size: 10pt; line-height: 1.6; color: var(--ink); background: #fff; }
+.px { font-family: 'Press Start 2P', monospace; font-weight: 400; line-height: 1.3; }
+code, .mono { font-family: 'DejaVu Sans Mono', 'Courier New', monospace; font-size: 8.4pt; }
+code { background: var(--tint); padding: 0 2pt; border-radius: 2pt; }
+a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--pink); text-underline-offset: 2pt; }
+p { margin: 0 0 5pt; }
+ul, ol { margin: 0 0 6pt; padding-left: 15pt; }
+li { margin: 0 0 2pt; }
+b, strong { font-weight: 700; }
+
+/* first page */
+.cover { background: var(--bg); color: #f6f1ff; padding: 12pt 18pt 12pt; margin-bottom: 10pt; position: relative; }
+.cover .logo { font-size: 20pt; color: var(--yellow); letter-spacing: 1pt; }
+.cover h1 { font-size: 22pt; font-weight: 700; line-height: 1.35; margin: 8pt 0 3pt; }
+.cover .sub { color: #d9d2ff; font-size: 10pt; margin: 0; }
+.cover .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5pt; background: linear-gradient(90deg, var(--pink) 0 25%, var(--cyan) 25% 50%, var(--yellow) 50% 75%, var(--lime) 75%); }
+.guide { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; margin-bottom: 4pt; }
+.guide > div { border: 1pt solid var(--ink); padding: 6pt 9pt; }
+.guide b.k { display: block; font-size: 9pt; }
+
+/* sections */
+h2 { font-size: 14.5pt; font-weight: 700; line-height: 1.4; margin: 12pt 0 5pt; padding: 1pt 0 3pt 10pt; border-left: 6pt solid var(--pink); border-bottom: 1pt solid var(--rule); break-after: avoid; }
+h2 .n { font-family: 'Press Start 2P', monospace; font-weight: 400; font-size: 9pt; margin-right: 6pt; vertical-align: 2pt; }
+h3 { font-size: 11pt; font-weight: 700; margin: 9pt 0 3pt; break-after: avoid; }
+.src { font-size: 8.3pt; color: var(--dim); white-space: nowrap; }
+.lead { font-size: 10.5pt; }
+.note { border: 1pt solid var(--ink); border-left: 5pt solid var(--yellow); background: #fffbea; padding: 5pt 9pt; margin: 6pt 0; break-inside: avoid; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; }
+.keep { break-inside: avoid; }
+
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 8pt; font-size: 9pt; line-height: 1.5; }
+th, td { border: 0.8pt solid var(--rule); padding: 3pt 5pt; text-align: left; vertical-align: top; }
+th { background: var(--tint); border-bottom: 1.4pt solid var(--ink); font-weight: 700; }
+tr { break-inside: avoid; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.addr { font-family: 'DejaVu Sans Mono', monospace; font-size: 7.6pt; word-break: break-all; }
+
+figure { margin: 6pt 0 10pt; break-inside: avoid; }
+figure svg, figure img { display: block; width: 100%; height: auto; }
+figure img { border: 1pt solid var(--ink); }
+figure.stack img { width: 72%; margin: 0 auto; }
+figure.stack figcaption { text-align: center; }
+figcaption { font-size: 8.6pt; color: var(--dim); margin-top: 3pt; }
+svg text { font-family: 'Chakra Petch', sans-serif; fill: #0d0a1f; }
+svg .t { font-size: 21px; font-weight: 700; }
+svg .s { font-size: 17px; }
+svg .m { font-size: 15px; fill: #2c2463; }
+svg .no { font-family: 'Press Start 2P', monospace; font-size: 14px; fill: #fff; }
+svg .box { fill: #fff; stroke: #0d0a1f; stroke-width: 2.5; }
+svg .soft { fill: #f3f0ff; stroke: #0d0a1f; stroke-width: 1.6; stroke-dasharray: 7 5; }
+svg .lane { fill: #f6f4ff; stroke: #c9c2ea; stroke-width: 1.5; }
+svg .arw { fill: none; stroke: #0d0a1f; stroke-width: 2.6; }
+svg .life { stroke: #6b6496; stroke-width: 1.6; stroke-dasharray: 6 6; }
+
+.qa { break-inside: avoid; margin: 0 0 6pt; }
+.qa b.q { display: block; }
+.qa p { margin: 0; }
+.gloss { columns: 2; column-gap: 14pt; font-size: 8.9pt; line-height: 1.5; }
+.gloss p { break-inside: avoid; margin: 0 0 4pt; }
+.gloss b { font-weight: 700; }
+.gloss .letter { font-family: 'Press Start 2P', monospace; font-size: 8pt; display: block; margin: 5pt 0 2pt; color: var(--dim); }
+</style>
+</head>
+<body>
+
+<header class="cover">
+  <div class="logo px">BEATMINT</div>
+  <h1>ทำงานอย่างไร: จาก prompt หนึ่งประโยคถึงคะแนนบน KUB Chain</h1>
+  <p class="sub">เอกสารอธิบายระบบสำหรับตอบคำถามกรรมการ · AI Arcade on KUB Chain · 15 ธ.ค. 2026 · ข้อมูลจาก repo branch main ณ 14 ธ.ค. 2026</p>
+  <div class="bar"></div>
+</header>
+
+<div class="guide">
+  <div><b class="k">อ่านเร็ว 5 นาที</b>ข้อ 1 คืออะไร · ข้อ 6 สร้างด่าน · ข้อ 8 เล่น · ข้อ 16 คำถามที่น่าจะโดนถาม</div>
+  <div><b class="k">อ่านตัวเลข</b>ทุกตัวเลขมีที่มาในวงเล็บเล็กสีเทา เช่น <span class="src">(QA 13 ธ.ค.)</span> ตัวที่ยังไม่ได้วัดเขียนว่ายังไม่ได้วัด</div>
+</div>
+
+<h2><span class="n">01</span>BeatMint คืออะไร</h2>
+<p class="lead"><b>ปัญหา:</b> เกมจังหวะ (rhythm game คือเกมที่กดปุ่มให้ตรงกับจังหวะเพลง) ต้องมีคนนั่งวางโน้ตเองทีละเพลง เพลงที่คนรู้จักก็ติดลิขสิทธิ์ เกมจึงมีเพลงจำกัด ในงานอีเวนต์ คนทั้งห้องมองจอเดียว แต่ส่วนใหญ่ได้แค่ดู</p>
+<p class="lead"><b>ไอเดีย:</b> พิมพ์หนึ่งประโยค AI แต่งเพลงใหม่ที่ไม่เคยมีมาก่อน พร้อมบอส 3 ร่าง engine ของเราวางโน้ต 4 เลนให้เอง ด่านถูกบันทึกเป็น NFT บน KUB Chain แล้วทั้งห้องสแกน QR มาช่วยกันตีบอสตัวเดียวบนจอใหญ่</p>
+<p><b>ผู้เล่นทำอะไรได้บ้าง</b></p>
+<ul>
+  <li>สแกน QR แล้วเล่นบนมือถือได้ทันที ไม่ต้องติดตั้งแอป ไม่ต้องมี wallet และไม่ต้องมีเหรียญจ่ายค่าธรรมเนียม</li>
+  <li>จ่ายค่าเล่นรอบละ 1 USDT ทดลอง (ระบบให้ฟรี 100 USDT ทดลอง) แล้วกด 4 เลนตามเพลง</li>
+  <li>ทุกคนในห้องลด HP ของบอสตัวเดียวกัน คะแนนขึ้น leaderboard บน chain เอง</li>
+  <li>คนได้คะแนนสูงสุดของรอบรับเงินรางวัล 30% ของค่าเล่น ผู้สร้างด่านได้ 70%</li>
+  <li>สร้างด่านของตัวเองจากหน้าแรกได้ (มีเพดานจำนวน) หรือใช้ไฟล์เพลงของตัวเอง และกด "▶ เล่นเลย" ลองด่านตัวอย่างได้โดยไม่จ่ายอะไร</li>
+</ul>
+
+<h2><span class="n">02</span>ภาพรวมระบบ</h2>
+<figure class="stack">
+  <img src="../pitch/media/stack.png" alt="ภาพรวมระบบ: มือถือผู้เล่นและจอ host ต่อผ่าน Cloudflare Tunnel มาที่ server บนโน้ตบุ๊ก ซึ่งเรียก ElevenLabs, Claude, Gemini และส่งธุรกรรมขึ้น KUB Chain testnet">
+  <figcaption>ภาพเดียวกับหน้า Tech stack ใน pitch deck ทุกอย่างฝั่ง server รันบนโน้ตบุ๊กเครื่องเดียว</figcaption>
+</figure>
+<table>
+  <tr><th style="width:22%">กล่อง</th><th>ทำอะไร</th></tr>
+  <tr><td><b>มือถือผู้เล่น</b></td><td>เว็บแอปที่เปิดในเบราว์เซอร์ เขียนด้วย React + TypeScript วาดเกมด้วย PixiJS (ใช้ WebGPU หรือ WebGL ของเครื่อง) คุยกับ chain ด้วยไลบรารี viem/wagmi และมี engine ของเราในรูป WebAssembly (WASM คือรูปแบบโปรแกรมที่เบราว์เซอร์รันได้เร็วใกล้โปรแกรมปกติ) ตัดสินทุกการกดในเครื่อง</td></tr>
+  <tr><td><b>จอ host</b></td><td>เว็บแอปเดียวกันที่หน้า <code>/#/host</code> เปิดบนโปรเจกเตอร์ ต้องใส่รหัส host ใช้พิมพ์ prompt แสดงบอส QR หลอด HP อันดับ TOP DAMAGE และปุ่มปิดรอบ</td></tr>
+  <tr><td><b>Cloudflare Tunnel</b></td><td>ทางเชื่อมจากอินเทอร์เน็ตเข้ามาที่โน้ตบุ๊ก ทำให้มีที่อยู่ <code>https://beatmint.party</code> แบบ HTTPS โดยไม่ต้องเปิด port ของเครื่อง Cloudflare เก็บสำเนาไฟล์เว็บและเพลงไว้ส่งให้มือถือ (cache)</td></tr>
+  <tr><td><b>server บนโน้ตบุ๊ก</b></td><td>โปรแกรมเดียวเขียนด้วย Rust (เฟรมเวิร์ก Axum) เสิร์ฟทั้งหน้าเว็บและ API ที่ port 8787 เรียก AI เก็บไฟล์ด่าน replay การกดของทุกคน เซ็นคะแนน และส่งธุรกรรมขึ้น chain ด้วยไลบรารี alloy private key ทั้งหมดอยู่ที่นี่ ไม่เคยส่งไปเบราว์เซอร์</td></tr>
+  <tr><td><b>relayer</b></td><td>ส่วนหนึ่งของ server มี wallet ของตัวเองไว้จ่ายค่า gas แทนผู้เล่น (อธิบายในข้อ 3 และ 8)</td></tr>
+  <tr><td><b>AI</b></td><td><b>ElevenLabs</b> แต่งเพลง พากย์เสียงบอส เสียงพากย์ และเสียงเอฟเฟกต์ · <b>Claude Haiku</b> เขียน brief เพลง (แนว ความเร็ว คำสั่งแต่งเพลง) กับบอส 3 ร่าง · <b>Gemini</b> เป็นตัวสำรองเมื่อ Claude ไม่ตอบ</td></tr>
+  <tr><td><b>KUB Chain testnet</b></td><td>smart contract 3 ตัว: MockUSDT (เงินค่าเล่น), LevelNFT (ด่าน), ArcadeVault (รับเงิน แบ่ง 70/30 เก็บคะแนน) เขียนด้วย Solidity ทดสอบด้วย Foundry</td></tr>
+</table>
+
+<h2><span class="n">03</span>พื้นฐาน blockchain ที่ต้องรู้ เทียบกับตู้เกมในห้าง</h2>
+<p>ให้นึกถึงโซนตู้เกมในห้าง ทุกตู้ต่อกับสมุดบัญชีกลางเล่มเดียวที่ทุกคนเปิดดูได้ แต่ไม่มีใครแก้ย้อนหลังได้ สมุดเล่มนั้นคือ blockchain</p>
+<table>
+  <tr><th style="width:17%">ศัพท์</th><th style="width:37%">ความหมาย</th><th style="width:22%">เทียบตู้เกม</th><th>ใน BeatMint</th></tr>
+  <tr><td><b>KUB Chain</b></td><td>blockchain ชั้นที่ 1 (Layer 1) ที่รองรับ EVM คือใช้เครื่องมือแบบเดียวกับ Ethereum ได้ <span class="src">(docs.kubchain.com)</span></td><td>ตัวห้างที่ตู้ตั้งอยู่</td><td>contract ทั้ง 3 ตัวอยู่บนนี้</td></tr>
+  <tr><td><b>mainnet / testnet</b></td><td>mainnet คือเครือข่ายจริง (chain ID 96) testnet คือเครือข่ายทดสอบ (chain ID 25925) เหรียญบน testnet ไม่มีมูลค่า <span class="src">(docs.kubchain.com)</span></td><td>ห้างจริง กับห้างจำลองไว้ซ้อม</td><td>ตอนนี้ใช้ testnet ทั้งหมด</td></tr>
+  <tr><td><b>KUB / tKUB</b></td><td>KUB คือเหรียญหลักของเครือข่าย ใช้จ่ายค่าธรรมเนียม tKUB คือเหรียญเดียวกันบน testnet</td><td>เหรียญหยอดตู้</td><td>relayer และ wallet ที่ mint ต้องมี tKUB</td></tr>
+  <tr><td><b>gas</b></td><td>ค่าธรรมเนียมที่จ่ายทุกครั้งที่เขียนข้อมูลลง chain คิดตามปริมาณงาน</td><td>ค่าไฟที่ห้างเก็บทุกครั้งที่ตู้ทำงาน</td><td>relayer จ่ายแทนผู้เล่น เฉลี่ย 0.0156 tKUB ต่อ guest ใหม่หนึ่งคน <span class="src">(QA 13 ธ.ค.)</span></td></tr>
+  <tr><td><b>faucet</b></td><td>ก๊อกแจกเหรียญทดสอบฟรี</td><td>เคาน์เตอร์แจกเหรียญทดลอง</td><td>KUB Faucet ให้ 5 tKUB ทุก 24 ชม. <span class="src">(docs.kubchain.com)</span> MockUSDT มี faucet ของตัวเอง 100 USDT ต่อชั่วโมงต่อ address</td></tr>
+  <tr><td><b>wallet / private key</b></td><td>wallet คือบัญชีบน chain มีที่อยู่ (address) ขึ้นต้นด้วย <code>0x</code> private key คือรหัสลับที่ใช้เซ็นแทนเจ้าของ ใครได้ key ไปก็ใช้เงินในบัญชีนั้นได้</td><td>เลขบัตรสมาชิก กับรหัส PIN</td><td>guest wallet สร้างในเบราว์เซอร์ key ของ server อยู่ใน <code>.env</code> บนโน้ตบุ๊กเท่านั้น</td></tr>
+  <tr><td><b>ลายเซ็น / EIP-712</b></td><td>การเซ็นข้อความด้วย private key พิสูจน์ว่าเจ้าของ key ยอมรับข้อความนั้น EIP-712 คือมาตรฐานเซ็นข้อความที่มีหัวข้อชัด เปิดอ่านได้ว่ากำลังเซ็นอะไร</td><td>ลายเซ็นบนใบเสร็จ</td><td>ผู้เล่นเซ็นการจ่าย score signer เซ็นคะแนน</td></tr>
+  <tr><td><b>smart contract</b></td><td>โปรแกรมที่อยู่บน chain ทำงานตามโค้ดที่ทุกคนเห็น ไม่มีใครแก้ผลได้</td><td>กลไกของตู้ที่รับเหรียญแล้วทำงานเอง</td><td>MockUSDT, LevelNFT, ArcadeVault</td></tr>
+  <tr><td><b>NFT</b></td><td>token ที่มีใบเดียว มีเจ้าของคนเดียว ระบุเลขได้</td><td>ตลับเกมที่มีเลขประจำตลับ</td><td>ด่านหนึ่งด่านคือ NFT หนึ่งใบ</td></tr>
+  <tr><td><b>KubScan</b></td><td>เว็บดูทุกธุรกรรมบน chain (block explorer) testnet อยู่ที่ testnet.kubscan.com <span class="src">(docs.kubchain.com)</span></td><td>กล้องวงจรปิดที่ใครก็ดูย้อนหลังได้</td><td>มือถือมีลิงก์ไปดูธุรกรรมคะแนนของตัวเอง</td></tr>
+</table>
+
+<h2><span class="n">04</span>wallet 4 ตัวของระบบ</h2>
+<p>แยก wallet ตามหน้าที่ เพื่อไม่ให้ key ตัวเดียวทำได้ทุกอย่าง และไม่ให้ธุรกรรมชนกัน แสดงเฉพาะ address ส่วน key อยู่ใน <code>.env</code> และไม่ถูกพิมพ์ออกมาแม้ใน log <span class="src">(web/scripts/balances.mjs)</span></p>
+<table>
+  <tr><th style="width:15%">wallet</th><th style="width:27%">address</th><th>หน้าที่</th><th style="width:19%">ต้องมี tKUB?</th></tr>
+  <tr><td><b>wallet A</b><br>(เจ้าของด่าน)</td><td>ดูบนจอ host ใต้ช่อง prompt: "เจ้าของด่านคือ 0x…"</td><td>server ใช้ key นี้ (<code>CREATOR_PRIVATE_KEY</code>) mint ด่านที่สร้างจากจอ host จึงเป็นเจ้าของ NFT ได้รับส่วนแบ่ง 70% และเป็นคนกด "ปิดรอบ" ถ้าไม่ได้ตั้งค่านี้ server ใช้ deployer แทน</td><td><b>ต้องมี</b> จ่าย gas ตอน mint และปิดรอบ <span class="src">(runbook)</span></td></tr>
+  <tr><td><b>deployer</b></td><td class="addr">0x5a6baDAF2E10a195020D99F46FCD3510bE73fdd5</td><td>deploy contract ทั้ง 3 ตัวเมื่อ 13 ธ.ค. เป็นเจ้าของ (owner) ของ ArcadeVault คนเดียวที่เปลี่ยน score signer ได้ เป็นเจ้าของด่าน #1</td><td><b>ต้องมี</b> 1 tKUB ขึ้นไป <span class="src">(runbook)</span></td></tr>
+  <tr><td><b>relayer</b></td><td class="addr">0x46994227122956135FBc5752070Ee91860319b11</td><td>จ่าย gas แทนผู้เล่นทุกธุรกรรม ส่งได้แค่ 5 คำสั่งไปที่ contract ของเราเอง (ข้อ 10)</td><td><b>ต้องมีมากที่สุด</b> 3 tKUB ขึ้นไปในวันงาน <span class="src">(runbook)</span></td></tr>
+  <tr><td><b>score signer</b></td><td class="addr">0xe1948E84640Ddd3C339a88653501b87E9E0fE1D5</td><td>เซ็นคะแนนหลัง server replay แล้ว ArcadeVault รับคะแนนเฉพาะที่ address นี้เซ็น ไม่เคยส่งธุรกรรมเอง</td><td><b>ไม่ต้อง</b> เป็น 0 ได้</td></tr>
+</table>
+<p>address ของ deployer และ score signer อ่านจากบันทึกการ deploy <code>contracts/broadcast/Deploy.s.sol/25925/run-latest.json</code> address ของ relayer มาจาก runbook ส่วน <b>guest wallet</b> ของผู้เล่นไม่นับใน 4 ตัวนี้ เป็น wallet ทิ้งได้ที่เบราว์เซอร์สร้างให้แต่ละคน ไม่มี tKUB เลย server จะไม่ยอม mint ถ้า wallet เจ้าของด่านเป็นตัวเดียวกับ relayer เพราะเลขลำดับธุรกรรม (nonce) จะชนกัน <span class="src">(DECISIONS 13 ธ.ค.)</span></p>
+
+<h2><span class="n">05</span>contract 3 ตัว</h2>
+<p>ทั้งสามตัวอยู่บน KUB testnet (chain 25925) ชุดที่ deploy 13 ธ.ค. 2026 <span class="src">(DEPLOYMENTS)</span> กดลิงก์เพื่อดูบน KubScan</p>
+
+<h3>MockUSDT · เงินทดลองสำหรับค่าเล่น</h3>
+<p class="mono"><a href="https://testnet.kubscan.com/address/0x008b1d9d0a55c68073aEB46a73b4922039C4715a">0x008b1d9d0a55c68073aEB46a73b4922039C4715a</a></p>
+<p>USDT จำลอง ทศนิยม 6 หลักเหมือน USDT จริง ไม่มีมูลค่า</p>
+<ul>
+  <li><b>faucet</b>: ขอ 100 USDT ให้ตัวเอง ได้ชั่วโมงละครั้ง · <b>faucetTo</b>: ขอแทนคนอื่น relayer ใช้ตัวนี้แจก guest</li>
+  <li><b>permit</b>: อนุญาตให้ contract อื่นหักเงินเราได้ ด้วยการเซ็นข้อความแทนการส่งธุรกรรม คนที่ไม่มี gas จึงอนุมัติได้ (มาตรฐาน ERC-20 Permit)</li>
+  <li><b>transfer, approve, balanceOf</b>: ฟังก์ชันเงินมาตรฐาน ERC-20</li>
+</ul>
+
+<h3>LevelNFT · ด่านหนึ่งด่าน = NFT หนึ่งใบ</h3>
+<p class="mono"><a href="https://testnet.kubscan.com/address/0x67a823494075f5281482e0A9ff2be410E15F9Fb0">0x67a823494075f5281482e0A9ff2be410E15F9Fb0</a></p>
+<ul>
+  <li><b>mint(uri, beatmapHash)</b>: ใครก็ mint ได้ เลขด่านเริ่มที่ 1 และเพิ่มทีละหนึ่ง ต้องส่ง hash ของ beatmap มาด้วย (ข้อ 7)</li>
+  <li><b>creatorOf</b>: จำคนที่ mint ไว้ตลอดไป แม้ NFT จะถูกโอนต่อ · <b>beatmapHashOf</b>: hash ของด่าน ใครก็ตรวจได้</li>
+  <li><b>tokenURI</b>: ลิงก์ไปไฟล์ข้อมูลของด่าน (prompt ชื่อ ลิงก์เพลง hash ผู้สร้าง) ที่ server เสิร์ฟ · เป็น NFT มาตรฐาน ERC-721 ชื่อ "BeatMint Level"</li>
+</ul>
+
+<h3>ArcadeVault · ตู้รับเงิน แบ่งเงิน และ leaderboard</h3>
+<p class="mono"><a href="https://testnet.kubscan.com/address/0xAb9d7A17518f93Cddd5F9B29F1D81897FDaF04D7">0xAb9d7A17518f93Cddd5F9B29F1D81897FDaF04D7</a></p>
+<p>ตั้งค่าตอน deploy: ค่าเล่น 1 USDT ต่อรอบ และปิดรอบได้หลัง 60 วินาที <span class="src">(run-latest.json)</span></p>
+<ul>
+  <li><b>payToPlay / payToPlayFor</b>: รับ 1 USDT แบ่งทันที 70% เป็นรายได้ผู้สร้าง 30% เข้ากองรางวัล (pool) ของรอบ แล้วออกเลขการเล่น (playId) แบบ <i>For</i> ให้ relayer ส่งแทน โดยต้องมีลายเซ็นของผู้เล่น</li>
+  <li><b>submitScore / submitScoreFor</b>: บันทึกคะแนนของ playId ที่จ่ายแล้ว ต้องมีลายเซ็นของ score signer ต้องเป็นรอบปัจจุบัน และส่งได้ครั้งเดียวต่อ playId leaderboard เก็บ 10 อันดับต่อรอบ คนเดียวมีได้แถวเดียว (คะแนนดีที่สุด)</li>
+  <li><b>closeRound</b>: เจ้าของด่านปิดรอบ อันดับ 1 ชนะทั้ง pool ถ้าไม่มีใครมีคะแนน pool ยกไปรอบหน้า (เงื่อนไขในข้อ 9)</li>
+  <li><b>claimPrize / claimPrizeFor</b>: ส่งรางวัลให้ผู้ชนะ ใครกดก็ได้ แต่เงินไปที่ผู้ชนะเท่านั้น · <b>withdraw</b>: ผู้สร้างถอนรายได้ 70%</li>
+  <li><b>leaderboard, roundInfo</b>: อ่านอันดับและสถานะรอบ จอ host อ่านทุก 2 วินาที · <b>setScoreSigner</b>: เปลี่ยน score signer ได้เฉพาะ owner</li>
+</ul>
+<figure>
+<svg viewBox="0 0 1000 150" role="img" aria-label="1 USDT แบ่งเป็น 0.70 ให้ผู้สร้าง และ 0.30 เข้า pool ของรอบซึ่งอันดับ 1 ได้ตอนปิดรอบ">
+  <defs><marker id="a5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0d0a1f"/></marker></defs>
+  <g class="bx"><rect class="box" x="10" y="45" width="210" height="60"/><rect x="10" y="45" width="10" height="60" fill="#ffd23f"/><text class="t" x="38" y="83">ผู้เล่นจ่าย 1 USDT</text></g>
+  <path class="arw" d="M220 75 H275 V35 H330" marker-end="url(#a5)"/>
+  <path class="arw" d="M275 75 V115 H330" marker-end="url(#a5)"/>
+  <g class="bx"><rect class="box" x="335" y="8" width="300" height="56"/><rect x="335" y="8" width="10" height="56" fill="#ff3d81"/><text class="t" x="360" y="44">0.70 · รายได้ผู้สร้าง</text></g>
+  <g class="bx"><rect class="box" x="335" y="88" width="300" height="56"/><rect x="335" y="88" width="10" height="56" fill="#35e0ff"/><text class="t" x="360" y="124">0.30 · pool ของรอบ</text></g>
+  <path class="arw" d="M635 36 H700" marker-end="url(#a5)"/>
+  <path class="arw" d="M635 116 H700" marker-end="url(#a5)"/>
+  <g class="bx"><rect class="soft" x="705" y="8" width="285" height="56"/><text class="s" x="722" y="43">ผู้สร้างกด withdraw เมื่อไรก็ได้</text></g>
+  <g class="bx"><rect class="soft" x="705" y="88" width="285" height="56"/><text class="s" x="722" y="123">อันดับ 1 ได้ทั้ง pool ตอนปิดรอบ</text></g>
+</svg>
+<figcaption>เงินหนึ่งรอบใน ArcadeVault QA บน testnet ได้ 0.70 / 0.30 ตรงทุกรอบ หลัง 3 รอบได้ 2.10 / 0.90 USDT <span class="src">(QA 13 ธ.ค. ข้อ B6)</span></figcaption>
+</figure>
+
+<h2><span class="n">06</span>ขั้นตอนสร้างด่าน</h2>
+<figure>
+<svg viewBox="0 0 1000 600" role="img" aria-label="แผนภาพการสร้างด่านหกขั้น">
+  <defs><marker id="a6" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0d0a1f"/></marker></defs>
+  <!-- row 1 -->
+  <g class="bx"><rect class="box" x="10" y="20" width="295" height="190"/><rect x="10" y="20" width="295" height="9" fill="#ff3d81"/>
+    <circle cx="44" cy="64" r="20" fill="#0d0a1f"/><text class="no" x="37" y="72">1</text>
+    <text class="t" x="76" y="72">จอ host</text>
+    <text class="s" x="30" y="114">ผู้จัดพิมพ์ prompt หนึ่งประโยค</text>
+    <text class="s" x="30" y="142">กด "สร้างด่าน + บอส"</text>
+    <text class="s" x="30" y="170">ส่งไปพร้อมรหัส host</text></g>
+  <path class="arw" d="M305 115 H343" marker-end="url(#a6)"/>
+  <g class="bx"><rect class="box" x="350" y="20" width="295" height="190"/><rect x="350" y="20" width="295" height="9" fill="#35e0ff"/>
+    <circle cx="384" cy="64" r="20" fill="#0d0a1f"/><text class="no" x="377" y="72">2</text>
+    <text class="t" x="416" y="72">LLM: brief + บอส</text>
+    <text class="s" x="370" y="114">ถามครั้งเดียวได้ทั้ง brief เพลง</text>
+    <text class="s" x="370" y="142">และบอส 3 ร่าง เป็น JSON</text>
+    <text class="s" x="370" y="170">ตรวจ schema ความยาว คำหยาบ</text>
+    <text class="m" x="370" y="198">วัดได้ 10.9–11.8 วินาที</text></g>
+  <path class="arw" d="M645 115 H683" marker-end="url(#a6)"/>
+  <g class="bx"><rect class="box" x="690" y="20" width="300" height="190"/><rect x="690" y="20" width="300" height="9" fill="#ffd23f"/>
+    <circle cx="724" cy="64" r="20" fill="#0d0a1f"/><text class="no" x="717" y="72">3</text>
+    <text class="t" x="756" y="72">ElevenLabs</text>
+    <text class="s" x="710" y="114">Music: แต่งเพลงใหม่ 45 วินาที</text>
+    <text class="s" x="710" y="142">Voice: พากย์บทบอสร่าง 1</text>
+    <text class="s" x="710" y="170">(ร่าง 2–3 ทำต่อเบื้องหลัง)</text>
+    <text class="m" x="710" y="198">เพลง 5.8–5.9 วิ · เสียง 1.1–1.8 วิ</text></g>
+  <!-- fallback under step 2 -->
+  <g class="bx"><rect class="soft" x="200" y="236" width="600" height="96"/>
+    <text class="s" x="220" y="264">ทางสำรองของขั้น 2: ตัวไหนล้มไปตัวถัดไปทันที</text>
+    <rect class="box" x="220" y="280" width="160" height="38"/><text class="s" x="236" y="306">Claude Haiku</text>
+    <rect class="box" x="420" y="280" width="120" height="38"/><text class="s" x="446" y="306">Gemini</text>
+    <rect class="box" x="580" y="280" width="200" height="38"/><text class="s" x="602" y="306">ชุดในตัว (บอสสำเร็จรูป)</text></g>
+  <path class="arw" d="M380 299 H413" marker-end="url(#a6)"/>
+  <path class="arw" d="M540 299 H573" marker-end="url(#a6)"/>
+  <path class="life" d="M497 210 V236"/>
+  <!-- down to row 2 -->
+  <path class="arw" d="M840 210 V354 H157 V385" marker-end="url(#a6)"/>
+  <!-- row 2 -->
+  <g class="bx"><rect class="box" x="10" y="392" width="295" height="190"/><rect x="10" y="392" width="295" height="9" fill="#7dff5a"/>
+    <circle cx="44" cy="436" r="20" fill="#0d0a1f"/><text class="no" x="37" y="444">4</text>
+    <text class="t" x="76" y="444">Rust engine</text>
+    <text class="s" x="30" y="486">รันเป็น WASM บนจอ host</text>
+    <text class="s" x="30" y="514">หาจังหวะ วางโน้ต 4 เลน</text>
+    <text class="s" x="30" y="542">และช่วง rage ของบอส</text>
+    <text class="m" x="30" y="570">วัดได้ 0.4–0.5 วินาที</text></g>
+  <path class="arw" d="M305 487 H343" marker-end="url(#a6)"/>
+  <g class="bx"><rect class="box" x="350" y="392" width="295" height="190"/><rect x="350" y="392" width="295" height="9" fill="#ff3d81"/>
+    <circle cx="384" cy="436" r="20" fill="#0d0a1f"/><text class="no" x="377" y="444">5</text>
+    <text class="t" x="416" y="444">hash</text>
+    <text class="s" x="370" y="486">keccak256 ของไฟล์เพลง</text>
+    <text class="s" x="370" y="514">ใส่ใน beatmap แล้ว hash ซ้ำ</text>
+    <text class="s" x="370" y="542">ส่ง beatmap + เพลงขึ้น server</text>
+    <text class="m" x="370" y="570">server ตรวจว่า hash ตรงไฟล์</text></g>
+  <path class="arw" d="M645 487 H683" marker-end="url(#a6)"/>
+  <g class="bx"><rect class="box" x="690" y="392" width="300" height="190"/><rect x="690" y="392" width="300" height="9" fill="#35e0ff"/>
+    <circle cx="724" cy="436" r="20" fill="#0d0a1f"/><text class="no" x="717" y="444">6</text>
+    <text class="t" x="756" y="444">mint บน KUB Chain</text>
+    <text class="s" x="710" y="486">server เรียก LevelNFT.mint</text>
+    <text class="s" x="710" y="514">ด้วย key ของ wallet A</text>
+    <text class="s" x="710" y="542">ได้เลขด่าน → บอส + QR บนจอ</text>
+    <text class="m" x="710" y="570">ด่านพร้อมให้สแกน</text></g>
+</svg>
+<figcaption>เวลาในกล่องมาจาก <code>just boss-smoke</code> ด้วย AI จริง 2 รอบ <span class="src">(รายงาน 14 ธ.ค.)</span> ทั้งหมดจากกดสร้างจนบอสร่าง 1 กับ QR ขึ้นจอ: <b>15.2 วินาที</b> บน chain ในเครื่อง รวม mint แล้ว <span class="src">(จอ host ตอนอัดคลิป 14 ธ.ค.)</span></figcaption>
+</figure>
+<ol>
+  <li><b>prompt:</b> จอ host ส่ง prompt ไป server พร้อมรหัส host ถ้าเป็น prompt เดิม server ใช้เพลงเดิมที่เก็บไว้ ไม่เสียเครดิตซ้ำ</li>
+  <li><b>LLM (โมเดลภาษา):</b> server ขอครั้งเดียวได้ทั้ง brief เพลง (ชื่อ แนว BPM ความยาก คำสั่งแต่งเพลง) และบอส 3 ร่าง (ชื่อ บุคลิก บทพูดร่างละ 4 บท) ตรวจคำตอบกับ schema ก่อนใช้ทุกครั้ง ลำดับที่ตั้งไว้วันงานคือ Claude (<code>claude-haiku-5-5</code>) → Gemini (<code>gemini-4-hydrogen</code> รอ 8 วินาที ถามครั้งเดียว) → ชุดในตัว ถ้ารอเกิน 20 วินาที server ใช้ชุดในตัวทันที ถ้าเพลงใช้ได้แต่บอสผิดกฎ ใช้เพลงนั้นกับบอสสำเร็จรูป ไม่ถามใหม่ <span class="src">(DECISIONS, รายงาน 14 ธ.ค.)</span></li>
+  <li><b>ElevenLabs:</b> Music แต่งเพลงยาว 45 วินาทีจาก brief แล้ว TTS (แปลงข้อความเป็นเสียงพูด) พากย์บทบอสร่าง 1 ร่าง 2–3 พากย์ต่อเบื้องหลัง ถ้า ElevenLabs ใช้ไม่ได้ จอขึ้นข้อความ และผู้จัดเลือก "เพลงสำรอง" 4 ด่านที่ทำไว้แล้วแทน</li>
+  <li><b>Rust engine:</b> เบราว์เซอร์ของจอ host ถอดเพลงแล้วให้ engine (WASM) หาจังหวะและวางโน้ต โดยบอก BPM ที่ brief ขอไว้ด้วย (ข้อ 7)</li>
+  <li><b>hash:</b> engine คำนวณ keccak256 ของไฟล์เพลงใส่ใน beatmap แล้วคำนวณ hash ของ beatmap ทั้งก้อน server รับไฟล์เฉพาะเมื่อ hash ตรงกับเนื้อไฟล์</li>
+  <li><b>mint:</b> server สร้าง metadata ของด่านเอง (ไม่รับจากเบราว์เซอร์) แล้วเรียก <code>LevelNFT.mint(uri, beatmapHash)</code> ได้เลขด่าน จอ host โชว์บอสกับ QR ไปที่ <code>beatmint.party/#/level/เลขด่าน</code></li>
+</ol>
+
+<h2><span class="n">07</span>engine ทำงานอย่างไร</h2>
+<figure>
+<svg viewBox="0 0 1000 250" role="img" aria-label="ขั้นตอนของ engine">
+  <defs><marker id="a7" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0d0a1f"/></marker></defs>
+  <g class="bx"><rect class="box" x="10" y="10" width="210" height="96"/><text class="t" x="28" y="48">เพลง</text><text class="s" x="28" y="80">ตัวเลขความดัง (PCM)</text></g>
+  <path class="arw" d="M220 58 H255" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="262" y="10" width="220" height="96"/><text class="t" x="280" y="48">FFT ทุก 10 ms</text><text class="s" x="280" y="80">แยกเป็นความถี่</text></g>
+  <path class="arw" d="M482 58 H517" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="524" y="10" width="220" height="96"/><text class="t" x="542" y="48">spectral flux</text><text class="s" x="542" y="80">4 ย่านความถี่</text></g>
+  <path class="arw" d="M744 58 H779" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="786" y="10" width="204" height="96"/><text class="t" x="804" y="48">onset</text><text class="s" x="804" y="80">จุดที่มีเสียงตีใหม่</text></g>
+  <path class="arw" d="M888 106 V124 H115 V141" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="10" y="148" width="230" height="96"/><text class="t" x="28" y="186">BPM + จังหวะแรก</text><text class="s" x="28" y="218">แก้ 2 เท่า / ครึ่งหนึ่ง</text></g>
+  <path class="arw" d="M240 196 H275" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="282" y="148" width="230" height="96"/><text class="t" x="300" y="186">วางโน้ต 4 เลน</text><text class="s" x="300" y="218">ตามความยาก</text></g>
+  <path class="arw" d="M512 196 H547" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="554" y="148" width="190" height="96"/><text class="t" x="572" y="186">ช่วง rage</text><text class="s" x="572" y="218">ท่อนดังสุด ~8 วิ</text></g>
+  <path class="arw" d="M744 196 H779" marker-end="url(#a7)"/>
+  <g class="bx"><rect class="box" x="786" y="148" width="204" height="96"/><rect x="786" y="148" width="10" height="96" fill="#ff3d81"/><text class="t" x="810" y="186">beatmap</text><text class="s" x="810" y="218">+ keccak hash</text></g>
+</svg>
+<figcaption>ทุกขั้นอยู่ใน <code>crates/engine</code> โค้ด Rust ชุดเดียวที่ใช้ทั้งในเบราว์เซอร์และใน server</figcaption>
+</figure>
+<ul>
+  <li><b>FFT</b> (Fast Fourier Transform คือวิธีแยกเสียงออกเป็นความถี่ต่ำถึงสูง เหมือนแถบ EQ): engine ตัดเพลงเป็นช่วงสั้นราว 23 มิลลิวินาที (1,024 ตัวอย่างเสียงที่ 44.1 kHz) เลื่อนทีละ 10 มิลลิวินาที แล้วแยกแต่ละช่วงเป็นความถี่</li>
+  <li><b>spectral flux</b> (การวัดว่าเสียง "ดังขึ้นทันที" แค่ไหน): ดูแยก 4 ย่าน คือ 30–200 Hz (เบส กลองเตะ), 200–800, 800–4,000 และ 4,000–16,000 Hz (ฉาบ ไฮแฮต) จุดที่พุ่งขึ้นเกินเกณฑ์ที่ปรับตามช่วงนั้นคือ <b>onset</b> สองจุดห่างกันอย่างน้อย 50 มิลลิวินาที</li>
+  <li><b>หา BPM</b> (จังหวะต่อนาที): ลองทุกความเร็วตั้งแต่ 70 ถึง 180 BPM ดูว่า onset ตกบนกริดของความเร็วไหนมากที่สุด (ทั้งตัวดำ เขบ็ตหนึ่งชั้น และสองชั้น) แล้วหาตำแหน่งจังหวะแรก ท่อนที่ความเร็วเปลี่ยนได้กริดของตัวเอง</li>
+  <li><b>ตัวแก้ 2 เท่า / ครึ่งหนึ่ง:</b> เพลงจาก prompt รู้ BPM ที่ขอ ถ้าค่าที่จับได้ใกล้ 2 เท่า ครึ่งหนึ่ง 3/2 หรือ 2/3 ของที่ขอ (คลาดได้ 8%) engine หากริดใหม่ในช่วง ±2.5% ของค่าที่ควรเป็น และใช้เฉพาะเมื่อเพลงเดินตามกริดใหม่จริง ตัวอย่างจริง: เพลง lo-fi ขอ 84 BPM engine จับได้ 168 เพราะเสียงดังสุดห่างกันครึ่งจังหวะ ตัวแก้นี้ทำให้ได้ 84 <span class="src">(DECISIONS 13 ธ.ค.)</span></li>
+  <li><b>วางโน้ต 4 เลน:</b> ดึง onset เข้ากริด แล้วคัดตัวที่แรงที่สุดให้ไม่ถี่เกินความยาก (ตารางล่าง) ย่านความถี่ที่ดังที่สุดเป็นตัวเลือกเลน ท่อนรัวไล่เลนแบบบันได 4 วินาทีแรกง่ายเสมอ (ไม่เกินหนึ่งโน้ตต่อจังหวะ) ให้คนเล่นครั้งแรกจับจังหวะได้</li>
+  <li><b>ช่วง rage</b> ของบอส: ท่อนที่ดังที่สุดราว 8 วินาที (ส่วนใหญ่คือท่อนฮุก) วางโน้ตถี่ขึ้น เกมเตือนก่อน 1.5 วินาที</li>
+</ul>
+<table class="keep">
+  <tr><th>ความยาก</th><th>โน้ตลงได้ที่</th><th class="num">ห่างกันอย่างน้อย</th><th class="num">เลนเดิมห่าง</th><th class="num">เฉลี่ยไม่เกิน</th><th class="num">กด 2 ปุ่มพร้อมกัน</th></tr>
+  <tr><td>EASY</td><td>ตัวดำ</td><td class="num">300 ms</td><td class="num">300 ms</td><td class="num">2.5 โน้ต/วิ</td><td class="num">ไม่มี</td></tr>
+  <tr><td>NORMAL</td><td>เขบ็ตหนึ่งชั้น</td><td class="num">180 ms</td><td class="num">240 ms</td><td class="num">4.5 โน้ต/วิ</td><td class="num">8%</td></tr>
+  <tr><td>HARD</td><td>เขบ็ตสองชั้น</td><td class="num">100 ms</td><td class="num">180 ms</td><td class="num">7 โน้ต/วิ</td><td class="num">15%</td></tr>
+</table>
+<ul>
+  <li><b>ตัดสินการกด:</b> PERFECT ถ้าคลาดไม่เกิน ±45 ms, GREAT ±90 ms, GOOD ±135 ms คะแนน 1,000 / 700 / 400 บวกโบนัสคอมโบ (กดโดนติดกัน) สูงสุด +50% เมื่อคอมโบถึง 50 กดมั่วโดนหัก 150 คะแนนต่อครั้ง</li>
+  <li><b>keccak hash:</b> keccak256 คือฟังก์ชันที่ย่อข้อมูลขนาดไหนก็ได้เป็นตัวเลข 32 ไบต์ ข้อมูลเปลี่ยนแค่บิตเดียว ตัวเลขเปลี่ยนทั้งชุด engine ใช้สองชั้น: hash ของไฟล์เพลงทุกไบต์ (audioHash) อยู่ใน beatmap แล้ว hash ของ beatmap ทั้งก้อนในรูปไบนารีตายตัว (ไม่ขึ้นกับการจัดรูป JSON) hash นี้ถูกเก็บใน NFT ถ้าใครเปลี่ยนเพลงหรือโน้ตแม้นิดเดียว ตรวจกับ <code>beatmapHashOf</code> ก็รู้ทันที</li>
+  <li><b>ทำไม Rust และ WebAssembly:</b> โค้ดชุดเดียวคอมไพล์ได้สองแบบ คือ WASM ในเบราว์เซอร์ (มือถือ จอ host) และโปรแกรมปกติใน server ส่วนตัดสินและคิดคะแนนใช้จำนวนเต็มล้วน ไม่มีทศนิยม ผลจึงตรงกันทุกเครื่อง server replay การกดได้คะแนนเท่ากับที่มือถือโชว์ทุกครั้ง สร้าง beatmap ของเพลง 60 วินาทีใช้เวลา median 152 ms <span class="src">(DEMO_CHECKLIST 1 ธ.ค., Node)</span> ไฟล์ WASM 160 KB เมื่อส่งผ่าน Cloudflare <span class="src">(วัด 7 ธ.ค.)</span></li>
+</ul>
+
+<h2><span class="n">08</span>ขั้นตอนเล่น</h2>
+<figure>
+<svg viewBox="0 0 1000 780" role="img" aria-label="แผนภาพลำดับการเล่นระหว่างมือถือ server และ KUB Chain">
+  <defs><marker id="a8" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#0d0a1f"/></marker></defs>
+  <rect class="lane" x="10" y="8" width="300" height="764"/><rect class="lane" x="350" y="8" width="300" height="764"/><rect class="lane" x="690" y="8" width="300" height="764"/>
+  <g class="bx"><rect class="box" x="30" y="20" width="260" height="50"/><text class="t" x="66" y="53">มือถือผู้เล่น</text></g>
+  <g class="bx"><rect class="box" x="370" y="20" width="260" height="50"/><text class="t" x="390" y="53">server บนโน้ตบุ๊ก</text></g>
+  <g class="bx"><rect class="box" x="710" y="20" width="260" height="50"/><text class="t" x="728" y="53">KUB Chain (testnet)</text></g>
+  <path class="life" d="M160 70 V772"/><path class="life" d="M500 70 V772"/><path class="life" d="M840 70 V772"/>
+
+  <g class="bx"><rect class="box" x="22" y="88" width="276" height="44"/><text class="s" x="36" y="117">① สแกน QR เปิดหน้าด่าน</text></g>
+  <g class="bx"><rect class="box" x="22" y="146" width="276" height="44"/><text class="s" x="36" y="175">② เบราว์เซอร์สร้าง guest wallet</text></g>
+
+  <text class="s" x="180" y="226">③ PAY TO PLAY: เซ็นการจ่าย + permit</text>
+  <path class="arw" d="M160 238 H492" marker-end="url(#a8)"/>
+  <text class="s" x="516" y="270">faucetTo · permit · payToPlayFor</text>
+  <path class="arw" d="M500 282 H832" marker-end="url(#a8)"/>
+  <text class="m" x="516" y="304">relayer ส่งแทน และจ่าย gas เอง</text>
+  <g class="bx"><rect class="box" x="702" y="318" width="276" height="44"/><text class="s" x="716" y="347">④ แบ่ง 0.70 ผู้สร้าง / 0.30 pool</text></g>
+
+  <g class="bx"><rect class="box" x="22" y="380" width="276" height="62"/><text class="s" x="36" y="406">⑤ เล่น: engine ในมือถือตัดสิน</text><text class="s" x="58" y="432">เก็บ input log ทุกการกด</text></g>
+  <text class="s" x="180" y="474">⑥ จบเพลง ส่ง log + ลายเซ็นเอง</text>
+  <path class="arw" d="M160 486 H492" marker-end="url(#a8)"/>
+  <g class="bx"><rect class="box" x="362" y="500" width="276" height="62"/><text class="s" x="376" y="526">⑦ replay ด้วย engine เดียวกัน</text><text class="s" x="398" y="552">ได้คะแนน + ดาเมจ → HP บอส</text></g>
+  <g class="bx"><rect class="box" x="362" y="576" width="276" height="44"/><text class="s" x="376" y="605">⑧ score signer เซ็น EIP-712</text></g>
+  <text class="s" x="180" y="648">ตั๋วคะแนนที่เซ็นแล้ว</text>
+  <path class="arw" d="M500 660 H168" marker-end="url(#a8)"/>
+  <text class="s" x="180" y="690">ส่งตั๋วให้ relayer</text>
+  <path class="arw" d="M160 700 H492" marker-end="url(#a8)"/>
+  <text class="s" x="516" y="690">⑨ submitScoreFor</text>
+  <path class="arw" d="M500 700 H832" marker-end="url(#a8)"/>
+  <g class="bx"><rect class="box" x="702" y="716" width="276" height="50"/><text class="s" x="716" y="736">ตรวจลายเซ็น → leaderboard</text><text class="m" x="716" y="758">มือถือได้ลิงก์ KubScan</text></g>
+</svg>
+<figcaption>อ่านจากบนลงล่าง เส้นประแนวตั้งคือแต่ละฝั่ง ลูกศรคือข้อความที่ส่งข้ามฝั่ง</figcaption>
+</figure>
+<ol>
+  <li><b>สแกน QR:</b> เปิด <code>beatmint.party/#/level/เลขด่าน</code> ในเบราว์เซอร์ ไม่ต้องติดตั้งอะไร</li>
+  <li><b>guest wallet:</b> ทันทีที่เปิดหน้า เบราว์เซอร์สร้าง wallet ทิ้งได้ให้ เก็บ key ไว้ใน localStorage (ที่เก็บข้อมูลของเว็บในเครื่องนั้น) ผู้เล่นไม่ต้องรู้ว่ามี</li>
+  <li><b>PAY TO PLAY:</b> ครั้งแรก server ให้ relayer เรียก <code>faucetTo</code> (ได้ 100 USDT ทดลอง) และ <code>permit</code> (อนุมัติให้ vault หัก USDT ด้วยลายเซ็นของ guest) จากนั้นผู้เล่นเซ็นข้อความ "Play" แบบ EIP-712 แล้ว relayer ส่ง <code>payToPlayFor</code> ทุกคำสั่งถูกจำลองก่อนส่งจริง relayer จ่าย gas ทั้งหมด guest ไม่เคยถือ tKUB <span class="src">(QA ข้อ B1)</span></li>
+  <li><b>แบ่ง 70/30:</b> ArcadeVault แบ่ง 1 USDT ทันทีใน contract: 0.70 เป็นรายได้ที่ผู้สร้างถอนได้ 0.30 เข้า pool ของรอบ</li>
+  <li><b>เล่น:</b> เพลงเริ่ม engine ในมือถือตัดสินทุกการกด และเก็บ input log คือรายการเวลากับเลนของทุกการกด</li>
+  <li><b>ส่งคะแนนอัตโนมัติ:</b> จบเพลง มือถือส่ง log พร้อมลายเซ็นของผู้เล่นไป server เอง ไม่ต้องกด รอบที่ได้ 0 คะแนนและรอบ AUTO PLAY ไม่ส่ง ถ้าส่งไม่ได้มีปุ่ม "ลองใหม่" รีเฟรชแล้วไม่ส่งซ้ำ</li>
+  <li><b>server replay:</b> server เล่น log ซ้ำด้วย engine ตัวเดียวกัน ได้คะแนนและดาเมจของจริง ตรวจกันโกง (ข้อ 10) แล้วหัก HP บอสของห้อง จอ host ขยับทันทีผ่าน stream</li>
+  <li><b>score signer เซ็น:</b> เซ็นข้อความ "Score" แบบ EIP-712 ที่มี playId, ผู้เล่น, เลขด่าน, คะแนน และเวลาหมดอายุ หนึ่ง play เซ็นได้ครั้งเดียว</li>
+  <li><b>ขึ้น chain:</b> มือถือส่งตั๋วนั้นให้ relayer ซึ่งเรียก <code>submitScoreFor</code> contract ตรวจว่าเป็นลายเซ็นของ score signer จริงแล้วจัดอันดับ มือถือขึ้น "ส่งคะแนนแล้ว" พร้อมลิงก์ KubScan</li>
+</ol>
+<p>เวลาบน testnet จริง: จากกด PAY ถึงเพลงเริ่ม 7.3–8.9 วินาที (เตรียม wallet 2–3 วิ จ่าย ~2 วิ โหลดด่าน 1–2 วิ นับถอยหลัง 2.5 วิ) และส่งคะแนนผ่าน relayer 3.8 วินาที <span class="src">(QA 13 ธ.ค. ข้อ B2, B4 ตอนนั้นยังกดส่งเอง)</span></p>
+
+<h2><span class="n">09</span>Boss Raid และ Boss Rush</h2>
+<p><b>Boss Raid</b> คือทุกคนที่เล่นด่านเดียวกันในรอบเดียวกันตีบอสตัวเดียว HP เป็นของทั้งห้อง</p>
+<ul>
+  <li><b>ดาเมจตามเกรด:</b> PERFECT 100, GREAT 70, GOOD 40, MISS 0 กดมั่วไม่ทำให้บอสได้ HP คืน ตัวอย่างจริง: 120 PERFECT + 41 GREAT + 5 GOOD = 120×100 + 41×70 + 5×40 = <b>15,070</b> ตรงกับที่ server นับ <span class="src">(QA ข้อ B5)</span></li>
+  <li><b>HP รวมทั้งห้อง:</b> HP ของบอสสำหรับคนเดียว = จำนวนโน้ต × 100 × 55% (EASY) / 65% (NORMAL) / 70% (HARD) แล้วคูณจำนวนคนที่คาดว่าจะเล่น (<code>RAID_PARTY_SIZE</code> ค่าเริ่มต้น 4) ตัวอย่าง: ด่าน #1 มี 186 โน้ต ระดับ NORMAL ได้ 186 × 100 × 65% = 12,090 × 4 = <b>48,360</b> ตรงกับ QA</li>
+  <li><b>ดาเมจนับตอนไหน:</b> นับเฉพาะรอบที่ server replay แล้ว และนับครั้งเดียวต่อ play จอ host จึงขยับเมื่อแต่ละคนเล่นจบ ไม่ใช่ทุกโน้ต</li>
+  <li><b>rage phase:</b> ท่อนที่ดังที่สุดของเพลงราว 8 วินาที โน้ตถี่ขึ้น เกมเตือนก่อน 1.5 วินาที ดาเมจต่อโน้ตเท่าเดิม แต่มีโน้ตให้ตีมากขึ้น</li>
+</ul>
+<p><b>Boss Rush</b> คือบอสมี 3 ร่างที่เล่าเรื่องต่อกัน: ร่างแรก ร่างโกรธที่กลับมาหลังแพ้ และร่างสุดท้าย แต่ละร่างมีชื่อ บุคลิก และบทพูด 4 บทของตัวเอง เลขรอบบน chain เป็นตัวเลือกร่าง (รอบแรกเจอร่าง 1) HP ของร่าง 1, 2, 3 คือ ×1, ×1.5, ×2 ปราบร่างสุดท้ายได้ จอขึ้น ALL BOSSES DEFEATED พร้อม 5 อันดับดาเมจรวม ตั้ง <code>BOSS_TIERS=1</code> ได้ถ้าอยากกลับไปเป็น raid ร่างเดียว</p>
+<div class="note">
+  <b>ปิดรอบ (closeRound) ทำได้เมื่อครบ 3 ข้อ</b>
+  <ol style="margin:3pt 0 2pt">
+    <li>คนกดเป็นเจ้าของ NFT ของด่านนั้น (บนจอ host คือ wallet A ผ่านปุ่ม "ปิดรอบ + บอสใหม่")</li>
+    <li>รอบนี้มีคนจ่ายเล่นแล้ว คือ pool มากกว่า 0</li>
+    <li>รอบเริ่มมาแล้วอย่างน้อย 60 วินาที (รอบแรกเริ่มเมื่อมีคนจ่ายคนแรก รอบถัดไปเริ่มตอนปิดรอบก่อน)</li>
+  </ol>
+  จอ host บอกใต้ปุ่มว่าขาดข้อไหน
+</div>
+<p><b>จ่ายรางวัล:</b> ปิดรอบแล้ว อันดับ 1 ของ leaderboard รอบนั้นได้ pool ทั้งหมด (30% ของค่าเล่นทั้งรอบ) ตัดสินจาก<b>คะแนนบน chain</b> ไม่ใช่ดาเมจรวม ถ้าไม่มีใครมีคะแนน pool ยกไปรอบหน้า ผู้ชนะที่เป็น guest รับผ่าน <code>claimPrizeFor</code> ที่ relayer ส่งให้ และเงินไปที่ผู้ชนะเท่านั้น ผู้สร้างด่านกด withdraw ถอนส่วน 70%</p>
+
+<h2><span class="n">10</span>กันโกงและความปลอดภัย</h2>
+<table>
+  <tr><th style="width:21%">กลไก</th><th>กันอะไร ทำงานอย่างไร</th></tr>
+  <tr><td><b>replay</b></td><td>server ไม่เชื่อคะแนนจากมือถือ เล่น input log ซ้ำด้วย engine เดียวกันแล้วคิดคะแนนเอง แก้ตัวเลขในมือถือไม่มีผล</td></tr>
+  <tr><td><b>ลายเซ็นผู้เล่น</b></td><td>log ต้องมีลายเซ็นของ wallet ที่จ่ายเงินรอบนั้น แก้ log แม้ 1 ms ลายเซ็นไม่ตรง คนอื่นอ้างรอบของเราไม่ได้</td></tr>
+  <tr><td><b>ตรวจรอบที่ไม่ใช่คน</b></td><td>รอบ AUTO PLAY และโหมด debug ไม่รับ ถ้ากดโดนตั้งแต่ 20 ครั้งขึ้นไปและทุกครั้งคลาดไม่เกิน 2 ms ถือว่าเป็นโปรแกรม ปฏิเสธ</td></tr>
+  <tr><td><b>ลายเซ็น score signer</b></td><td>contract รับคะแนนเฉพาะที่ score signer เซ็น ข้อความผูก playId ผู้เล่น ด่าน คะแนน และเวลาหมดอายุ แก้คะแนนแม้แต่หลักเดียว ลายเซ็นใช้ไม่ได้ หนึ่ง play ขึ้น chain ได้ครั้งเดียว</td></tr>
+  <tr><td><b>hash</b></td><td>เพลงและโน้ตผูกกับ NFT ด้วย keccak256 server เก็บไฟล์ตาม hash และไม่รับไฟล์ที่ hash ไม่ตรง</td></tr>
+  <tr><td><b>HOST_PASSCODE</b></td><td>รหัสของจอ host กันหน้า <code>/host</code> การสร้างเพลงด้วยเครดิตของ server และการ mint เทียบรหัสในเวลาคงที่ (hash ทั้งสองฝั่งด้วย keccak256) ผิดเกิน 5 ครั้งใน 1 นาที บล็อก IP นั้น 60 วินาที ไม่อยู่ใน log ไม่อยู่ใน URL ผู้เล่นไม่ต้องใช้รหัส</td></tr>
+  <tr><td><b>เพดานการสร้างด่าน</b></td><td>ทางหน้าแรก: คนละ 1 เพลงต่อ 180 วินาที (นับต่อ IP และต่อ guest wallet) รวมทุกคนไม่เกิน 20 เพลงต่อชั่วโมง ปิดทางนี้ได้ด้วย <code>PUBLIC_CREATE=0</code> อัปโหลดไฟล์ได้ครั้งละไม่เกิน 30 MB และจำกัดด่านใหม่ต่อ IP ต่อชั่วโมง ElevenLabs เรียกพร้อมกันไม่เกิน 3 และจอ host ได้คิวก่อน <span class="src">(runbook, DECISIONS)</span></td></tr>
+  <tr><td><b>relayer จำกัดสิทธิ์</b></td><td>ส่งได้ 5 คำสั่ง (faucetTo, permit, payToPlayFor, submitScoreFor, claimPrizeFor) ไปที่ contract ของเราเท่านั้น ใส่ address หรือคำสั่งเองไม่ได้ จำลองก่อนส่งทุกครั้ง คำสั่งที่จะล้มจึงไม่เสีย gas จำกัด 8 ธุรกรรมต่อ guest ต่อนาที และ 600 ต่อนาทีทั้งห้อง</td></tr>
+  <tr><td><b>ไม่มี key ใน browser</b></td><td>key ของ deployer, relayer, score signer และ wallet A อยู่ใน <code>.env</code> บน server เท่านั้น ไม่ถูก log ในเบราว์เซอร์มีแค่ guest key ซึ่งใช้กับ token ทดสอบเท่านั้น</td></tr>
+</table>
+<p><b>คะแนนปลอม 12 แบบที่โดนปฏิเสธใน QA บน testnet</b> <span class="src">(QA 13 ธ.ค. ข้อ C4)</span> ทุกแบบถูกปฏิเสธ และไม่มีแบบไหนทำให้รอบที่จ่ายไว้เสียไป ส่งคะแนนจริงได้ตามปกติหลังจากนั้น</p>
+<table class="keep">
+  <tr><th style="width:4%">#</th><th>คำขอปลอม</th><th style="width:31%">ผล</th></tr>
+  <tr><td>1</td><td>แก้ input log แต่ใช้ลายเซ็นเดิม</td><td>403 bad_player_signature</td></tr>
+  <tr><td>2</td><td>ขยับเวลาการกด 1 ms</td><td>403 bad_player_signature</td></tr>
+  <tr><td>3</td><td>ไม่มีลายเซ็น</td><td>403 bad_player_signature</td></tr>
+  <tr><td>4</td><td>wallet อื่นอ้างรอบนี้</td><td>403 not_your_play</td></tr>
+  <tr><td>5</td><td>log ที่กดตรงเป๊ะทุกโน้ต เซ็นถูกต้อง</td><td>422 not_a_real_play</td></tr>
+  <tr><td>6</td><td>log เรียงเวลาผิด</td><td>422 bad_input_log</td></tr>
+  <tr><td>7</td><td>ใส่ <code>auto: true</code></td><td>422</td></tr>
+  <tr><td>8</td><td>ใส่ <code>debug: true</code></td><td>422</td></tr>
+  <tr><td>9</td><td>play id ที่ไม่มีอยู่</td><td>404</td></tr>
+  <tr><td>10</td><td>เพิ่มคะแนนในตั๋วที่ server เซ็นเป็น 50,000 แล้วส่งให้ relayer</td><td>409 would_fail (ไม่มีธุรกรรมถูกส่ง)</td></tr>
+  <tr><td>11</td><td>ส่งตั๋วเดิมซ้ำ</td><td>409</td></tr>
+  <tr><td>12</td><td>ส่ง log อื่นหลังรอบนี้ถูกนับแล้ว</td><td>409 already_scored</td></tr>
+</table>
+
+<h2><span class="n">11</span>ElevenLabs ใช้ตรงไหนบ้าง</h2>
+<table>
+  <tr><th style="width:15%">งาน</th><th style="width:21%">API · โมเดล</th><th>ใช้เมื่อไร</th><th style="width:20%">เวลาที่วัด</th></tr>
+  <tr><td><b>เพลง</b></td><td>Music <code>/v1/music</code><br><code>music_v2_5</code></td><td>ทุกด่านใหม่ เพลงยาว 45 วินาที prompt เดิมใช้เพลงเดิมที่เก็บไว้</td><td>5.8–5.9 วินาทีต่อเพลง <span class="src">(boss-smoke 14 ธ.ค.)</span></td></tr>
+  <tr><td><b>เสียงบอส</b></td><td>TTS <code>/v1/text-to-speech</code><br><code>eleven_v4_turbo</code></td><td>บทพูดร่างละ 4 บท × 3 ร่าง = 12 บทต่อด่าน ร่าง 1 ทำก่อนด่านพร้อม ร่าง 2–3 ทำเบื้องหลัง</td><td>ร่าง 1: 1.1–1.8 วิ · ร่าง 2–3: 1.5–1.9 วิ <span class="src">(boss-smoke)</span></td></tr>
+  <tr><td><b>เสียงพากย์</b></td><td>TTS เหมือนเสียงบอส</td><td>ประโยคหลังเล่นจบ และตอนมีผู้นำใหม่บนจอ host Claude เขียน ElevenLabs พากย์ ทำไว้ล่วงหน้าแบบละ 3 ประโยคแล้วเก็บไว้ ใช้ซ้ำได้ไม่ว่าคนเล่นกี่คน ถ้ารอคิวเกิน 3 วินาทีข้ามเสียง เหลือแต่ข้อความ</td><td>ไม่เรียกสดระหว่างเล่น</td></tr>
+  <tr><td><b>เสียงเอฟเฟกต์</b></td><td>Sound Effects <code>/v1/sound-generation</code><br><code>eleven_text_to_sound_v3</code></td><td>8 เสียงในเกม (PERFECT, GREAT, GOOD, MISS, คอมโบ, บอสโดนตี, บอสเข้า rage, บอสแพ้) ทำครั้งเดียวเมื่อ 13 ธ.ค. แล้วรวมไว้ในเกม</td><td>ไม่เรียกสด</td></tr>
+</table>
+<ul>
+  <li>โมเดลในตารางคือค่าเริ่มต้นในโค้ด (<code>crates/server/src/providers.rs</code>) เปลี่ยนได้ใน <code>.env</code> ภาษาไทยต้องใช้โมเดลตระกูล <code>eleven_v3</code> หรือ <code>eleven_v4</code></li>
+  <li>แผน Starter เรียกพร้อมกันได้ 3 คำขอ ทุกคำขอจึงผ่าน "ประตู" ตัวเดียวใน server ลำดับคิว: ด่านจากจอ host → ด่านของผู้เล่น → เสียงพากย์ → เสียงบอสร่าง 2–3 <span class="src">(DECISIONS 13 ธ.ค.)</span></li>
+  <li><b>เครดิตต่อด่าน:</b> ไม่เกินราว 1,300 เครดิต (เพลง 45 วินาทีราว 675 ตามอัตรา "about 900 per minute" ของ ElevenLabs บวกเสียงบอส 12 บท 539–616 ตัวอักษร) เป็นค่าประมาณจากราคา ยังอ่านยอดจริงผ่าน API ไม่ได้เพราะ key ไม่มีสิทธิ์ <code>user_read</code> <span class="src">(รายงาน 14 ธ.ค., elevenlabs.io/pricing อ่าน 14 ธ.ค.)</span></li>
+</ul>
+
+<h2><span class="n">12</span>การรันวันงาน</h2>
+<p>server กับ tunnel รันบนโน้ตบุ๊กด้วยคำสั่งเดียว <code>just tunnel-named</code> คำสั่งนี้ build เปิด server ที่ port 8787 แล้วเปิด Cloudflare Tunnel ชื่อ <code>beatmint</code> ที่พาโดเมน <code>beatmint.party</code> มาหาเครื่องนี้ จอโปรเจกเตอร์เปิด <code>/#/host</code> ผู้เล่นใช้ Wi-Fi งานหรือเน็ตมือถือของตัวเองก็ได้ ขั้นตอนละเอียดอยู่ใน <code>docs/RUNBOOK_DEMO_DAY.md</code></p>
+<ul>
+  <li><b>ที่อยู่คงที่:</b> token URI ของ NFT ชี้ไปที่ <code>beatmint.party</code> ได้ถาวร ถ้า tunnel หลุด cloudflared ต่อใหม่เอง ที่อยู่และ QR ไม่เปลี่ยน</li>
+  <li><b>Cloudflare ช่วยส่งไฟล์:</b> ตั้งแต่ครั้งที่สอง ไฟล์เว็บและเพลงมาจาก cache ของ Cloudflare (<code>cache=HIT</code>) โน้ตบุ๊กส่งเพลงของแต่ละด่านออกไปครั้งเดียว <span class="src">(DEMO_CHECKLIST, วัด 7 ธ.ค.)</span></li>
+  <li><b>ถ้าเน็ตล่ม:</b> ต่อ hotspot มือถือ tunnel ต่อใหม่เอง ถ้าไม่มีเน็ตเลยใช้คลิปสำรอง (2:22 และ 0:30)</li>
+</ul>
+<p><b>ทำไมไม่ใช้ cloud</b> (ข้อเท็จจริงจาก repo):</p>
+<ul>
+  <li>ทาง Tencent Cloud เตรียมไว้แล้ว (<code>docs/DEPLOY_TENCENT.md</code> 3 ธ.ค.) แต่ไม่เคยรันกับ server จริง ส่วนทางโน้ตบุ๊ก + tunnel ทดสอบบนเว็บจริงแล้วหลายรอบ: วัดเวลา 7 ธ.ค., QA 13 ธ.ค. และทดสอบหลังรวมโค้ด 14 ธ.ค.</li>
+  <li>ถ้าใช้ cloud ต้องวาง private key ของ score signer และ relayer ไว้บน server เช่า <span class="src">(HOSTING)</span> แบบนี้ key อยู่บนเครื่องของเราเครื่องเดียว</li>
+  <li>คอขวดที่วัดได้คือการส่งไฟล์เพลง ซึ่ง cache ของ Cloudflare ช่วยแล้ว และไม่มีค่าเช่า</li>
+  <li>ข้อเสียที่ยอมรับ: โน้ตบุ๊กดับหรือหลับคือระบบหยุด และความเร็วขึ้นกับเน็ตของสถานที่</li>
+</ul>
+
+<h2><span class="n">13</span>ผลทดสอบ</h2>
+<h3>test อัตโนมัติ · รันบน branch main เมื่อ 14 ธ.ค. 2026</h3>
+<table class="keep">
+  <tr><th>ชุด</th><th>ทดสอบอะไร</th><th class="num">จำนวน</th></tr>
+  <tr><td>Rust engine</td><td>หาจังหวะ วางโน้ต ตัดสิน บอส replay ได้ผลเดิม BPM ที่ขอ กรณีขอบ</td><td class="num">62</td></tr>
+  <tr><td>Rust server</td><td>API ผ่าน HTTP (59) และ unit test ของแต่ละส่วนใน server (94) กับเครื่องมือ <code>beatmint-ai</code> (3)</td><td class="num">156</td></tr>
+  <tr><td>Rust bench</td><td>เครื่องมือวัดความแม่นของการหาจังหวะ</td><td class="num">13</td></tr>
+  <tr><td>Contracts (Foundry)</td><td>MockUSDT, LevelNFT, ArcadeVault, คำสั่งที่ relayer ส่งแทน และ gas สูงสุดของการส่งคะแนน (13 ชุด)</td><td class="num">95</td></tr>
+  <tr><td>เว็บ (Vitest)</td><td>โค้ดฝั่งเว็บ 33 ไฟล์</td><td class="num">292</td></tr>
+  <tr><td>e2e (เบราว์เซอร์จริงบน chain ในเครื่อง)</td><td>7 ชุด: เส้นทางหลัก mint → จ่าย → เล่น → ส่งคะแนน → ปิดรอบ → รับรางวัล → ถอน (58), มือถือแบบ guest (35), บอส (54), สร้างด่านจากจอ host (29), ลูกเล่นรอบ 1 (28), Boss Rush (41), ลูกเล่นรอบ 2 (51)</td><td class="num">296</td></tr>
+</table>
+<p class="src" style="white-space:normal">e2e ต้องรัน 3 ครั้งกว่าจะผ่าน ไม่ได้แก้โค้ดระหว่างนั้น ครั้งแรกล้ม 1 ข้อในชุดลูกเล่นรอบ 1: ตอนวัดเวลาจากกดถึงเสียง bot กดโดน 36 จาก 49 ครั้งที่สองรันแค่ 3 ชุดท้าย ชุด Boss Rush ล้ม 1 ข้อ: ด่านที่สร้างได้เลข 1 แต่ test คาดว่าต้องมากกว่า 1 ครั้งที่สามรันครบ 7 ชุด ผ่านทุกข้อ (ชุดลูกเล่นกดโดน 49 จาก 49)</p>
+<h3>QA บนเว็บจริงและ testnet · 13 ธ.ค. 2026</h3>
+<p>เล่นจริง 3 รอบบน beatmint.party กับ contract ชุดปัจจุบัน รวมสองคนพร้อมกัน ไม่พบปัญหาร้ายแรง (P0) เส้นทางหลักทำงานถูกทุกรอบ: guest สแกน QR ได้ USDT จ่าย เล่น คะแนนขึ้น chain HP บอสลด แบ่ง 70/30 ปัญหาระดับ P1 ที่พบมีสองเรื่อง: ใครก็สร้างเพลงด้วยเครดิตของ server ได้ (ตอนนี้มีเพดานในข้อ 10) และตัวอักษรหลายจุดเล็กเกินสำหรับจอใหญ่ <span class="src">(QA 13 ธ.ค., runbook)</span></p>
+<h3>ตัวเลขที่วัดได้จริง</h3>
+<table>
+  <tr><th>อะไร</th><th class="num">ค่า</th><th style="width:30%">ที่มา</th></tr>
+  <tr><td>กดสร้างด่าน → บอส + QR ขึ้นจอ (รวม mint)</td><td class="num">15.2 วิ</td><td>จอ host ตอนอัดคลิป บน chain ในเครื่อง · รายงาน 14 ธ.ค.</td></tr>
+  <tr><td>ขั้น LLM (brief + บอส 3 ร่าง) ด้วย Claude</td><td class="num">10.9–11.8 วิ</td><td>boss-smoke 2 รอบ · รายงาน 14 ธ.ค.</td></tr>
+  <tr><td>ด่านพร้อม (ไม่รวม mint)</td><td class="num">19.1–19.2 วิ</td><td>boss-smoke 2 รอบ · รายงาน 14 ธ.ค.</td></tr>
+  <tr><td>Gemini ฟรี ตอบทันใน 8 วิ (<code>reasoning_effort: none</code>)</td><td class="num">3 จาก 5 ครั้ง</td><td>gemini-timing · DECISIONS 13 ธ.ค.</td></tr>
+  <tr><td>กด PAY → เพลงเริ่ม บน testnet</td><td class="num">7.3–8.9 วิ</td><td>QA 13 ธ.ค. ข้อ B2</td></tr>
+  <tr><td>ส่งคะแนนผ่าน relayer บน testnet</td><td class="num">3.8 วิ</td><td>QA 13 ธ.ค. ข้อ B4</td></tr>
+  <tr><td>หน้าแรกกดเล่นได้ (cache ว่าง)</td><td class="num">0.43–0.46 วิ</td><td>QA 13 ธ.ค. ข้อ A1</td></tr>
+  <tr><td>engine (WASM) พร้อม: desktop / iPhone 15 / Pixel 8 จำลอง</td><td class="num">0.75 / 0.88 / 1.59 วิ</td><td>QA 13 ธ.ค. ข้อ A1</td></tr>
+  <tr><td>เพลงกับภาพตรงกัน: ค่ากลาง (เท่า latency ที่เกมหักออก) / ไหลตลอดเพลง</td><td class="num">32 ms / 0.2 ms</td><td>QA 13 ธ.ค. ข้อ E2</td></tr>
+  <tr><td>gas ที่ relayer จ่ายเฉลี่ยต่อ guest ใหม่</td><td class="num">0.0156 tKUB</td><td>QA 13 ธ.ค. (12 ธุรกรรม)</td></tr>
+  <tr><td>gas แบบแพงสุด: guest ใหม่รอบแรก / เล่นซ้ำ</td><td class="num">0.0179 / 0.0125 tKUB</td><td>DEMO_CHECKLIST วัด 5 ธ.ค. ที่ 36 gwei</td></tr>
+  <tr><td>สร้าง beatmap เพลง 60 วินาที</td><td class="num">152 ms</td><td>DEMO_CHECKLIST 1 ธ.ค. (median, Node)</td></tr>
+</table>
+
+<h2><span class="n">14</span>ข้อจำกัดที่รู้อยู่</h2>
+<ul>
+  <li><b>testnet + MockUSDT:</b> เงินทั้งหมดเป็นเงินทดลอง ไม่มีมูลค่า ยังไม่ได้ deploy บน mainnet</li>
+  <li><b>เวลาสร้างด่านบน testnet ยังไม่ได้วัดรวม mint:</b> 15.2 วินาทีวัดบน chain ในเครื่อง 19.1–19.2 วินาทีไม่รวม mint และ QA ไม่ได้ทดสอบการสร้างด่าน บนเวทีจึงเผื่อ 15–20 วินาที</li>
+  <li><b>กัน mint ซ้ำด้วยหน่วยความจำ server:</b> กดซ้ำได้ด่านเดิม แต่ถ้า restart server แล้วสั่ง mint ด่านเดิมอีก จะได้ NFT ใบที่สอง</li>
+  <li><b>ชื่อด่านไม่อยู่ใน hash:</b> hash ผูกเพลงกับโน้ต ส่วนชื่อและ prompt อยู่ในไฟล์ข้อมูลที่ server เสิร์ฟผ่าน token URI</li>
+  <li><b>มือถือไม่เห็น HP ที่คนอื่นตีแบบสด:</b> ดาเมจนับตอน server replay หลังแต่ละคนเล่นจบ (เพื่อกันโกง) จอ host ขยับทีละคนที่จบ</li>
+  <li><b>บอทที่ใส่ความคลาดเคลื่อนแบบคนผ่านการตรวจได้:</b> ตรวจได้เฉพาะรอบที่แม่นเกินคน <span class="src">(QA ข้อ C4)</span></li>
+  <li><b>ไฟล์ด่านอยู่บนโน้ตบุ๊ก:</b> ถ้าเครื่องหรือโดเมนหาย NFT ยังอยู่บน chain แต่ไฟล์ข้อมูลกับเพลงที่ token URI ชี้จะเปิดไม่ได้</li>
+  <li><b>ส่งคะแนนอัตโนมัติไม่มีสวิตช์ปิด</b> ถ้า relayer ล่ม ผู้เล่นเห็น "ส่งคะแนนไม่ได้" กับปุ่มลองใหม่</li>
+  <li><b>ElevenLabs แผน Starter:</b> เรียกพร้อมกันได้ 3 คำขอ ข้อตกลงเพลง (อ่าน 14 ธ.ค.) ให้แต่งเพลงได้ 17 นาทีต่อเดือน และห้ามนำเพลงขึ้นบริการสตรีมมิ่ง ยอดเครดิตต้องดูบนเว็บ ElevenLabs</li>
+  <li><b>ด่านที่สร้างสดในเครื่อง:</b> QA พบว่าด่านตัวอย่างที่แต่ละเครื่องสร้างเองได้จำนวนโน้ตต่างกัน (121–133) ยังไม่ได้ไล่สาเหตุ ด่านที่ mint แล้วไม่มีปัญหานี้ เพราะทุกคนโหลด beatmap ชุดเดียวกันที่เก็บไว้</li>
+  <li><b>fps บนเครื่องจริงไม่อยู่ใน QA:</b> เครื่องทดสอบไม่มี GPU <span class="src">(QA ข้อ E1)</span> และยังไม่เคยทดสอบ 50 คนพร้อมกันบน testnet (<code>just load</code> ทดสอบ 50 คนบน chain ในเครื่อง)</li>
+</ul>
+
+<h2><span class="n">15</span>ต่อยอด</h2>
+<ul>
+  <li><b>mainnet + USDT จริง:</b> deploy contract ชุดเดิมบน KUB Mainnet (chain 96) แล้วใช้ stablecoin จริงแทน MockUSDT ต้องเลือก token ที่จะใช้ก่อน (เอกสาร KUB ที่อ่านไม่ได้ระบุ address ของ USDT) ถ้า token นั้นไม่มี permit ต้องเปลี่ยนวิธีที่ guest อนุมัติการหักเงิน และต้องเติม KUB ให้ relayer</li>
+  <li><b>ทัวร์นาเมนต์:</b> หลายด่านต่อกัน คะแนนรวมข้ามด่าน และรางวัลรวมจาก pool ของหลายรอบ</li>
+  <li><b>หน้าผู้สร้าง:</b> รวมด่านที่แต่ละคน mint จำนวนคนเล่น และรายได้ 70% ที่ถอนได้ ข้อมูลทั้งหมดอ่านจาก chain ได้อยู่แล้ว (<code>creatorOf</code>, <code>withdrawable</code>, event ของการจ่าย)</li>
+  <li>เรื่องที่สำรวจแล้วยังไม่ทำ: KUB Wallet ผ่าน NEXT SDK และป้าย KYC (เหตุผลอยู่ใน DECISIONS 1 ธ.ค.) HP ลดสดระหว่างเพลง (ต้องออกแบบกันโกงใหม่)</li>
+</ul>
+
+<h2><span class="n">16</span>คำถามที่กรรมการน่าจะถาม</h2>
+<div class="qa"><b class="q">1. เพลงติดลิขสิทธิ์ไหม</b><p>เพลงในด่านจาก prompt แต่งใหม่ทุกครั้งโดย ElevenLabs Music ไม่ได้ใช้เพลงที่มีอยู่แล้ว ด่านสำรองก็แต่งจาก ElevenLabs เช่นกัน ข้อตกลงเพลงของ ElevenLabs (อ่าน 14 ธ.ค.) ให้แผน Starter ใช้เชิงพาณิชย์ได้ทั้งออนไลน์และออฟไลน์ ยกเว้นภาพยนตร์ ทีวี วิทยุ และเกมระดับสตูดิโอ ห้ามขึ้นบริการสตรีมมิ่ง และผู้ใช้ต้องตรวจผลงานเองก่อนเผยแพร่ ถ้าผู้เล่นอัปโหลดไฟล์เพลงของตัวเอง ลิขสิทธิ์เป็นความรับผิดชอบของผู้เล่นคนนั้น</p></div>
+<div class="qa"><b class="q">2. ถ้า AI ล่มกลางเวที</b><p>LLM มีลำดับสำรอง Claude → Gemini → ชุดในตัว ถ้ารอเกิน 20 วินาที server ใช้ชุดในตัวเอง ด่านยังมา ถ้า ElevenLabs ใช้ไม่ได้ ผู้จัดเลือกเพลงสำรอง 4 ด่านที่ทำไว้แล้ว และมีคลิปสำรองถ้าเน็ตล่มทั้งหมด</p></div>
+<div class="qa"><b class="q">3. โกงคะแนนได้ไหม</b><p>แก้คะแนนในมือถือไม่ได้ผล เพราะ server replay การกดเองแล้วเซ็นคะแนน contract รับเฉพาะคะแนนที่ score signer เซ็น QA ลองคำขอปลอม 12 แบบ โดนปฏิเสธทั้งหมด จุดที่ยังกันไม่ได้คือบอทที่ทำตัวคลาดเคลื่อนเหมือนคน</p></div>
+<div class="qa"><b class="q">4. ทำไมต้อง blockchain</b><p>สามอย่างที่ server ธรรมดาให้ไม่ได้: (1) เงินค่าเล่นแบ่ง 70/30 ใน contract ทันที ผู้จัดเอาเงินผู้สร้างไปไม่ได้ (2) leaderboard และผู้ชนะอยู่บน chain ใครก็ตรวจได้ใน KubScan (3) ด่านเป็น NFT ที่จำผู้สร้างไว้ตลอดไป และ hash พิสูจน์ว่าเพลงกับโน้ตไม่ถูกเปลี่ยน</p></div>
+<div class="qa"><b class="q">5. ทำไมใช้ Rust</b><p>โค้ด engine ชุดเดียวรันได้ทั้งในเบราว์เซอร์ (WebAssembly) และใน server การตัดสินใช้จำนวนเต็มล้วน server replay จึงได้คะแนนเท่ามือถือทุกครั้ง ซึ่งเป็นหัวใจของระบบกันโกง และ Rust เร็วพอให้วางโน้ตเพลง 60 วินาทีได้ใน 152 ms</p></div>
+<div class="qa"><b class="q">6. เงินจริงไหม</b><p>ไม่ใช่ ตอนนี้ใช้ KUB testnet กับ MockUSDT ที่ไม่มีมูลค่า โค้ด contract พร้อมย้ายไป mainnet แต่ยังไม่ได้ทำ (ข้อ 15)</p></div>
+<div class="qa"><b class="q">7. ค่า gas ใครจ่าย</b><p>relayer ของ server จ่ายแทนผู้เล่นทุกธุรกรรม เฉลี่ย 0.0156 tKUB ต่อผู้เล่นใหม่หนึ่งคน (QA) ผู้เล่นแค่เซ็นข้อความในเบราว์เซอร์ ส่วน mint และปิดรอบ wallet A จ่ายเอง</p></div>
+<div class="qa"><b class="q">8. คนเยอะ server รับไหวไหม</b><p><code>just load</code> จำลอง 50 คนเข้า จ่าย เล่น และส่งคะแนนพร้อมกันบน chain ในเครื่อง ครั้งแรกพบ 5 ใน 50 ส่งคะแนนล้มเพราะกะ gas ต่ำไป แก้แล้ว 2 ธ.ค. Cloudflare ส่งไฟล์เพลงให้จาก cache บน testnet จริงทดสอบแค่สองคนพร้อมกัน ข้อจำกัดที่รู้: ElevenLabs รับพร้อมกัน 3 งาน และยอด tKUB ของ relayer ต้องพอ</p></div>
+<div class="qa"><b class="q">9. ElevenLabs ใช้เครดิตต่อด่านเท่าไร</b><p>ไม่เกินราว 1,300 เครดิตต่อด่าน (เพลงราว 675 + เสียงบอส 12 บท) เป็นค่าประมาณจากราคาที่ ElevenLabs เขียนไว้ ยังอ่านยอดจริงผ่าน API ไม่ได้ เสียงพากย์และเสียงเอฟเฟกต์ทำไว้ล่วงหน้า จึงไม่กินเครดิตเพิ่มตามจำนวนคนเล่น prompt เดิมก็ไม่เสียซ้ำ</p></div>
+<div class="qa"><b class="q">10. ใช้เวลาสร้างด่านเท่าไร</b><p>วัดได้ 15.2 วินาทีจากกดถึงบอสกับ QR ขึ้นจอ บน chain ในเครื่อง บน testnet ยังไม่ได้วัดรวม mint บนเวทีจึงพูดว่า 15–20 วินาที</p></div>
+<div class="qa"><b class="q">11. ผู้สร้างด่านได้อะไร</b><p>เป็นเจ้าของ NFT ของด่าน ได้ 70% ของค่าเล่นทุกครั้งที่มีคนจ่าย ถอนได้เมื่อไรก็ได้ และเป็นคนปิดรอบ ชื่อผู้สร้างถูกจำไว้ใน contract แม้ NFT จะถูกโอน</p></div>
+<div class="qa"><b class="q">12. ทำไมใช้ Claude Haiku</b><p>งานเป็น JSON สั้นๆ และคนทั้งห้องรออยู่ Haiku เร็วและถูกกว่า วัดได้ 10.9–11.8 วินาทีสำหรับ brief เพลงกับบอส 3 ร่างในคำขอเดียว</p></div>
+<div class="qa"><b class="q">13. ทำไมไม่ใช้ token มาตรฐานของ KUB (KAP-20 / KAP-721)</b><p>มาตรฐานนั้นให้ Committee และ Admin ย้ายหรืออนุมัติ token ของผู้เล่นได้ และต้องแก้ test เดิมมาก จึงใช้ ERC-20 / ERC-721 ที่ KUB รองรับอยู่แล้ว <span class="src">(DECISIONS 1 ธ.ค.)</span></p></div>
+<div class="qa"><b class="q">14. ถ้าโน้ตบุ๊กดับ</b><p>ระบบหยุดจนกว่าจะเปิดใหม่ ข้อมูลบน chain (ด่าน คะแนน เงิน) ไม่หาย ระหว่างนั้นใช้คลิปสำรอง ผู้เล่นที่จ่ายแล้วกลับมาเล่นรอบที่จ่ายไว้ได้โดยไม่จ่ายซ้ำ</p></div>
+
+<h2><span class="n">17</span>อภิธานศัพท์</h2>
+<div class="gloss">
+<span class="letter">A–Z</span>
+<p><b>alloy</b> ไลบรารี Rust ที่ server ใช้เซ็นและส่งธุรกรรม</p>
+<p><b>AUTO PLAY</b> โหมดให้เกมเล่นเอง ใช้ทดสอบ ไม่นับคะแนน</p>
+<p><b>beatmap</b> รายการโน้ตของด่าน: เวลาและเลนของทุกโน้ต</p>
+<p><b>Boss Raid</b> ทั้งห้องตีบอสตัวเดียวที่มี HP รวม</p>
+<p><b>Boss Rush</b> บอส 3 ร่างต่อกัน ร่างละหนึ่งรอบ HP ×1, ×1.5, ×2</p>
+<p><b>BPM</b> จำนวนจังหวะต่อนาที</p>
+<p><b>chain ID</b> เลขประจำเครือข่าย KUB testnet คือ 25925 mainnet คือ 96</p>
+<p><b>Cloudflare Tunnel</b> ทางเชื่อมจากอินเทอร์เน็ตเข้าโน้ตบุ๊ก ให้ที่อยู่ beatmint.party</p>
+<p><b>closeRound</b> คำสั่งปิดรอบใน ArcadeVault</p>
+<p><b>deployer</b> wallet ที่ deploy contract</p>
+<p><b>EIP-712</b> มาตรฐานเซ็นข้อความที่มีโครงสร้าง อ่านได้ว่าเซ็นอะไร</p>
+<p><b>e2e</b> test ที่เปิดเบราว์เซอร์จริงแล้วเดินทั้งเส้นทาง</p>
+<p><b>faucet</b> ที่แจกเหรียญทดสอบฟรี</p>
+<p><b>FFT</b> วิธีแยกเสียงเป็นความถี่ต่ำถึงสูง</p>
+<p><b>gas</b> ค่าธรรมเนียมการเขียนข้อมูลลง chain</p>
+<p><b>guest wallet</b> wallet ทิ้งได้ที่เบราว์เซอร์สร้างให้ผู้เล่น</p>
+<p><b>hash / keccak256</b> ตัวเลข 32 ไบต์ที่ย่อจากข้อมูล ข้อมูลเปลี่ยน ตัวเลขเปลี่ยน</p>
+<p><b>HOST_PASSCODE</b> รหัสของจอ host</p>
+<p><b>input log</b> รายการเวลากับเลนของทุกการกดในหนึ่งรอบ</p>
+<p><b>KubScan</b> เว็บดูธุรกรรมบน KUB Chain</p>
+<p><b>KUB / tKUB</b> เหรียญหลักของ KUB Chain และเหรียญเดียวกันบน testnet</p>
+<p><b>LLM</b> โมเดลภาษา เช่น Claude และ Gemini</p>
+<p><b>localStorage</b> ที่เก็บข้อมูลของเว็บในเครื่องผู้ใช้</p>
+<p><b>mainnet / testnet</b> เครือข่ายจริง / เครือข่ายทดสอบ</p>
+<p><b>mint</b> สร้าง NFT ใบใหม่บน chain</p>
+<p><b>MockUSDT</b> USDT จำลองของเรา ไม่มีมูลค่า</p>
+<p><b>NFT</b> token ที่มีใบเดียวและมีเจ้าของคนเดียว</p>
+<p><b>onset</b> จุดในเพลงที่มีเสียงตีใหม่</p>
+<p><b>permit</b> อนุมัติให้หักเงินด้วยการเซ็นข้อความ ไม่ต้องจ่าย gas</p>
+<p><b>playId</b> เลขการเล่นที่ได้หลังจ่ายเงิน หนึ่งเลขส่งคะแนนได้ครั้งเดียว</p>
+<p><b>pool</b> กองรางวัลของรอบ 30% ของค่าเล่น</p>
+<p><b>private key</b> รหัสลับที่ใช้เซ็นแทนเจ้าของ wallet</p>
+<p><b>rage phase</b> ท่อนดังที่สุดของเพลง โน้ตถี่ขึ้น</p>
+<p><b>relayer</b> wallet ของ server ที่ส่งธุรกรรมและจ่าย gas แทนผู้เล่น</p>
+<p><b>replay</b> server เล่น input log ซ้ำเพื่อคิดคะแนนเอง</p>
+<p><b>score signer</b> wallet ของ server ที่เซ็นคะแนน</p>
+<p><b>smart contract</b> โปรแกรมบน chain ที่ทำงานตามโค้ดที่ทุกคนเห็น</p>
+<p><b>spectral flux</b> การวัดว่าเสียงดังขึ้นทันทีแค่ไหน</p>
+<p><b>token URI</b> ลิงก์ไปไฟล์ข้อมูลของ NFT</p>
+<p><b>TTS</b> แปลงข้อความเป็นเสียงพูด</p>
+<p><b>wallet</b> บัญชีบน chain มี address ขึ้นต้นด้วย 0x</p>
+<p><b>WASM</b> WebAssembly รูปแบบโปรแกรมที่เบราว์เซอร์รันได้เร็ว</p>
+<span class="letter">ก–ฮ</span>
+<p><b>คอมโบ</b> จำนวนโน้ตที่กดโดนติดกัน ให้โบนัสคะแนนสูงสุด +50%</p>
+<p><b>จอ host</b> หน้า /#/host บนโปรเจกเตอร์ ใช้สร้างด่านและโชว์บอส</p>
+<p><b>ดาเมจ</b> HP ที่ลดจากบอส PERFECT 100 GREAT 70 GOOD 40</p>
+<p><b>ร่าง (บอส)</b> หนึ่งในสามช่วงของบอสใน Boss Rush</p>
+<p><b>เลน</b> ช่องโน้ตแนวตั้ง เกมนี้มี 4 เลน</p>
+</div>
+
+</body>
+</html>
