@@ -207,17 +207,36 @@ html.live .chip.show { opacity: 1; }
 
 /* ---------- 6 how it works ---------- */
 .s-flow .kicker { left: 120px; top: 64px; color: var(--cyan); }
-.s-flow .head { left: 120px; top: 110px; font-size: 60px; }
+.s-flow .head { left: 120px; top: 108px; font-size: 60px; }
 .s-flow svg.wires { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
-.wires .box { fill: var(--panel); stroke-width: 4; }
-.wires .arw { fill: none; stroke: var(--ink); stroke-width: 6; stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 0.4s ease-out forwards; animation-delay: var(--d, 0s); }
-.wires .ant { fill: none; stroke: var(--yellow); stroke-width: 6; stroke-dasharray: 0.12 0.12; opacity: 0; animation: fade 0.2s forwards, march 0.9s linear infinite; animation-delay: calc(var(--d, 0s) + 0.4s), calc(var(--d, 0s) + 0.4s); }
+.wires .band { stroke-width: 3; stroke-dasharray: 12 10; }
+.wires .arw { fill: none; stroke: var(--ink); stroke-width: 6; }
 .wires .dash { fill: none; stroke: var(--dim); stroke-width: 4; stroke-dasharray: 10 10; }
-.node { position: absolute; width: 360px; height: 150px; box-sizing: border-box; padding: 0 28px; display: flex; flex-direction: column; justify-content: center; animation: pop 0.45s ease-out var(--d, 0s) both; }
-.node .no { position: absolute; left: 18px; top: -17px; padding: 0 10px; background: var(--bg); font-family: 'Press Start 2P', monospace; font-size: 24px; line-height: 1.2; color: var(--c); }
-.node h3 { font-size: 36px; font-weight: 700; line-height: 1.15; }
-.node p { font-size: 28px; color: var(--dim); line-height: 1.25; margin-top: 6px; }
-.fallback { position: absolute; left: 420px; top: 510px; width: 900px; height: 130px; box-sizing: border-box; padding: 16px 28px; border: 4px dashed var(--dim); background: rgba(23, 18, 58, 0.85); animation: pop 0.45s ease-out var(--d, 0s) both; }
+.phase { position: absolute; padding: 0 12px; background: var(--bg); font-size: 26px; font-weight: 700; line-height: 1.3; }
+/* Slide 6 moves by script (flow below): a note runs the pipe 1 → 8, each box it reaches lights up
+   and shows a piece of the teaser's real run for about a second. */
+.pipe-note { position: absolute; left: 0; top: 0; width: 34px; height: 18px; margin: -9px 0 0 -17px; border-radius: 5px; box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.28); opacity: 0; z-index: 4; }
+.node { position: absolute; width: 360px; height: 200px; box-sizing: border-box; padding: 26px 24px 0; background: var(--panel); border: 4px solid var(--c); z-index: 3; }
+.node .glow { position: absolute; inset: -4px; border: 4px solid var(--ink); box-shadow: 0 0 30px 4px var(--c); opacity: 0; pointer-events: none; }
+.node .no { position: absolute; left: 14px; top: -17px; padding: 0 10px; background: var(--bg); font-family: 'Press Start 2P', monospace; font-size: 24px; line-height: 1.2; color: var(--c); }
+.node .el { position: absolute; right: 14px; top: -18px; padding: 0 10px; background: var(--pink); color: var(--bg); font-size: 24px; font-weight: 700; line-height: 1.3; }
+.node h3 { font-size: 34px; font-weight: 700; line-height: 1.15; }
+.node p { font-size: 26px; color: var(--dim); line-height: 1.25; margin-top: 4px; }
+.node .sample { position: absolute; left: 24px; right: 20px; bottom: 16px; font-size: 24px; line-height: 1.3; color: var(--ink); opacity: 0; }
+.node .sample.lime { color: var(--lime); }
+.sample .bars { display: flex; align-items: flex-end; gap: 4px; height: 40px; width: 170px; float: left; }
+.sample .bars i { flex: 1; background: var(--pink); }
+.sample .bars i:nth-child(4n+2) { background: var(--cyan); }
+.sample .bars i:nth-child(4n+3) { background: var(--yellow); }
+.sample .bars i:nth-child(4n+4) { background: var(--lime); }
+.sample .side { display: inline-block; margin-left: 14px; line-height: 40px; color: var(--dim); }
+.sample .lanes { position: relative; width: 112px; height: 44px; float: left; display: flex; gap: 4px; overflow: hidden; border-bottom: 3px solid var(--ink); }
+.sample .lanes span { flex: 1; background: rgba(255, 255, 255, 0.05); }
+.sample .lanes b { position: absolute; top: 0; width: 25px; height: 8px; border-radius: 2px; }
+.sample .dmg { font-family: 'Press Start 2P', monospace; font-size: 24px; margin-right: 14px; display: inline-block; }
+.sample .hp { width: 230px; height: 22px; background: var(--black); border: 3px solid var(--ink); overflow: hidden; }
+.sample .hp i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), var(--yellow)); transform-origin: left center; }
+.fallback { position: absolute; left: 420px; top: 510px; width: 900px; height: 130px; box-sizing: border-box; padding: 16px 28px; border: 4px dashed var(--dim); background: rgba(23, 18, 58, 0.92); }
 .fallback .t { font-size: 26px; color: var(--dim); }
 .fallback .chain { display: flex; align-items: center; gap: 22px; margin-top: 10px; font-size: 32px; font-weight: 600; }
 .fallback .chain span { padding: 4px 18px; border: 3px solid var(--edge); background: var(--bg); }
@@ -501,57 +520,49 @@ html.print .chip { display: none; }
 </section>
 
 <!-- 6 ======================================================== -->
-<section class="slide s-flow" data-title="การทำงาน" data-time="22">
+<section class="slide s-flow" data-title="การทำงาน" data-time="25">
   <p class="abs kicker">HOW IT WORKS</p>
   <h1 class="abs head">จาก prompt ถึงจอใหญ่</h1>
   <svg class="wires" viewBox="0 0 1920 1080">
     <defs>
       <marker id="tip6" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0 10 5 0 10z" fill="#f6f1ff"/></marker>
     </defs>
-    <rect class="box" x="120" y="290" width="360" height="150" stroke="#ff3d81"/>
-    <rect class="box" x="560" y="290" width="360" height="150" stroke="#35e0ff"/>
-    <rect class="box" x="1000" y="290" width="360" height="150" stroke="#ff3d81" stroke-width="8"/>
-    <rect class="box" x="1440" y="290" width="360" height="150" stroke="#ffd23f"/>
-    <rect class="box" x="1440" y="730" width="360" height="150" stroke="#7dff5a"/>
-    <rect class="box" x="1000" y="730" width="360" height="150" stroke="#35e0ff"/>
-    <rect class="box" x="560" y="730" width="360" height="150" stroke="#ffd23f"/>
-    <rect class="box" x="120" y="730" width="360" height="150" stroke="#ff3d81"/>
-    <path class="dash" d="M740 444 V506"/>
-    <path class="arw" pathLength="1" style="--d:0.5s" d="M484 365 H548" marker-end="url(#tip6)"/>
-    <path class="arw" pathLength="1" style="--d:1.1s" d="M924 365 H988" marker-end="url(#tip6)"/>
-    <path class="arw" pathLength="1" style="--d:1.7s" d="M1364 365 H1428" marker-end="url(#tip6)"/>
-    <path class="arw" pathLength="1" style="--d:2.3s" d="M1620 444 V718" marker-end="url(#tip6)"/>
-    <path class="arw" pathLength="1" style="--d:3.0s" d="M1436 805 H1372" marker-end="url(#tip6)"/>
-    <path class="arw" pathLength="1" style="--d:3.6s" d="M996 805 H932" marker-end="url(#tip6)"/>
-    <path class="arw" pathLength="1" style="--d:4.2s" d="M556 805 H492" marker-end="url(#tip6)"/>
-    <path class="ant" pathLength="1" style="--d:0.5s" d="M484 365 H548"/>
-    <path class="ant" pathLength="1" style="--d:1.1s" d="M924 365 H988"/>
-    <path class="ant" pathLength="1" style="--d:1.7s" d="M1364 365 H1428"/>
-    <path class="ant" pathLength="1" style="--d:2.3s" d="M1620 444 V718"/>
-    <path class="ant" pathLength="1" style="--d:3.0s" d="M1436 805 H1372"/>
-    <path class="ant" pathLength="1" style="--d:3.6s" d="M996 805 H932"/>
-    <path class="ant" pathLength="1" style="--d:4.2s" d="M556 805 H492"/>
+    <path class="band" d="M96 214 H1824 V936 H1414 V486 H96 Z" fill="rgba(255, 61, 129, 0.07)" stroke="rgba(255, 61, 129, 0.45)"/>
+    <path class="band" d="M96 664 H1386 V936 H96 Z" fill="rgba(125, 255, 90, 0.06)" stroke="rgba(125, 255, 90, 0.45)"/>
+    <path class="dash" d="M740 454 V506"/>
+    <path class="arw" d="M480 350 H548" marker-end="url(#tip6)"/>
+    <path class="arw" d="M920 350 H988" marker-end="url(#tip6)"/>
+    <path class="arw" d="M1360 350 H1428" marker-end="url(#tip6)"/>
+    <path class="arw" d="M1620 450 V688" marker-end="url(#tip6)"/>
+    <path class="arw" d="M1440 800 H1372" marker-end="url(#tip6)"/>
+    <path class="arw" d="M1000 800 H932" marker-end="url(#tip6)"/>
+    <path class="arw" d="M560 800 H492" marker-end="url(#tip6)"/>
   </svg>
-  <div class="node anim" style="left:120px;top:290px;--c:var(--pink);--d:0.1s"><span class="no">1</span><h3>Prompt</h3><p>หนึ่งประโยคบนจอ host</p></div>
-  <div class="node anim" style="left:560px;top:290px;--c:var(--cyan);--d:0.7s"><span class="no">2</span><h3>Claude Haiku</h3><p>brief เพลง + บอส 3 ร่าง</p></div>
-  <div class="node anim" style="left:1000px;top:290px;--c:var(--pink);--d:1.3s"><span class="no">3</span><h3>ElevenLabs Music</h3><p>เพลงใหม่ 45 วินาที</p></div>
-  <div class="node anim" style="left:1440px;top:290px;--c:var(--yellow);--d:1.9s"><span class="no">4</span><h3>Rust → WASM</h3><p>engine หาจังหวะ วางโน้ต</p></div>
-  <div class="node anim" style="left:1440px;top:730px;--c:var(--lime);--d:2.6s"><span class="no">5</span><h3>mint NFT</h3><p>บน KUB Chain</p></div>
-  <div class="node anim" style="left:1000px;top:730px;--c:var(--cyan);--d:3.2s"><span class="no">6</span><h3>ผู้เล่นจ่าย USDT</h3><p>สแกน QR แล้วเล่น</p></div>
-  <div class="node anim" style="left:560px;top:730px;--c:var(--yellow);--d:3.8s"><span class="no">7</span><h3>server replay</h3><p>ตรวจทุกการกด นับดาเมจ</p></div>
-  <div class="node anim" style="left:120px;top:730px;--c:var(--pink);--d:4.4s"><span class="no">8</span><h3>จอ host</h3><p>HP บอส · TOP DAMAGE</p></div>
-  <div class="fallback anim" style="--d:4.8s">
+  <p class="phase pink" style="left:116px;top:196px">สร้างด่าน</p>
+  <p class="phase lime" style="left:116px;top:646px">เล่น</p>
+  <div class="pipe-note" id="flow-note"></div>
+  <div class="node" style="left:120px;top:250px;--c:var(--pink)"><i class="glow"></i><span class="no">1</span><h3>Prompt</h3><p>หนึ่งประโยคบนจอ host</p><div class="sample lime">“หมอลำ EDM งานวัด บอสสุดท้าย”</div></div>
+  <div class="node" style="left:560px;top:250px;--c:var(--cyan)"><i class="glow"></i><span class="no">2</span><h3>Claude Haiku</h3><p>brief เพลง + บอส 3 ร่าง</p><div class="sample" id="flow-bosses"></div></div>
+  <div class="node" style="left:1000px;top:250px;--c:var(--pink)"><i class="glow"></i><span class="no">3</span><span class="el">ElevenLabs</span><h3>ElevenLabs</h3><p>แต่งเพลง + พากย์เสียงบอส</p><div class="sample"><div class="bars" id="flow-bars"></div><span class="side" id="flow-bpm"></span></div></div>
+  <div class="node" style="left:1440px;top:250px;--c:var(--yellow)"><i class="glow"></i><span class="no">4</span><h3>Rust → WASM</h3><p>engine หาจังหวะ วางโน้ต</p><div class="sample"><div class="lanes" id="flow-lanes"><span></span><span></span><span></span><span></span></div><span class="side" id="flow-notes"></span></div></div>
+  <div class="node" style="left:1440px;top:700px;--c:var(--lime)"><i class="glow"></i><span class="no">5</span><h3>mint NFT</h3><p>บน KUB Chain</p><div class="sample lime" id="flow-level"></div></div>
+  <div class="node" style="left:1000px;top:700px;--c:var(--cyan)"><i class="glow"></i><span class="no">6</span><h3>ผู้เล่นจ่าย USDT</h3><p>สแกน QR แล้วเล่น</p><div class="sample">1 USDT → <b class="pink">70%</b> / <b class="cyan">30%</b></div></div>
+  <div class="node" style="left:560px;top:700px;--c:var(--yellow)"><i class="glow"></i><span class="no">7</span><h3>server replay</h3><p>ตรวจทุกการกด นับดาเมจ</p><div class="sample"><span class="dmg yellow">-100</span><span class="dmg cyan">-70</span><span class="dmg lime">-40</span></div></div>
+  <div class="node" style="left:120px;top:700px;--c:var(--pink)"><i class="glow"></i><span class="no">8</span><span class="el">ElevenLabs</span><h3>จอ host + มือถือ</h3><p>HP บอส · TOP DAMAGE</p><p>เสียงบอส · เสียงพากย์ · SFX</p><div class="sample"><div class="hp"><i id="flow-hp"></i></div></div></div>
+  <div class="fallback">
     <p class="t">ทางสำรอง: ตัวไหนไม่ตอบ ติดโควตา หรือตอบผิดรูป ส่งต่อตัวถัดไปทันที</p>
     <div class="chain"><span>Claude</span><b>→</b><span>Gemini</span><b>→</b><span>ชุดในตัว</span><b class="dim">ด่านยังมา</b></div>
   </div>
   <aside class="notes">
-    <p>เบื้องหลังมีแปดขั้น</p>
-    <p>Claude Haiku เขียน brief เพลงกับบอสสามร่างในคำขอเดียว</p>
-    <p>ElevenLabs แต่งเพลงใหม่ 45 วินาที</p>
-    <p>engine ที่เขียนด้วย Rust รันใน WebAssembly หาจังหวะแล้ววางโน้ต</p>
+    <p>ดูโน้ตตัวนี้วิ่งครับ เริ่มจาก prompt หนึ่งประโยค</p>
+    <p>Claude Haiku เขียน brief เพลง กับบอสสามร่างพร้อมชื่อ</p>
+    <p>ElevenLabs แต่งเพลงและพากย์เสียงบอส</p>
+    <p>engine Rust ใน WebAssembly หาจังหวะแล้ววางโน้ต</p>
     <p>ด่านถูก mint เป็น NFT บน KUB Chain</p>
-    <p>ผู้เล่นจ่าย USDT แล้ว server replay ทุกการกดก่อนนับดาเมจ</p>
-    <p>ถ้า Claude ไม่ตอบ มี Gemini กับชุดในตัวรับต่อ ด่านยังมาเสมอ</p>
+    <p>ผู้เล่นจ่าย 1 USDT แบ่ง 70 ต่อ 30</p>
+    <p>server replay ทุกการกด แล้วนับดาเมจ</p>
+    <p>HP บอสบนจอใหญ่ลด พร้อมเสียงบอส เสียงพากย์ และเสียงเอฟเฟกต์จาก ElevenLabs</p>
+    <p>ถ้า Claude ไม่ตอบ มี Gemini กับชุดในตัวรับต่อ</p>
   </aside>
 </section>
 
@@ -822,6 +833,7 @@ html.print .chip { display: none; }
   if (params.has('still')) root.classList.add('still')
   if (params.has('print')) root.classList.add('print')
   const PRINT = params.has('print')
+  const FLOW_STILL = params.get('flow') === null ? 'all' : (isNaN(Number(params.get('flow'))) ? params.get('flow') : Number(params.get('flow')))
   const IDEA_STILL = params.get('idea') === null ? 'done' : (isNaN(Number(params.get('idea'))) ? params.get('idea') : Number(params.get('idea')))
   if (!PRINT && !params.has('still')) root.classList.add('live')
 
@@ -952,6 +964,103 @@ html.print .chip { display: none; }
     return { start, stop, still, at, phase, total, runs: runs.length, running: () => raf !== 0, slide }
   })()
 
+  // ---- slide 6: a note runs the pipe from box 1 to box 8; each box it reaches lights up and shows
+  // a piece of the teaser's run (slide 3's first): its prompt, its boss's three forms, its song at
+  // 128 BPM, its 189 notes, its level #1. Every frame is a function of the time, like slide 3.
+  const FLOW_RUN = {"bosses": ["ลำซิ่งเอ็ดเอ็ม", "ลำซิ่งพลังโกรธ", "ลำซิ่งสุดท้าย"], "notes": 189, "levelId": 1}
+  const flow = (() => {
+    const $ = (id) => document.getElementById(id)
+    const slide = document.querySelector('.s-flow')
+    const boxes = [...slide.querySelectorAll('.node')]
+    const glows = boxes.map((box) => box.querySelector('.glow'))
+    const samples = boxes.map((box) => box.querySelector('.sample'))
+    const note = $('flow-note')
+    const run = IDEA_RUNS[0]
+    $('flow-bosses').textContent = FLOW_RUN.bosses.join(' · ')
+    $('flow-bpm').textContent = `${run.bpm} BPM`
+    $('flow-notes').textContent = `${FLOW_RUN.notes} โน้ต`
+    $('flow-level').textContent = `LevelNFT #${FLOW_RUN.levelId}`
+    const bars = Array.from({ length: 14 }, () => $('flow-bars').appendChild(document.createElement('i')))
+    const LANE = ['#ff3d81', '#35e0ff', '#ffd23f', '#7dff5a']
+    const PATTERN = [0, 2, 1, 3, 0, 3, 1, 2]
+    const minis = PATTERN.map((lane) => { const b = document.createElement('b'); b.style.left = `${lane * 29}px`; b.style.background = LANE[lane]; $('flow-lanes').appendChild(b); return b })
+    const hp = $('flow-hp')
+    const lo = Math.min(...run.loud.slice(1))
+    const hi = Math.max(...run.loud)
+    const level = run.loud.map((v) => 0.2 + 0.8 * Math.max(0, (v - lo) / (hi - lo || 1)))
+    // where the note enters and leaves each box (slide pixels): along the arrows
+    const IN = [[120, 350], [560, 350], [1000, 350], [1440, 350], [1620, 700], [1360, 800], [920, 800], [480, 800]]
+    const OUT = [[480, 350], [920, 350], [1360, 350], [1620, 450], [1440, 800], [1000, 800], [560, 800]]
+    const T = { first: 0.15, park: 0.7, through: 0.1, hop: 0.4, drop: 0.55, show: 1.0, loop: 10.0 }
+    const arrive = [T.first]
+    for (let k = 0; k < 7; k++) arrive.push(arrive[k] + T.park + T.through + (k === 3 ? T.drop : T.hop))
+    const clamp = (x) => Math.max(0, Math.min(1, x))
+    const ease = (x) => 1 - (1 - x) * (1 - x)
+    // how much a box is "on": up in 0.15 s from its note's arrival, down over the last 0.25 s of its second
+    const lit = (k, t) => { const d = t - arrive[k]; return d < 0 || d > T.show ? 0 : Math.min(clamp(d / 0.15), clamp((T.show - d) / 0.25)) }
+
+    function placeNote(t) {
+      let x = IN[0][0]
+      let y = IN[0][1]
+      let shown = clamp(t / T.first)
+      let lane = 0
+      for (let k = 0; k < 8; k++) {
+        const d = t - arrive[k]
+        if (d < 0) break
+        lane = k
+        if (k === 7 || d < T.park) { x = IN[k][0]; y = IN[k][1]; shown = 1; break }
+        if (d < T.park + T.through) { shown = 0; break }
+        const p = (d - T.park - T.through) / (k === 3 ? T.drop : T.hop)
+        if (p <= 1) { const e = k === 3 ? p : ease(p); x = OUT[k][0] + (IN[k + 1][0] - OUT[k][0]) * e; y = OUT[k][1] + (IN[k + 1][1] - OUT[k][1]) * e; shown = 1; lane = k + 1; break }
+      }
+      const end = clamp((t - (T.loop - 0.3)) / 0.3)
+      note.style.background = LANE[lane % 4]
+      note.style.opacity = String(shown * (1 - end))
+      note.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
+    }
+    function samplesAt(t, all) {
+      boxes.forEach((box, k) => {
+        const on = all ? 0 : lit(k, t)
+        glows[k].style.opacity = String(on)
+        samples[k].style.opacity = String(all ? 1 : on)
+      })
+      // 3: the song's real loudness, one step a beat, bouncing at its BPM
+      const d3 = all ? 0.5 : t - arrive[2]
+      const beats = Math.max(0, d3) * run.bpm / 60
+      const pulse = Math.exp(-4 * (beats % 1))
+      bars.forEach((bar, i) => { bar.style.height = `${Math.round(level[(Math.floor(beats) + i * 3) % level.length] * (0.68 + 0.32 * pulse) * 100)}%` })
+      // 4: notes falling down four lanes, one every half beat
+      const d4 = all ? 0.55 : t - arrive[3]
+      minis.forEach((b, i) => { const y = ((d4 - i * 30 / run.bpm) / 0.5) * 44 - 8; b.style.transform = `translateY(${Math.round(y)}px)`; b.style.opacity = y > -8 && y < 40 ? '1' : '0' })
+      // 7: the three damage numbers land one after another
+      const d7 = all ? 1 : t - arrive[6]
+      samples[6].querySelectorAll('.dmg').forEach((n, i) => { const p = clamp((d7 - i * 0.15) / 0.15); n.style.opacity = String(p); n.style.transform = `translateY(${p === 0 ? 0 : Math.round((1 - p) * -10)}px)` })
+      // 8: one chunk off the boss's HP
+      const d8 = all ? 1 : t - arrive[7]
+      hp.style.transform = `scaleX(${(0.62 - 0.14 * ease(clamp((d8 - 0.3) / 0.25))).toFixed(3)})`
+    }
+    function at(seconds) {
+      const t = ((seconds % T.loop) + T.loop) % T.loop
+      placeNote(t)
+      samplesAt(t, false)
+    }
+    // the print and still picture: every box's piece showing, no note, nothing lit
+    function all() { note.style.opacity = '0'; samplesAt(0, true) }
+    let raf = 0
+    let t0 = 0
+    function frame(now) { at((now - t0) / 1000); raf = requestAnimationFrame(frame) }
+    function start() { stop(); t0 = performance.now(); at(0); raf = requestAnimationFrame(frame) }
+    function stop() { if (raf) cancelAnimationFrame(raf); raf = 0 }
+    function still(moment) {
+      stop()
+      const m = /^at([1-8])$/.exec(String(moment))
+      if (typeof moment === 'number') at(moment)
+      else if (m) at(arrive[Number(m[1]) - 1] + 0.45)
+      else all()
+    }
+    return { start, stop, still, at, loop: T.loop, arrive, running: () => raf !== 0, slide }
+  })()
+
   // ---- 1920x1080, scaled to the window with its shape kept
   function fit() {
     if (PRINT) return
@@ -992,6 +1101,9 @@ html.print .chip { display: none; }
     if (shown === idea.slide && !root.classList.contains('still')) idea.start()
     else if (shown === idea.slide) idea.still(IDEA_STILL)
     else if (idea.running()) idea.still('done')
+    if (shown === flow.slide && !root.classList.contains('still')) flow.start()
+    else if (shown === flow.slide) flow.still(FLOW_STILL)
+    else if (flow.running()) flow.still('all')
     const video = videoOf(shown)
     if (video && !root.classList.contains('still')) {
       video.muted = shown === hidden ? state.mutedDemo : state.mutedTeaser
@@ -1218,8 +1330,9 @@ html.print .chip { display: none; }
   addEventListener('hashchange', () => { fromHash(); render() })
   fromHash()
   idea.still(IDEA_STILL)
+  flow.still(FLOW_STILL)
   render()
-  window.__deck = { go, total, state, idea }
+  window.__deck = { go, total, state, idea, flow }
 })()
 </script>
 </body>
