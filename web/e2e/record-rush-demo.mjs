@@ -230,18 +230,27 @@ async function screencast(page, name, size) {
 
 /**
  * Plays like a good player: each note pressed through the game's own press handler when the
- * song reaches it, at the note's time with a person's spread (about ±15 ms), and every 15th
- * note let go by, to show what a miss looks like. Not AUTO PLAY: the run is an input log the
- * server replays and scores like any other, so it counts and goes on chain. The press hook is
- * the one the e2e use, so a busy browser does not make the bot late.
+ * song reaches it, at the note's time with a person's spread (about ±15 ms). Three notes are
+ * let go by: one early, to show what a miss looks like, and two that end runs long enough for
+ * the combo lights (20 in a row) and FEVER! (50 in a row), once in each half of the song.
+ * Not AUTO PLAY: the run is an input log the server replays and scores like any other, so it
+ * counts and goes on chain. The press hook is the one the e2e use, so a busy browser does not
+ * make the bot late. Returns the number of presses and the song times at which FEVER! starts.
  */
 function startBot(page) {
   return page.evaluate(() => {
     let seed = 99
     const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed / 0x7fffffff)
-    const plan = window
-      .__beatmintNotes()
-      .filter((_, index) => index % 15 !== 14)
+    const notes = window.__beatmintNotes()
+    const misses = new Set([9, Math.round(notes.length * 0.51), Math.round(notes.length * 0.86)])
+    const fever = []
+    let streak = 0
+    const plan = notes
+      .filter((note, index) => {
+        if (misses.has(index)) return (streak = 0), false
+        if (++streak === 50) fever.push(note.tMs)
+        return true
+      })
       .map((note) => ({ tMs: note.tMs + Math.round((random() + random() + random() - 1.5) * 16), lane: note.lane }))
       .sort((a, b) => a.tMs - b.tMs)
     let next = 0
@@ -254,7 +263,7 @@ function startBot(page) {
         window.__beatmintPress(press.lane, press.tMs)
       }
     }, 4)
-    return plan.length
+    return { presses: plan.length, fever }
   })
 }
 
@@ -344,9 +353,9 @@ try {
   await phone.waitForFunction(() => typeof window.__beatmintSongNow === 'function' && typeof window.__beatmintNotes === 'function', null, { timeout: 60_000 })
   mark('phone-countdown')
   await phone.waitForFunction(() => window.__beatmintSongNow() > -2500, null, { timeout: 30_000 })
-  const presses = await startBot(phone)
+  const { presses, fever } = await startBot(phone)
   const songAt = await phone.evaluate(() => Date.now() - window.__beatmintSongNow())
-  mark('phone-song', { songAt, presses })
+  mark('phone-song', { songAt, presses, fever })
 
   // Two more guests finish while the phone plays: the room fights together.
   const songMs = beatmap.notes.at(-1).tMs

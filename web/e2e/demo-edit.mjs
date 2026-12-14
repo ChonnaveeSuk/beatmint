@@ -27,7 +27,8 @@ const RATE = 48_000
 const W = 1920
 const H = 1080
 /** The phone's frame in the corner (its 540x1168 frames shrunk to this), with a border; larger
- * while its result screen shows the score going up. */
+ * while it plays (so the hit effects, FEVER! and Minty can be seen) and while its result
+ * screen shows the score going up. */
 const INSET = { width: 270, height: 584, border: 5, margin: 24 }
 const BIG_INSET = { width: 400, height: 865, border: 6, margin: 24 }
 
@@ -276,8 +277,8 @@ const SCENES = [
   scene('forge', mark('forge') + 1 * SEC, mark('ready') + 0.5 * SEC, { caption: 'forge', zoom: [1.03, 1] }),
   scene('boss', mark('ready') + 0.5 * SEC, mark('ready') + 5.5 * SEC, { caption: 'boss', zoom: [1, 1.05] }),
   scene('join', mark('phone-join') - 0.5 * SEC, play[0], { caption: 'join', phone: true }),
-  scene('play', play[0], mid, { caption: 'play', phone: true, joined: true }),
-  scene('room', mid, play[1], { caption: 'room', phone: true, joined: true }),
+  scene('play', play[0], mid, { caption: 'play', phone: true, big: true, joined: true }),
+  scene('room', mid, play[1], { caption: 'room', phone: true, big: true, joined: true }),
   scene('sent', play[1], Math.max(mark('phone-scrolled'), mark('phone-sent')) + 3 * SEC, { caption: 'sent', phone: true, big: true, joined: true }),
   scene('ko', mark('ko-1') - 0.5 * SEC, mark('ko-1') + 4.5 * SEC, { caption: 'ko', zoom: [1, 1.05] }),
   scene('form2', mark('a-minute-later', 0), mark('form-2') + 5 * SEC, { caption: 'form2', card: 1.8, zoom: [1, 1.04] }),
@@ -358,7 +359,10 @@ const pick = (name, start, seconds) => {
   const from = start < 0 ? Math.max(0, clip.length + start) : Math.min(start, Math.max(0, clip.length - seconds))
   return { clip, from, seconds: Math.min(seconds, clip.length - from) }
 }
-const highlights = [pick('typing', -3, 3), pick('forge', -2.5, 2.5), pick('boss', 0.5, 3), pick('play', 6, 4), pick('room', 3, 4), pick('ko', 0, 3), pick('form2', 2, 3.5), pick('done', 0.5, 4), pick('end', 0, 3)].filter(Boolean)
+// In the phone's run, from just before FEVER! comes on (the bot says when), else 6 s in.
+const song = timeline.marks.find((m) => m.name === 'phone-song')
+const feverIn = song?.fever?.length ? (song.songAt + song.fever[0] - play[0]) / SEC - 0.6 : 6
+const highlights = [pick('typing', -3, 3), pick('forge', -2.5, 2.5), pick('boss', 0.5, 3), pick('play', feverIn, 4), pick('room', 3, 4), pick('ko', 0, 3), pick('form2', 2, 3.5), pick('done', 0.5, 4), pick('end', 0, 3)].filter(Boolean)
 const pieces = []
 for (const [i, h] of highlights.entries()) {
   const file = `${WORK}teaser-${i}.mkv`
