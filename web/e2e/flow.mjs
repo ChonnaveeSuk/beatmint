@@ -325,6 +325,27 @@ try {
     const links = await solscan.evaluateAll((all) => all.map((a) => a.href))
     console.log(`      solana devnet: ${links.join(' ')}`)
     check('the mint and the closed round link to their memos on Solana devnet', links.length === 2 && links.every((link) => /^https:\/\/solscan\.io\/tx\/[1-9A-HJ-NP-Za-km-z]{64,90}\?cluster=devnet$/.test(link)))
+    // SOLANA_SHOT=path keeps a picture of the level page with the links on it. The local chain
+    // has no explorer, so there is no KubScan link in it; `<path>-kubscan-layout.png` is the
+    // same page told that it has one (as on KUB testnet), to see both links side by side.
+    // The KubScan links in that second picture lead nowhere: these are local transactions.
+    if (process.env.SOLANA_SHOT) {
+      await page.locator('[data-testid=solana-mirrors]').scrollIntoViewIfNeeded()
+      await page.screenshot({ path: process.env.SOLANA_SHOT })
+      const visitor = await page.context().browser().newContext({ viewport: page.viewportSize() })
+      const layout = await visitor.newPage()
+      await layout.route('**/api/config', async (route) => {
+        const response = await route.fetch()
+        const body = await response.json()
+        body.chain.explorerUrl = 'https://testnet.kubscan.com'
+        await route.fulfill({ response, json: body })
+      })
+      await layout.goto(`${WEB}/#/level/${levelId}`)
+      await layout.locator('[data-testid=solscan-link]').nth(1).waitFor({ timeout: 30_000 })
+      await layout.locator('[data-testid=solana-mirrors]').scrollIntoViewIfNeeded()
+      await layout.screenshot({ path: process.env.SOLANA_SHOT.replace(/\.png$/, '-kubscan-layout.png') })
+      await visitor.close()
+    }
   } else {
     check('without SOLANA_MIRROR nothing of Solana is shown', (await page.locator('[data-testid=solana-mirrors]').count()) === 0)
   }

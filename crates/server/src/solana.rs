@@ -3,7 +3,8 @@
 //!
 //! Off unless `SOLANA_MIRROR=1`. Nothing here is ever waited for by a request: a memo is sent
 //! from a task of its own, tried three times (the first try and two retries), and its outcome
-//! is logged. With Solana slow or down, KUB carries on exactly as without this module.
+//! is logged. A memo that failed all three stays in memory and is tried again every minute,
+//! ten times at most. With Solana slow or down, KUB carries on exactly as without this module.
 //!
 //! The transaction is built by hand (one signer, one Memo instruction), so the server needs
 //! no Solana SDK: an ed25519 signature, base58 and a JSON-RPC call are all there is to it.
@@ -239,11 +240,11 @@ pub fn events_in(logs: &[Value], kub_tx: &str, chain: &ChainConfig) -> Vec<Mirro
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
-    /// Being sent, or waiting for its turn.
+    /// Being sent, waiting for its turn, or kept in memory for a later try.
     Pending,
     /// On Solana: `signature` is the transaction.
     Confirmed,
-    /// Given up after the retries. KUB is not affected.
+    /// Given up after the retries and the later tries. KUB is not affected.
     Failed,
 }
 
@@ -287,6 +288,11 @@ pub struct SolanaMirror {
     pub confirm_timeout: Duration,
     /// The pause before the first retry; the second waits twice as long.
     pub retry_delay: Duration,
+    /// A memo that failed all its tries waits in memory and is tried again, once, after
+    /// every pause of this length,
+    pub requeue_delay: Duration,
+    /// this many times at most. Only then is it given up for good.
+    pub requeues: u32,
 }
 
 /// The first try and two retries.
@@ -314,6 +320,8 @@ impl SolanaMirror {
             request_timeout: Duration::from_secs(8),
             confirm_timeout: Duration::from_secs(30),
             retry_delay: Duration::from_secs(2),
+            requeue_delay: Duration::from_secs(60),
+            requeues: 10,
         }
     }
 
@@ -408,15 +416,30 @@ impl SolanaMirror {
             if event.beatmap_hash.is_none() {
                 event.beatmap_hash = beatmap_hash.await;
             }
-            let outcome = mirror.send_memo(&event.memo()).await;
+            let memo = event.memo();
             let what = format!(
                 "{} of level {} (KUB tx {})",
                 event.event, event.level_id, event.kub_tx
             );
+            let mut outcome = mirror.send_memo(&memo).await;
+            // Still not on Solana: the memo stays here, in memory (shown as pending), and is
+            // tried once more after each pause. The task waits; nothing else does.
+            let mut again = 0;
+            while outcome.is_err() && again < mirror.requeues {
+                again += 1;
+                eprintln!(
+                    "solana mirror: {what} is kept for another try in {} s ({again} of {})",
+                    mirror.requeue_delay.as_secs(),
+                    mirror.requeues
+                );
+                tokio::time::sleep(mirror.requeue_delay).await;
+                outcome = mirror.send_memo_in(&memo, 1).await;
+            }
             match &outcome {
                 Ok(signature) => println!("solana mirror: {what} is on devnet as {signature}"),
                 Err(e) => eprintln!(
-                    "solana mirror: gave up on {what} after {ATTEMPTS} tries: {e}. KUB is not affected"
+                    "solana mirror: gave up on {what} after {} tries: {e}. KUB is not affected",
+                    ATTEMPTS + again
                 ),
             }
             mirror.finish(&event, outcome.ok());
@@ -455,19 +478,24 @@ impl SolanaMirror {
     /// Sends one memo and waits until devnet has confirmed it: up to [`ATTEMPTS`] tries, each
     /// with a fresh blockhash. Returns the transaction's signature.
     pub async fn send_memo(&self, memo: &str) -> Result<String, String> {
+        self.send_memo_in(memo, ATTEMPTS).await
+    }
+
+    /// The same with `attempts` tries. No more than two memos are being sent at any moment.
+    pub async fn send_memo_in(&self, memo: &str, attempts: u32) -> Result<String, String> {
         if memo.len() > MAX_MEMO_BYTES {
             return Err(format!("the memo is {} bytes, too long", memo.len()));
         }
         let _turn = self.sending.acquire().await.map_err(|e| e.to_string())?;
         let mut last = String::new();
-        for attempt in 1..=ATTEMPTS {
+        for attempt in 1..=attempts {
             if attempt > 1 {
                 tokio::time::sleep(self.retry_delay * (attempt - 1)).await;
             }
             match self.try_send(memo).await {
                 Ok(signature) => return Ok(signature),
                 Err(e) => {
-                    eprintln!("solana mirror: try {attempt} of {ATTEMPTS} failed: {e}");
+                    eprintln!("solana mirror: try {attempt} of {attempts} failed: {e}");
                     last = e;
                 }
             }

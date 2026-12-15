@@ -277,6 +277,11 @@ impl Harness {
     /// A server whose KUB is the stand-in, with its level stored and ready to mint.
     /// `solana_rpc`: where the mirror sends, or None for a server without the mirror.
     async fn new(solana_rpc: Option<String>) -> Harness {
+        Harness::build(solana_rpc, 0).await
+    }
+
+    /// The same; a memo that failed its three tries is tried again `requeues` times.
+    async fn build(solana_rpc: Option<String>, requeues: u32) -> Harness {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "solana-{}-{}",
@@ -302,6 +307,8 @@ impl Harness {
             mirror.request_timeout = Duration::from_millis(400);
             mirror.confirm_timeout = Duration::from_millis(400);
             mirror.retry_delay = Duration::from_millis(10);
+            mirror.requeue_delay = Duration::from_millis(30);
+            mirror.requeues = requeues;
             Arc::new(mirror)
         });
         let state = Arc::new(AppState {
@@ -692,4 +699,51 @@ async fn a_transaction_from_a_browsers_wallet_is_mirrored_once_and_only_if_kub_h
     }
     assert_eq!(sol.taken.lock().unwrap().len(), 1);
     assert_eq!(sol.count("sendTransaction"), 1);
+}
+
+#[tokio::test]
+async fn a_memo_that_failed_its_three_tries_is_kept_and_tried_again_until_it_is_through() {
+    let sol = Arc::new(Sol::new());
+    // Devnet refuses five times: the three tries, then two of the later ones.
+    sol.refuse_sends.store(5, Ordering::Relaxed);
+    let h = Harness::build(Some(sol.clone().router().await), 10).await;
+    let minted = h.kub.mined("mint");
+    let (status, body) = h
+        .post("/api/solana/mirror", json!({ "txHash": minted }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // While it waits for a later try it is shown as on its way, not as failed.
+    tokio::time::sleep(Duration::from_millis(45)).await;
+    let (_, waiting) = h.get(&format!("/api/solana/level/{LEVEL_ID}")).await;
+    assert_eq!(waiting["mirrors"][0]["status"], "pending");
+    let done = h.settled().await;
+    assert_eq!(done[0]["status"], "confirmed", "{done:?}");
+    assert_eq!(
+        sol.count("sendTransaction"),
+        6,
+        "five refused, the sixth taken"
+    );
+    let taken = sol.taken.lock().unwrap().clone();
+    assert_eq!(taken.len(), 1, "one memo, however many tries it took");
+    assert_eq!(done[0]["signature"], memo_of(&taken[0], &key()).0);
+}
+
+#[tokio::test]
+async fn the_later_tries_end_too_and_kub_never_noticed() {
+    let sol = Arc::new(Sol::new());
+    sol.refuse_sends.store(u32::MAX, Ordering::Relaxed);
+    let h = Harness::build(Some(sol.clone().router().await), 4).await;
+    // Minting and closing on KUB do not wait for any of it.
+    let started = Instant::now();
+    h.mint_and_close().await;
+    assert!(started.elapsed() < Duration::from_millis(1500));
+    for mirror in h.settled().await {
+        assert_eq!(mirror["status"], "failed");
+        assert!(mirror["signature"].is_null());
+    }
+    // For each of the two memos: three tries, then four later ones, then no more.
+    assert_eq!(sol.count("sendTransaction"), 2 * (3 + 4));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(sol.count("sendTransaction"), 2 * (3 + 4));
+    assert!(sol.taken.lock().unwrap().is_empty());
 }
