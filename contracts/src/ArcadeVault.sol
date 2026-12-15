@@ -55,6 +55,8 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
 
     /// @notice Server key whose signature makes a score valid.
     address public scoreSigner;
+    /// @notice The one address that may pay play fees for others with `playFor`. Zero: nobody.
+    address public relayer;
     uint256 public totalPlays;
 
     mapping(uint256 playId => Play) public plays;
@@ -80,6 +82,7 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
     event PrizeClaimed(uint256 indexed levelId, uint256 indexed round, address indexed winner, uint256 prize);
     event Withdrawn(address indexed account, uint256 amount);
     event ScoreSignerChanged(address indexed previous, address indexed current);
+    event RelayerChanged(address indexed previous, address indexed current);
 
     error ZeroAddress();
     error ZeroFee();
@@ -98,6 +101,7 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
     error NotWinner();
     error PrizeAlreadyClaimed();
     error NothingToWithdraw();
+    error NotRelayer();
 
     constructor(
         IERC20 usdt_,
@@ -122,7 +126,7 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
     /// @notice Pay the fee for one play of `levelId`. Needs a USDT allowance of `playFee`.
     /// @return playId Pass this to the score server and to `submitScore`.
     function payToPlay(uint256 levelId) external nonReentrant returns (uint256 playId) {
-        return _pay(msg.sender, levelId);
+        return _pay(msg.sender, msg.sender, levelId);
     }
 
     /// @notice Pay for one play on behalf of `player`, who signed for it (EIP-712 `Play`).
@@ -134,12 +138,31 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
         nonReentrant
         returns (uint256 playId)
     {
+        _checkPlaySignature(player, levelId, deadline, signature);
+        return _pay(player, player, levelId);
+    }
+
+    /// @notice One play for `player`, paid for by the relayer: the fee comes from the
+    ///         sender, who must be `relayer` and must have given the vault an allowance. The
+    ///         play, its score and any prize belong to `player`, who signed for it (the same
+    ///         EIP-712 `Play` as `payToPlayFor`), so the relayer cannot enter anyone who did
+    ///         not ask. For players who hold neither the token nor the gas coin.
+    function playFor(address player, uint256 levelId, uint256 deadline, bytes calldata signature)
+        external
+        nonReentrant
+        returns (uint256 playId)
+    {
+        if (msg.sender != relayer) revert NotRelayer();
+        _checkPlaySignature(player, levelId, deadline, signature);
+        return _pay(msg.sender, player, levelId);
+    }
+
+    function _checkPlaySignature(address player, uint256 levelId, uint256 deadline, bytes calldata signature) private {
         if (block.timestamp > deadline) revert SignatureExpired();
         uint256 nonce = playNonces[player]++;
         (address recovered, ECDSA.RecoverError err,) =
             ECDSA.tryRecover(hashPlay(player, levelId, nonce, deadline), signature);
         if (err != ECDSA.RecoverError.NoError || recovered != player || player == address(0)) revert BadSignature();
-        return _pay(player, levelId);
     }
 
     /// @notice EIP-712 digest a player signs to let someone else send their `payToPlay`.
@@ -147,14 +170,15 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
         return _hashTypedDataV4(keccak256(abi.encode(PLAY_TYPEHASH, player, levelId, nonce, deadline)));
     }
 
-    function _pay(address player, uint256 levelId) private returns (uint256 playId) {
+    /// @dev `payer` pays the fee; the play belongs to `player`.
+    function _pay(address payer, address player, uint256 levelId) private returns (uint256 playId) {
         address creator = levels.creatorOf(levelId);
         if (creator == address(0)) revert UnknownLevel(levelId);
 
         // Split what actually arrived, so a token that charges a transfer fee cannot
         // leave the vault owing more than it holds.
         uint256 before = usdt.balanceOf(address(this));
-        usdt.safeTransferFrom(player, address(this), playFee);
+        usdt.safeTransferFrom(payer, address(this), playFee);
         uint256 received = usdt.balanceOf(address(this)) - before;
         if (received == 0) revert NothingReceived();
 
@@ -320,6 +344,12 @@ contract ArcadeVault is Ownable, ReentrancyGuard, EIP712 {
         if (signer == address(0)) revert ZeroAddress();
         emit ScoreSignerChanged(scoreSigner, signer);
         scoreSigner = signer;
+    }
+
+    /// @notice Sets who may call `playFor`. Zero switches it off.
+    function setRelayer(address relayer_) external onlyOwner {
+        emit RelayerChanged(relayer, relayer_);
+        relayer = relayer_;
     }
 
     function roundInfo(uint256 levelId, uint256 round) external view returns (Round memory) {

@@ -171,6 +171,7 @@ impl Harness {
             vault: VAULT,
             explorer_url: String::new(),
             tx_type: "auto".into(),
+            sponsored: false,
         };
         let state = Arc::new(AppState {
             config: Config {
@@ -187,6 +188,7 @@ impl Harness {
                 relayer_max_tx_per_minute: 8,
                 relayer_max_tx_per_minute_total: 600,
                 relayer_low_balance_wei: alloy_primitives::U256::ZERO,
+                sponsored_plays_per_guest: 3,
                 public_create: true,
                 public_song_cooldown_secs: 180,
                 public_songs_per_hour: 20,

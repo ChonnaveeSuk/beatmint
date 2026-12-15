@@ -11,6 +11,8 @@ import {ArcadeVault} from "../src/ArcadeVault.sol";
 ///         ARCADE_VAULT_ADDRESS that is already set is reused instead of deployed again.
 ///         The vault's owner is the deployer; its score signer is the address of
 ///         SCORE_SIGNER_PRIVATE_KEY (the key the server signs scores with).
+///         With VAULT_RELAYER set, a newly deployed vault lets that address pay play fees
+///         for guests (`playFor`).
 contract Deploy is Script {
     function run() external {
         uint256 deployerKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
@@ -22,6 +24,7 @@ contract Deploy is Script {
         // (short on purpose, for the demo). Both are fixed at deploy time.
         uint256 playFee = vm.envOr("PLAY_FEE", uint256(1e6));
         uint256 minRoundDuration = vm.envOr("MIN_ROUND_DURATION", uint256(60));
+        address relayer = vm.envOr("VAULT_RELAYER", address(0));
 
         vm.startBroadcast(deployerKey);
         if (usdt == address(0)) usdt = address(new MockUSDT());
@@ -32,6 +35,7 @@ contract Deploy is Script {
                     IERC20(usdt), LevelNFT(levels), scoreSigner, playFee, minRoundDuration, vm.addr(deployerKey)
                 )
             );
+            if (relayer != address(0)) ArcadeVault(vault).setRelayer(relayer);
         }
         vm.stopBroadcast();
 
@@ -39,5 +43,6 @@ contract Deploy is Script {
         console.log("LEVEL_NFT_ADDRESS=%s", levels);
         console.log("ARCADE_VAULT_ADDRESS=%s", vault);
         console.log("score signer: %s", scoreSigner);
+        console.log("vault relayer (set when a new vault is deployed): %s", relayer);
     }
 }

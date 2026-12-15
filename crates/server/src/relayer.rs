@@ -20,6 +20,9 @@ sol! {
     function faucetTo(address to) external;
     function permit(address owner, address spender, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s) external;
     function payToPlayFor(address player, uint256 levelId, uint256 deadline, bytes signature) external returns (uint256);
+    function playFor(address player, uint256 levelId, uint256 deadline, bytes signature) external returns (uint256);
+    function relayer() external view returns (address);
+    function playNonces(address player) external view returns (uint256);
     function submitScoreFor(uint256 playId, uint256 score, uint256 deadline, bytes signature) external;
     function claimPrizeFor(uint256 levelId, uint256 round) external;
     function mint(string uri, bytes32 beatmapHash) external returns (uint256 levelId);
@@ -34,6 +37,7 @@ sol! {
     event Played(uint256 indexed playId, uint256 indexed levelId, address indexed player, uint256 round, uint256 creatorShare, uint256 poolShare);
 
     error BadSignature();
+    error NotRelayer();
     error SignatureExpired();
     error UnknownLevel(uint256 levelId);
     error UnknownPlay(uint256 playId);
@@ -67,6 +71,14 @@ pub enum RelayCall {
         s: B256,
     },
     PayToPlayFor {
+        player: Address,
+        level_id: u64,
+        deadline: u64,
+        signature: Bytes,
+    },
+    /// The same play, but the fee comes from the relayer's own USDT (mainnet: the guest
+    /// holds no token). The vault lets only its appointed relayer send this.
+    PlayFor {
         player: Address,
         level_id: u64,
         deadline: u64,
@@ -108,7 +120,7 @@ impl RelayCall {
             // A mint stores the token URI: its cost grows with the address's length.
             RelayCall::MintLevel { .. } => 120_000,
             // The first play of a round or for a creator writes fresh storage slots.
-            RelayCall::PayToPlayFor { .. } => 80_000,
+            RelayCall::PayToPlayFor { .. } | RelayCall::PlayFor { .. } => 80_000,
             _ => 20_000,
         };
         (estimate.saturating_mul(13) / 10).saturating_add(extra)
@@ -156,6 +168,21 @@ impl RelayCall {
             } => (
                 config.vault,
                 payToPlayForCall {
+                    player: *player,
+                    levelId: U256::from(*level_id),
+                    deadline: U256::from(*deadline),
+                    signature: signature.clone(),
+                }
+                .abi_encode(),
+            ),
+            RelayCall::PlayFor {
+                player,
+                level_id,
+                deadline,
+                signature,
+            } => (
+                config.vault,
+                playForCall {
                     player: *player,
                     levelId: U256::from(*level_id),
                     deadline: U256::from(*deadline),
@@ -328,6 +355,25 @@ pub struct GuestState {
     pub faucet_ready: bool,
 }
 
+/// The relayer's own USDT when it pays the play fees (mainnet).
+pub struct SponsorState {
+    pub balance: U256,
+    /// What the vault may still take from the relayer.
+    pub allowance: U256,
+    pub fee: U256,
+    /// The address the vault accepts `playFor` from.
+    pub vault_relayer: Address,
+}
+
+/// The host screen warns when the relayer's USDT drops below this: 0.01 USDT (6 decimals),
+/// ten plays at the mainnet fee of 0.001.
+pub const LOW_USDT: u64 = 10_000;
+
+/// Gas one sponsored play costs the relayer, for the host screen's "plays left": playFor
+/// (129,000; 218,000 for the first of a round) plus submitScoreFor (about 127,000), as
+/// measured on the chain-96 rehearsal, rounded up.
+pub const GAS_PER_PLAY: u64 = 300_000;
+
 pub struct Relayer {
     key: PrivateKeySigner,
     http: reqwest::Client,
@@ -348,7 +394,11 @@ fn quantity(value: &Value) -> Result<U256, String> {
 
 /// Turns a failed simulation into something a person can read.
 pub fn explain_revert(error: &str) -> String {
-    let known: [(&[u8; 4], &str); 17] = [
+    let known: [(&[u8; 4], &str); 18] = [
+        (
+            &NotRelayer::SELECTOR,
+            "the vault does not accept this server's relayer: its owner must call setRelayer",
+        ),
         (
             &BadSignature::SELECTOR,
             "the signature is not valid for this request",
@@ -506,6 +556,52 @@ impl Relayer {
         })
     }
 
+    /// The relayer's USDT balance, what the vault may take of it, and whom the vault accepts.
+    pub async fn sponsor(&self) -> Result<SponsorState, String> {
+        let (usdt, vault, me) = (self.config.usdt, self.config.vault, self.address());
+        let (balance, allowance, fee, appointed) = tokio::try_join!(
+            self.view(usdt, balanceOfCall { account: me }.abi_encode()),
+            self.view(
+                usdt,
+                allowanceCall {
+                    owner: me,
+                    spender: vault
+                }
+                .abi_encode()
+            ),
+            self.view(vault, playFeeCall {}.abi_encode()),
+            self.view(vault, relayerCall {}.abi_encode()),
+        )?;
+        let word = |bytes: Vec<u8>| {
+            U256::try_from_be_slice(&bytes).ok_or("contract returned a bad number")
+        };
+        Ok(SponsorState {
+            balance: word(balance)?,
+            allowance: word(allowance)?,
+            fee: word(fee)?,
+            vault_relayer: Address::from_word(B256::from(word(appointed)?)),
+        })
+    }
+
+    /// Plays this player has paid for or been given so far: the vault counts one per
+    /// `payToPlayFor`/`playFor`, so the number survives a restart of this server.
+    pub async fn plays_of(&self, player: Address) -> Result<U256, String> {
+        let raw = self
+            .view(self.config.vault, playNoncesCall { player }.abi_encode())
+            .await?;
+        U256::try_from_be_slice(&raw).ok_or_else(|| "contract returned a bad number".to_string())
+    }
+
+    /// The chain's current gas price (wei).
+    pub async fn gas_price(&self) -> Result<U256, String> {
+        quantity(&self.rpc("eth_gasPrice", json!([])).await?)
+    }
+
+    /// True when the relayer pays the play fees itself.
+    pub fn sponsored(&self) -> bool {
+        self.config.sponsored
+    }
+
     /// Books room for `count` transactions for `player`, or says how long to wait.
     pub fn reserve(&self, player: Address, count: usize) -> Result<(), RelayError> {
         self.limiter
@@ -652,7 +748,30 @@ mod tests {
             vault: VAULT,
             explorer_url: String::new(),
             tx_type: "legacy".into(),
+            sponsored: false,
         }
+    }
+
+    #[test]
+    fn a_sponsored_play_goes_to_the_vault_as_play_for() {
+        let call = RelayCall::PlayFor {
+            player: GUEST,
+            level_id: 3,
+            deadline: 9,
+            signature: Bytes::from(vec![7; 65]),
+        };
+        let (to, data) = call.encode(&config());
+        assert_eq!(to, VAULT);
+        assert_eq!(data[..4], playForCall::SELECTOR);
+        let decoded = playForCall::abi_decode(&data).unwrap();
+        assert_eq!(decoded.player, GUEST);
+        assert_eq!(decoded.levelId, U256::from(3));
+        assert_eq!(call.gas_limit(120_000), 120_000 * 13 / 10 + 80_000);
+        let refused = format!(
+            "execution reverted: 0x{}",
+            alloy_primitives::hex::encode(NotRelayer::SELECTOR)
+        );
+        assert!(explain_revert(&refused).contains("setRelayer"));
     }
 
     fn every_call() -> Vec<RelayCall> {

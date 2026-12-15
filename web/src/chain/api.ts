@@ -1,6 +1,7 @@
 import type { BossData } from '../boss'
 import type { Beatmap, Summary } from '../engine'
 import { waitText } from '../songs'
+import { setChainForMessages } from './format'
 
 /** What `/api/config` reports about the deployment. */
 export interface ChainInfo {
@@ -17,6 +18,10 @@ export interface ChainInfo {
   publicBaseUrl: string | null
   /** `auto`: EIP-1559 where the chain has a base fee. `legacy`: always the old format (set TX_TYPE=legacy on the server). */
   txType: 'auto' | 'legacy'
+  /** True on KUB Mainnet: the server pays each guest's play fee with its own USDT (real USDT, no faucet). */
+  sponsoredPlay: boolean
+  /** How many plays the server pays for one guest wallet (mainnet). */
+  sponsoredPlaysPerGuest: number
   /** Set when the server refuses to mint: `temporary_public_url` means its address will not last. */
   mintBlocked: string | null
   /** The wallet the server mints with for the host screen; null when it has no key for that. */
@@ -33,7 +38,8 @@ export async function loadChainInfo(): Promise<ChainInfo | null> {
     const body = (await response.json()) as { chain?: ChainInfo | null; publicBaseUrl?: string; mintBlocked?: string | null; host?: boolean }
     if (!body.chain) return null
     // The server may hand out a path (`/rpc`) that this web server proxies to the chain.
-    return { ...body.chain, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null, mintBlocked: body.mintBlocked ?? null, hostMinter: body.chain.hostMinter ?? null, hostOpen: body.host === true }
+    setChainForMessages(body.chain.chainId)
+    return { ...body.chain, sponsoredPlay: body.chain.sponsoredPlay === true, sponsoredPlaysPerGuest: body.chain.sponsoredPlaysPerGuest ?? 3, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null, mintBlocked: body.mintBlocked ?? null, hostMinter: body.chain.hostMinter ?? null, hostOpen: body.host === true }
   } catch {
     return null
   }

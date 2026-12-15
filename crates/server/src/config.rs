@@ -17,6 +17,9 @@ pub struct ChainConfig {
     pub explorer_url: String,
     /// Transaction format the web app should use: "auto" or "legacy".
     pub tx_type: String,
+    /// True on KUB Mainnet: the token is real USDT without a faucet or `permit`, so the
+    /// relayer pays each guest's play fee itself (`playFor`) instead of funding the guest.
+    pub sponsored: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -67,7 +70,11 @@ pub struct Config {
     /// Relayed transactions all guests together may cause per minute.
     pub relayer_max_tx_per_minute_total: usize,
     /// The host screen warns when the relayer's gas coin balance drops below this (wei).
+    /// RELAYER_LOW_BALANCE; default 0.5, on mainnet 0.15.
     pub relayer_low_balance_wei: U256,
+    /// SPONSORED_PLAYS_PER_GUEST: on mainnet, plays the relayer pays for one guest wallet
+    /// before it refuses. Default 3.
+    pub sponsored_plays_per_guest: u64,
     /// None until the contracts are deployed and their addresses are set.
     pub chain: Option<ChainConfig>,
 }
@@ -265,6 +272,7 @@ impl Config {
                     .or_else(|| var(network.rpc_variable()))
                     .unwrap_or_else(|| network.default_rpc_url().into());
                 Some(ChainConfig {
+                    sponsored: network == Network::Mainnet && !custom_chain,
                     public_rpc_url: var("PUBLIC_RPC_URL").unwrap_or_else(|| rpc_url.clone()),
                     rpc_url,
                     chain_id,
@@ -344,11 +352,18 @@ impl Config {
             relayer_max_tx_per_minute_total: number("RELAYER_MAX_TX_PER_MINUTE_TOTAL", 600)?
                 as usize,
             relayer_low_balance_wei: alloy_primitives::utils::parse_ether(
-                &var("RELAYER_LOW_BALANCE").unwrap_or_else(|| "0.5".into()),
+                &var("RELAYER_LOW_BALANCE").unwrap_or_else(|| {
+                    // Real KUB is scarce: on mainnet the warning comes later.
+                    match chain.as_ref().is_some_and(|chain| chain.sponsored) {
+                        true => "0.15".into(),
+                        false => "0.5".into(),
+                    }
+                }),
             )
             .map_err(|_| {
                 "RELAYER_LOW_BALANCE must be an amount of the gas coin, such as 0.5".to_string()
             })?,
+            sponsored_plays_per_guest: number("SPONSORED_PLAYS_PER_GUEST", 3)?,
             chain,
         })
     }

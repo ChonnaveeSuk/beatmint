@@ -785,6 +785,17 @@ deploy-dry:
 deploy-mainnet:
     deploy/deploy-mainnet.sh send
 
+# KUB Mainnet, once after deploying: the relayer lets the vault take the play fees it pays for
+# guests from its USDT. Shows the relayer's USDT and the allowance, then asks for MAINNET.
+mainnet-approve:
+    @cd web && node scripts/mainnet-approve.mjs
+
+# KUB Mainnet: the relayer swaps KUB for USDT on KUBLERX to pay the guests' play fees with.
+# Shows a real quote and the balances, then asks for MAINNET. MAINNET_SWAP_KUB=0.3 by default;
+# the swap is undone if it would give more than 3% less than the quote.
+mainnet-swap:
+    @cd web && node scripts/mainnet-swap.mjs
+
 # The same without sending anything: the simulation and its gas estimate only.
 deploy-mainnet-dry:
     deploy/deploy-mainnet.sh dry

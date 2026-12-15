@@ -10,7 +10,10 @@
 # Settings (all optional):
 #   MAINNET_USDT_ADDRESS     a token that already exists on mainnet, used as the game's USDT.
 #                            Empty: a new MockUSDT is deployed with the other two contracts.
-#   MAINNET_PLAY_FEE         price of one play in the token's base units (default 1000000).
+#   MAINNET_PLAY_FEE         price of one play in the token's base units (default 1000 =
+#                            0.001 of a 6-decimal token).
+# The relayer (RELAYER_PRIVATE_KEY) is set in the vault as the one address that may pay play
+# fees for guests (playFor). After deploying, it approves the vault once: just mainnet-approve
 #   KUB_MAINNET_RPC_URL      default https://rpc.bitkubchain.io
 #   KUBSCAN_MAINNET_API_URL  default https://www.kubscan.com/api (docs.kubchain.com)
 #   MAINNET_VERIFY=0         do not verify on KubScan
@@ -25,9 +28,9 @@ out="${MAINNET_DEPLOYMENTS_FILE:-deployments/mainnet.json}"
 verifier_url="${KUBSCAN_MAINNET_API_URL:-https://www.kubscan.com/api}"
 broadcast="${FOUNDRY_BROADCAST:-broadcast}"
 token="${MAINNET_USDT_ADDRESS:-}"
-fee="${MAINNET_PLAY_FEE:-1000000}"
+fee="${MAINNET_PLAY_FEE:-1000}"
 
-for name in DEPLOYER_PRIVATE_KEY SCORE_SIGNER_PRIVATE_KEY; do
+for name in DEPLOYER_PRIVATE_KEY SCORE_SIGNER_PRIVATE_KEY RELAYER_PRIVATE_KEY; do
     [ -n "${!name:-}" ] || { echo "$name is not set in .env"; exit 1; }
 done
 chain="$(cast chain-id --rpc-url "$rpc")"
@@ -38,6 +41,8 @@ chain="$(cast chain-id --rpc-url "$rpc")"
 # The deployer's address is worked out from the key inside node; the key is not passed on a command line.
 deployer="$(cd web && node --input-type=module -e "import { addressOf } from './scripts/balances.mjs'; console.log(addressOf(process.env.DEPLOYER_PRIVATE_KEY).address ?? '')")"
 [ -n "$deployer" ] || { echo "DEPLOYER_PRIVATE_KEY is not a valid private key"; exit 1; }
+relayer="$(cd web && node --input-type=module -e "import { addressOf } from './scripts/balances.mjs'; console.log(addressOf(process.env.RELAYER_PRIVATE_KEY).address ?? '')")"
+[ -n "$relayer" ] || { echo "RELAYER_PRIVATE_KEY is not a valid private key"; exit 1; }
 balance="$(cast balance "$deployer" --rpc-url "$rpc")"
 price="$(cast gas-price --rpc-url "$rpc")"
 
@@ -53,16 +58,17 @@ else
     echo "token      a new MockUSDT is deployed (free test token with a faucet, not real USDT)"
     echo "contracts  MockUSDT, LevelNFT, ArcadeVault"
 fi
+echo "relayer    $relayer · pays the play fee for guests (set in the vault with setRelayer)"
 echo "play fee   $fee base units = $(python3 -c "print(f'{$fee / 10**$decimals:.6f}'.rstrip('0').rstrip('.'))") token a play (fixed once deployed)"
 echo
 
 # Only the mainnet settings reach the deploy script: the testnet addresses from .env are removed.
-settings=(env -u MOCK_USDT_ADDRESS -u LEVEL_NFT_ADDRESS -u ARCADE_VAULT_ADDRESS PLAY_FEE="$fee")
+settings=(env -u MOCK_USDT_ADDRESS -u LEVEL_NFT_ADDRESS -u ARCADE_VAULT_ADDRESS PLAY_FEE="$fee" VAULT_RELAYER="$relayer")
 [ -z "$token" ] || settings+=(MOCK_USDT_ADDRESS="$token")
 
 echo "simulation (nothing is sent):"
 (cd contracts && "${settings[@]}" forge script script/Deploy.s.sol --rpc-url "$rpc" --legacy) \
-    | grep -E "Estimated|ADDRESS=|score signer" | sed 's/^/  /' || true
+    | grep -E "Estimated|ADDRESS=|score signer|vault relayer" | sed 's/^/  /' || true
 if [ "$mode" = dry ]; then
     echo
     echo "Nothing was sent. To deploy for real: just deploy-mainnet"
@@ -86,17 +92,17 @@ after="$(stat -c %Y "$record" 2>/dev/null || echo 0)"
 [ "$status" = 0 ] || echo "forge ended with an error after sending (often verification); continuing with what is on chain"
 
 mkdir -p "$(dirname "$out")"
-python3 - "$record" "$out" "$token" "$fee" "$deployer" <<'PY'
+python3 - "$record" "$out" "$token" "$fee" "$deployer" "$relayer" <<'PY'
 import datetime, json, os, subprocess, sys
-record, out, token, fee, deployer = sys.argv[1:]
+record, out, token, fee, deployer, relayer = sys.argv[1:]
 run = json.load(open(record))
 checksum = lambda address: subprocess.check_output(["cast", "to-check-sum-address", address], text=True).strip()
 found = {}
 for tx, receipt in zip(run["transactions"], run["receipts"]):
+    if receipt["status"] not in ("0x1", 1, "1"):
+        sys.exit(f"transaction {tx['hash']} ({tx.get('contractName')} {tx.get('function') or 'create'}) failed; {out} was not written")
     if tx.get("transactionType") != "CREATE":
         continue
-    if receipt["status"] not in ("0x1", 1, "1"):
-        sys.exit(f"the transaction that creates {tx['contractName']} failed; {out} was not written")
     found[tx["contractName"]] = {"address": checksum(tx["contractAddress"]), "tx": tx["hash"], "gasUsed": int(receipt["gasUsed"], 16)}
 expected = ["ArcadeVault", "LevelNFT"] + ([] if token else ["MockUSDT"])
 if sorted(found) != expected:
@@ -109,6 +115,7 @@ deployment = {
     "levelNft": found["LevelNFT"]["address"],
     "arcadeVault": found["ArcadeVault"]["address"],
     "playFee": fee,
+    "relayer": relayer,
     "deployer": deployer,
     "deployedAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
     "transactions": found,
@@ -122,4 +129,5 @@ for name in ("usdt", "levelNft", "arcadeVault"):
     print(f"  {name:12s} https://www.kubscan.com/address/{deployment[name]}")
 PY
 echo
-echo "Next: start the server with KUB_NETWORK=mainnet (it reads $out). The testnet set in .env is untouched."
+echo "Next: 1. just mainnet-swap (USDT for the relayer $relayer)  2. just mainnet-approve  3. start the server with"
+echo "KUB_NETWORK=mainnet (it reads $out). The testnet set in .env is untouched."

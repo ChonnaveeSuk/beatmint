@@ -488,6 +488,9 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
             "rpcUrl": chain.public_rpc_url,
             "explorerUrl": chain.explorer_url,
             "txType": chain.tx_type,
+            // True on mainnet: the server pays each guest's play fee with its own USDT.
+            "sponsoredPlay": chain.sponsored,
+            "sponsoredPlaysPerGuest": state.config.sponsored_plays_per_guest,
             "usdt": chain.usdt,
             "levels": chain.levels,
             "vault": chain.vault,
@@ -1955,12 +1958,49 @@ async fn get_relayer(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let relayer = relayer(&state)?;
     let balance = relayer.balance().await.map_err(chain_error)?;
+    // On mainnet the relayer also pays the play fees: its USDT and the vault's allowance.
+    let usdt = match relayer.sponsored() {
+        true => {
+            let sponsor = relayer.sponsor().await.map_err(chain_error)?;
+            let spendable = sponsor.balance.min(sponsor.allowance);
+            // How many more plays the relayer can pay for: the gas for each (playFor and
+            // the score) at the chain's price, and the fee for each.
+            let price = relayer.gas_price().await.map_err(chain_error)?;
+            let per_play =
+                price.saturating_mul(alloy_primitives::U256::from(relayer::GAS_PER_PLAY));
+            let zero = alloy_primitives::U256::ZERO;
+            let by_gas = if per_play == zero {
+                zero
+            } else {
+                balance / per_play
+            };
+            let by_usdt = if sponsor.fee == zero {
+                zero
+            } else {
+                spendable / sponsor.fee
+            };
+            json!({
+                "playsLeft": by_gas.min(by_usdt).to_string(),
+                "playsLeftByGas": by_gas.to_string(),
+                "playsLeftByUsdt": by_usdt.to_string(),
+                "playsPerGuest": state.config.sponsored_plays_per_guest,
+                "balance": sponsor.balance.to_string(),
+                "allowance": sponsor.allowance.to_string(),
+                "fee": sponsor.fee.to_string(),
+                "low": spendable < alloy_primitives::U256::from(relayer::LOW_USDT),
+                "approved": sponsor.allowance >= sponsor.fee,
+                "appointed": sponsor.vault_relayer == relayer.address(),
+            })
+        }
+        false => serde_json::Value::Null,
+    };
     Ok(Json(json!({
         "address": relayer.address(),
         "balanceWei": balance.to_string(),
         "lowBalanceWei": relayer.low_balance_wei.to_string(),
         "low": balance < relayer.low_balance_wei,
         "maxTxPerMinute": relayer.per_player_per_minute,
+        "usdt": usdt,
     })))
 }
 
@@ -1986,6 +2026,12 @@ async fn guest_setup(
     Json(request): Json<GuestSetup>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let relayer = relayer(&state)?;
+    // Mainnet: the relayer pays the fee itself, so a guest needs neither USDT nor an approval.
+    if relayer.sponsored() {
+        return Ok(Json(
+            json!({ "funded": false, "approved": false, "sponsored": true }),
+        ));
+    }
     let guest = relayer.guest(request.player).await.map_err(chain_error)?;
     let needs_funds = guest.balance < guest.fee;
     let needs_approval = guest.allowance < guest.fee;
@@ -2056,15 +2102,42 @@ async fn guest_play(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let relayer = relayer(&state)?;
     relayer.reserve(request.player, 1).map_err(relay_error)?;
-    let receipt = relayer
-        .send(RelayCall::PayToPlayFor {
-            player: request.player,
-            level_id: request.level_id,
-            deadline: request.deadline,
-            signature: request.signature,
-        })
-        .await
-        .map_err(relay_error)?;
+    let (player, level_id, deadline, signature) = (
+        request.player,
+        request.level_id,
+        request.deadline,
+        request.signature,
+    );
+    if relayer.sponsored() {
+        // The budget is real money: each guest wallet gets a few plays and no more.
+        let played = relayer.plays_of(player).await.map_err(chain_error)?;
+        if played >= alloy_primitives::U256::from(state.config.sponsored_plays_per_guest) {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "free_plays_used",
+                format!(
+                    "this guest has used all {} free plays",
+                    state.config.sponsored_plays_per_guest
+                ),
+            ));
+        }
+    }
+    let call = match relayer.sponsored() {
+        // Mainnet: the fee comes from the relayer's USDT, the play is the guest's.
+        true => RelayCall::PlayFor {
+            player,
+            level_id,
+            deadline,
+            signature,
+        },
+        false => RelayCall::PayToPlayFor {
+            player,
+            level_id,
+            deadline,
+            signature,
+        },
+    };
+    let receipt = relayer.send(call).await.map_err(relay_error)?;
     let vault = state
         .config
         .chain

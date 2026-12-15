@@ -9,7 +9,7 @@ import type { PlayResult } from '../screens/Play'
 import { autoSubmitClaimed, autoSubmitKey, claimAutoSubmit, submitBlocker } from '../submission'
 import { levelsAbi, usdtAbi, vaultAbi } from './abi'
 import { type SignedScore, requestScore, uploadLevel } from './api'
-import { explainError, formatUsdt, sameAddress, shortAddress, txUrl } from './format'
+import { explainError, formatUsdt, gasCoin, sameAddress, shortAddress, txUrl } from './format'
 import { type RelayerStatus, guestApi, loadRelayerStatus, signPermit, signPlay } from './guest'
 import { formatCoin, joinUrl, playsInRound } from '../host'
 import { QrCode } from '../QrCode'
@@ -83,7 +83,7 @@ export function WalletBar({ onNavigate }: { onNavigate: (hash: string) => void }
       <div className="walletbar-account">
         {wallet.guest && (
           <>
-            <span className="guest-tag" title="wallet ชั่วคราวในเบราว์เซอร์นี้ ไม่ต้องมี tKUB: server ส่ง transaction ให้">
+            <span className="guest-tag" title={`wallet ชั่วคราวในเบราว์เซอร์นี้ ไม่ต้องมี ${gasCoin(info.chainId)}: server ส่ง transaction ให้`}>
               GUEST
             </span>
             <span className="mono">{shortAddress(wallet.guest.address)}</span>
@@ -119,17 +119,19 @@ export function WalletBar({ onNavigate }: { onNavigate: (hash: string) => void }
             <span className="mono" data-testid="usdt-balance">
               {balances ? `${formatUsdt(balances.usdt)} USDT` : '… USDT'}
             </span>
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={tx.busy}
-              onClick={async () => {
-                await tx.send({ label: 'ขอ USDT ทดสอบ', address: info.usdt, abi: usdtAbi, functionName: 'faucet' })
-                refresh()
-              }}
-            >
-              +100 USDT
-            </button>
+            {!info.sponsoredPlay && (
+              <button
+                type="button"
+                className="btn btn-small"
+                disabled={tx.busy}
+                onClick={async () => {
+                  await tx.send({ label: 'ขอ USDT ทดสอบ', address: info.usdt, abi: usdtAbi, functionName: 'faucet' })
+                  refresh()
+                }}
+              >
+                +100 USDT
+              </button>
+            )}
             <button type="button" className="link" onClick={wallet.disconnect}>
               {info.relayer ? 'กลับเป็น guest' : 'ออก'}
             </button>
@@ -311,7 +313,9 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
     const read = { chainId: info.chainId } as const
     /** Signatures are valid for ten minutes of chain time. */
     const deadline = async () => (await getBlock(config, read)).timestamp + 600n
-    if (guest) {
+    if (guest && info.sponsoredPlay) {
+      // Mainnet: the server pays the fee with its own USDT; the guest only signs for the play.
+    } else if (guest) {
       // Test USDT from the faucet and the vault's approval, each only if still missing.
       const fresh = await loadBalances(config, info, guest.address).catch(() => null)
       if (!fresh || fresh.usdt < level.fee || fresh.allowance < level.fee) {
@@ -374,7 +378,9 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
           {isOwner ? ' (คุณ)' : ''}
         </dd>
         <dt>ค่าเล่น</dt>
-        <dd>{formatUsdt(level.fee)} USDT (70% ผู้สร้าง · 30% เงินรางวัล)</dd>
+        <dd data-testid="play-fee">
+          {formatUsdt(level.fee)} USDT (70% ผู้สร้าง · 30% เงินรางวัล){guest && info.sponsoredPlay ? ' · ระบบออกค่าเล่นให้' : ''}
+        </dd>
         <dt>รอบที่</dt>
         <dd>{level.round + 1}</dd>
         <dt>เงินรางวัลรอบนี้</dt>
@@ -405,10 +411,10 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
       {loading && <p className="busy">{loading}</p>}
       {preparing && <p className="busy">{preparing}</p>}
       {guestError && <p className="warn">เตรียม wallet guest ไม่สำเร็จ: {guestError}</p>}
-      {guest && resumable === null && !preparing && <p className="hint">เล่นแบบ guest: ไม่ต้องมี wallet หรือ tKUB ได้ USDT ทดสอบให้อัตโนมัติ</p>}
+      {guest && resumable === null && !preparing && <p className="hint" data-testid="guest-hint">{info.sponsoredPlay ? `เล่นแบบ guest: ไม่ต้องมี wallet, ${gasCoin(info.chainId)} หรือ USDT ระบบออกค่าเล่นให้ รางวัลเป็น USDT เข้า wallet ของคุณ` : `เล่นแบบ guest: ไม่ต้องมี wallet หรือ ${gasCoin(info.chainId)} ได้ USDT ทดสอบให้อัตโนมัติ`}</p>}
       {!account && <p className="hint">เชื่อม wallet เพื่อจ่ายและเล่น</p>}
       {account && debug && resumable === null && <p className="warn">ปิดโหมด debug ก่อน: ผลที่เล่นในโหมด debug ส่งคะแนนไม่ได้</p>}
-      {account && tooPoor && resumable === null && <p className="warn">USDT ไม่พอ กด +100 USDT ที่แถบด้านบน</p>}
+      {account && tooPoor && resumable === null && <p className="warn">{info.sponsoredPlay ? 'USDT ใน wallet นี้ไม่พอจ่ายค่าเล่น' : 'USDT ไม่พอ กด +100 USDT ที่แถบด้านบน'}</p>}
       {isOwner && tooYoung && <p className="hint">ปิดรอบได้หลัง {new Date(Number(closableAt) * 1000).toLocaleTimeString()}</p>}
       {/* A paid play never stops to offer calibration; whoever wants it finds it here. */}
       <p className="hint">
@@ -1158,7 +1164,7 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
             มือถือเปิด localhost ของเครื่องนี้ไม่ได้ ให้เปิดหน้านี้ด้วย IP ของเครื่อง (เช่น http://192.168.x.x:4173/#/host/{levelId}) หรือตั้ง PUBLIC_BASE_URL
           </p>
         )}
-        {!info.relayer && <p className="warn">server ยังไม่ได้ตั้ง relayer: ผู้เล่นต้องมี wallet และ tKUB เอง</p>}
+        {!info.relayer && <p className="warn">server ยังไม่ได้ตั้ง relayer: ผู้เล่นต้องมี wallet และ {gasCoin(info.chainId)} เอง</p>}
       </div>
       <div className="host-board">
         <p className="eyebrow">LEVEL #{levelId} · รอบ {level.round + 1}</p>
@@ -1234,8 +1240,17 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
         )}
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
-            relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} tKUB
+            relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} {gasCoin(info.chainId)}
             {relayer.low ? ` · ต่ำกว่า ${formatCoin(BigInt(relayer.lowBalanceWei))} เติมก่อนที่ guest จะเล่นไม่ได้` : ''}
+          </p>
+        )}
+        {relayer?.usdt && (
+          <p className={relayer.usdt.low || !relayer.usdt.approved || !relayer.usdt.appointed ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-usdt" data-low={relayer.usdt.low}>
+            relayer ออกค่าเล่นให้ guest ({formatUsdt(BigInt(relayer.usdt.fee))} USDT ต่อรอบ คนละไม่เกิน {relayer.usdt.playsPerGuest} รอบ) · มี {formatUsdt(BigInt(relayer.usdt.balance))} USDT ·{' '}
+            <b data-testid="relayer-plays-left">เหลือเล่นได้อีกประมาณ {relayer.usdt.playsLeft} รอบ</b> (gas พอ {relayer.usdt.playsLeftByGas} รอบ · USDT พอ {relayer.usdt.playsLeftByUsdt} รอบ)
+            {relayer.usdt.low ? ' · ต่ำกว่า 0.01 USDT เติม USDT ให้ relayer (just mainnet-swap) ก่อนที่ guest จะเล่นไม่ได้' : ''}
+            {!relayer.usdt.approved ? ' · vault ยังไม่ได้รับอนุมัติ: รัน just mainnet-approve' : ''}
+            {!relayer.usdt.appointed ? ' · vault ยังไม่ได้ตั้ง relayer ตัวนี้ (setRelayer)' : ''}
           </p>
         )}
       </div>

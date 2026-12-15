@@ -36,7 +36,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => None,
     };
     match &relayer {
-        Some(relayer) => println!("guest play is on · relayer {}", relayer.address()),
+        Some(relayer) => {
+            println!("guest play is on · relayer {}", relayer.address());
+            if relayer.sponsored() {
+                // Mainnet: the relayer pays the play fees. Nothing is sent from here; what
+                // is missing is only reported.
+                match relayer.sponsor().await {
+                    Ok(sponsor) => {
+                        let usdt = |units: alloy_primitives::U256| {
+                            alloy_primitives::utils::format_units(units, 6)
+                                .unwrap_or_else(|_| units.to_string())
+                        };
+                        let allowance =
+                            match sponsor.allowance > alloy_primitives::U256::from(u64::MAX) {
+                                true => "unlimited".to_string(),
+                                false => format!("{} USDT", usdt(sponsor.allowance)),
+                            };
+                        println!(
+                            "relayer pays the play fee ({} USDT a play) · it holds {} USDT · the vault may take {allowance}",
+                            usdt(sponsor.fee),
+                            usdt(sponsor.balance),
+                        );
+                        if sponsor.vault_relayer != relayer.address() {
+                            println!(
+                                "WARNING: the vault accepts playFor from {}, not from this relayer: guests cannot play until the vault's owner calls setRelayer({})",
+                                sponsor.vault_relayer,
+                                relayer.address()
+                            );
+                        }
+                        if sponsor.allowance < sponsor.fee {
+                            println!(
+                                "WARNING: the vault is not approved to take the relayer's USDT: guests cannot play. Run once: just mainnet-approve"
+                            );
+                        }
+                        if sponsor.balance
+                            < alloy_primitives::U256::from(beatmint_server::relayer::LOW_USDT)
+                        {
+                            println!(
+                                "WARNING: the relayer holds less than 0.01 USDT: run just mainnet-swap (relayer {})",
+                                relayer.address()
+                            );
+                        }
+                    }
+                    Err(error) => println!(
+                        "WARNING: the relayer's USDT could not be read ({error}); check with: just mainnet-approve"
+                    ),
+                }
+            }
+        }
         None => println!("guest play is off: set RELAYER_PRIVATE_KEY to enable it"),
     }
     // Levels made from the host screen are minted by the server, so the host needs no wallet

@@ -5,6 +5,17 @@ export function shortAddress(address: string): string {
 }
 
 /** USDT has 6 decimals. "1.5", "0.000001", "12" — no trailing zeros, never scientific notation. */
+/** The gas coin's name: KUB on KUB Mainnet (chain 96), tKUB anywhere else. */
+export function gasCoin(chainId: number): string {
+  return chainId === 96 ? 'KUB' : 'tKUB'
+}
+
+/** The coin named in error messages; set once the server has said which chain this is. */
+let coin = 'tKUB'
+export function setChainForMessages(chainId: number) {
+  coin = gasCoin(chainId)
+}
+
 export function formatUsdt(units: bigint): string {
   const negative = units < 0n
   const abs = negative ? -units : units
@@ -47,7 +58,7 @@ export function explainError(reason: unknown): string {
     if (text.includes(name)) return message
   }
   if (/user rejected|user denied|rejected the request/i.test(text)) return 'ยกเลิกใน wallet'
-  if (/insufficient funds/i.test(text)) return 'tKUB ไม่พอจ่ายค่า gas'
+  if (/insufficient funds/i.test(text)) return `${coin} ไม่พอจ่ายค่า gas`
   const short = reason instanceof Error ? ((reason as { shortMessage?: string }).shortMessage ?? reason.message) : text
   return short.split('\n')[0].slice(0, 160)
 }

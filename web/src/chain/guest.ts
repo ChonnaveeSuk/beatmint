@@ -121,6 +121,7 @@ async function relay<T>(path: string, body: unknown): Promise<T> {
 
 const RELAY_ERRORS: Record<string, string> = {
   slow_down: 'ส่งรายการถี่เกินไป รอสักครู่แล้วลองใหม่',
+  free_plays_used: 'รอบฟรีหมดแล้ว ขอบคุณที่เล่น',
   faucet_cooldown: 'USDT ทดสอบของ guest หมด และเพิ่งขอไปไม่ถึงหนึ่งชั่วโมง',
   relayer_not_configured: 'server นี้ยังไม่เปิดให้เล่นแบบ guest',
   chain_unreachable: 'ติดต่อ chain ไม่ได้ หรือ chain ยังไม่ยืนยันรายการ ลองใหม่',
@@ -144,6 +145,8 @@ export interface RelayerStatus {
   balanceWei: string
   lowBalanceWei: string
   low: boolean
+  /** Mainnet only: the relayer's own USDT, which pays the guests' play fees. */
+  usdt: { balance: string; allowance: string; fee: string; low: boolean; approved: boolean; appointed: boolean; playsLeft: string; playsLeftByGas: string; playsLeftByUsdt: string; playsPerGuest: number } | null
 }
 
 export async function loadRelayerStatus(): Promise<RelayerStatus | null> {

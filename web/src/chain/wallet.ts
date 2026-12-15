@@ -5,7 +5,7 @@ import type { Abi, TransactionReceipt } from 'viem'
 import type { Burner } from './guest'
 import type { ChainInfo } from './api'
 import { type FeeMode, type TxFees, feesFor } from './fees'
-import { explainError } from './format'
+import { gasCoin, explainError } from './format'
 
 export type Address = `0x${string}`
 
@@ -97,7 +97,7 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
         if (!account) throw new Error('ยังไม่ได้เชื่อม wallet')
         setState({ phase: 'wallet', label })
         if (guest) {
-          if (!request.relay) throw new Error('guest ทำรายการนี้ไม่ได้ ต้องเชื่อม wallet ที่มี tKUB')
+          if (!request.relay) throw new Error(`guest ทำรายการนี้ไม่ได้ ต้องเชื่อม wallet ที่มี ${gasCoin(info.chainId)}`)
           const relayed = await request.relay(guest)
           hash = relayed.txHash
           const receipt = await getTransactionReceipt(config, { hash, chainId: info.chainId })

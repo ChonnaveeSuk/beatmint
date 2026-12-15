@@ -164,19 +164,21 @@ try {
   const round = await client.readContract({ ...vault, functionName: 'currentRound', args: [levelId] })
 
   // 3. Guests: join, pay, play, submit.
+  const relayerUsdt0 = await usdtOf(config.relayer)
   const domain = { name: 'BeatMint', version: '1', chainId: config.chainId, verifyingContract: config.vault }
   const guests = []
   for (let index = 0; index < PLAYERS; index++) {
     const guest = privateKeyToAccount(generatePrivateKey())
     const label = PLAYERS > 1 ? ` (guest ${index + 1})` : ''
     const deadline = (await client.getBlock()).timestamp + 900n
-    const permit = await guest.signTypedData({
+    // Mainnet (sponsoredPlay): the relayer pays the fee itself, so there is no faucet and no permit.
+    const permit = config.sponsoredPlay ? null : await guest.signTypedData({
       domain: { name: 'Mock USDT', version: '1', chainId: config.chainId, verifyingContract: config.usdt },
       types: { Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] },
       primaryType: 'Permit',
       message: { owner: guest.address, spender: config.vault, value: 2n ** 256n - 1n, nonce: 0n, deadline },
     })
-    const setup = await relayed(`faucet + permit${label}`, '/api/guest/setup', {
+    const setup = config.sponsoredPlay ? { cost: 0n } : await relayed(`faucet + permit${label}`, '/api/guest/setup', {
       player: guest.address,
       permit: { deadline: Number(deadline), v: parseInt(permit.slice(130), 16), r: `0x${permit.slice(2, 66)}`, s: `0x${permit.slice(66, 130)}` },
     })
@@ -244,6 +246,11 @@ try {
   check((await usdtOf(winner.account.address)) - winnerUsdt0 === pool, `winner received the pool: ${formatUnits(pool, 6)} USDT (30%)`)
   check(owed >= fee * BigInt(PLAYERS) - pool && (await usdtOf(creator.address)) - creatorUsdt0 === owed, `creator withdrew ${formatUnits(owed, 6)} USDT (70% of this round${owed > fee * BigInt(PLAYERS) - pool ? ' plus earlier earnings' : ''})`)
   check((await client.readContract({ ...vault, functionName: 'withdrawable', args: [creator.address] })) === 0n, 'nothing left to withdraw')
+  if (config.sponsoredPlay) {
+    check(relayerUsdt0 - (await usdtOf(config.relayer)) === fee * BigInt(PLAYERS), `the relayer paid every play fee: ${formatUnits(fee * BigInt(PLAYERS), 6)} USDT for ${PLAYERS} play(s) at ${formatUnits(fee, 6)}`)
+    const others = await Promise.all(guests.filter((guest) => guest !== winner).map((guest) => usdtOf(guest.account.address)))
+    check(others.every((balance) => balance === 0n), 'guests who did not win hold no USDT and paid none')
+  }
   const guestGas = await Promise.all(guests.map((guest) => gasCoinOf(guest.account.address)))
   check(guestGas.every((balance) => balance === 0n), 'no guest ever held gas coin')
 
