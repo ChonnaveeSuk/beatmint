@@ -514,17 +514,17 @@ html.still .s-boss .form img, html.print .s-boss .form img, .still .s-boss .form
 .kub-side p { font-size: 28px; color: var(--dim); margin-top: 8px; }
 .kub-side.k1 { top: 436px; }
 .kub-side.k2 { top: 570px; }
+.kub-side.k2 h3 { font-size: 34px; white-space: nowrap; }
 .kub-side .chips span { font-size: 28px; }
-.kub-side .chips span::after { content: ' ✓'; color: var(--lime); }
 /* the other places it is written to: one row a chain */
-.nets { position: absolute; left: 120px; top: 742px; width: 1680px; }
-.net { display: flex; align-items: center; gap: 22px; height: 58px; box-sizing: border-box; padding: 0 22px; margin-bottom: 12px; background: var(--panel); border: 3px solid var(--c); font-size: 27px; white-space: nowrap; }
+.nets { position: absolute; left: 120px; top: 726px; width: 1680px; }
+.net { display: flex; align-items: center; gap: 22px; height: 50px; box-sizing: border-box; padding: 0 22px; margin-bottom: 8px; background: var(--panel); border: 3px solid var(--c); font-size: 27px; white-space: nowrap; }
 .net .px { font-size: 20px; color: var(--c); width: 330px; }
 .net code, .net a { font-family: 'Chakra Petch', sans-serif; font-weight: 600; color: var(--ink); background: var(--bg); padding: 2px 12px; text-decoration: none; }
 .net .dim { margin-left: auto; font-size: 24px; }
 .net.todo { border-style: dashed; }
 .net.todo code { color: var(--bg); background: var(--yellow); }
-.tether { position: absolute; left: 120px; top: 898px; width: 1680px; padding-top: 22px; border-top: 4px solid var(--edge); font-size: 32px; line-height: 1.35; }
+.tether { position: absolute; left: 120px; top: 902px; width: 1680px; padding-top: 22px; border-top: 4px solid var(--edge); font-size: 32px; line-height: 1.35; }
 .tether b { color: var(--lime); font-weight: 700; }
 .tether span { color: var(--dim); font-size: 28px; }
 
@@ -1075,12 +1075,13 @@ html.print .chip { display: none; }
     <p>ผู้เล่นไม่ต้องมี wallet และไม่ต้องถือ KUB</p>
   </div>
   <div class="kub-side k2">
-    <h3>3 contracts verify บน KubScan</h3>
-    <div class="chips"><span>USDT</span><span>LevelNFT</span><span>ArcadeVault</span></div>
+    <h3>2 contracts ของเราบน KUB Mainnet + USDT ทางการ</h3>
+    <div class="chips"><span>LevelNFT</span><span>ArcadeVault</span><span style="border-color:var(--edge)">USDT · Tether</span></div>
   </div>
   <div class="nets">
-    <!-- PLACEHOLDER: put the real mainnet address (chain 96) in place of 0x…TBD, then drop class "todo" -->
-    <div class="net todo" style="--c:var(--yellow)" data-placeholder="mainnet-address"><span class="px">KUB MAINNET · 96</span>ArcadeVault <code>0x…TBD</code><span class="dim">address จริงจะใส่ตรงนี้</span></div>
+    <!-- PLACEHOLDERS: put the two real mainnet addresses (chain 96) in place of 0x…TBD, then drop class "todo" -->
+    <div class="net todo" style="--c:var(--yellow)" data-placeholder="mainnet-addresses"><span class="px">KUB MAINNET · 96</span>LevelNFT <code data-placeholder="mainnet-levelnft">0x…TBD</code>ArcadeVault <code data-placeholder="mainnet-arcadevault">0x…TBD</code><span class="dim">address จริงจะใส่ตรงนี้</span></div>
+    <div class="net" style="--c:var(--lime)"><span class="px">KUB MAINNET · 96</span>USDT <code>0x21Cd…350B</code><span class="dim">Tether (ทางการ)</span></div>
     <div class="net" style="--c:var(--cyan)"><span class="px">SOLANA DEVNET</span>mirror: ทุก mint และปิดรอบ เขียนซ้ำเป็น memo <a href="https://solscan.io/tx/3dHujStz9fcNxbHzCjRyQzh4f4RS5R7WdKvkhKVUG4YQLpvEWDM9m398RHYLaoVMBdJXNTKhZ84uiwfHmXqCRXDj?cluster=devnet" target="_blank" rel="noopener">smoke memo 3dHujS…CRXDj</a><span class="dim">solscan.io</span></div>
   </div>
   <p class="tether">สอดคล้องกับความร่วมมือ <b>KUB Chain × Tether</b> (ก.ย. 2026) ที่ผลักดันการใช้ USDT บน KUB<br><span>ค่าเล่นและรางวัลเป็น USDT จริงบน KUB Mainnet (0x21Cd…350B) ระบบออกค่าเล่นให้ผู้เล่น</span></p>
@@ -1088,8 +1089,8 @@ html.print .chip { display: none; }
     <p>ค่าเล่นแบ่ง 70% ให้คนสร้างด่าน อีก 30% เป็นเงินรางวัลของด่าน</p>
     <p>ด่านเป็น NFT ผูกกับเพลงด้วย hash</p>
     <p>ผู้เล่นได้ wallet อัตโนมัติ relayer จ่าย gas</p>
-    <p>contract ทั้งสามตัว verify บน KubScan แล้ว</p>
-    <p>[mainnet chain 96: ใส่ address จริงก่อนขึ้นเวที]</p>
+    <p>contract ของเราสองตัว LevelNFT กับ ArcadeVault อยู่บน KUB Mainnet ส่วน USDT เป็นของ Tether ตัวทางการ</p>
+    <p>[mainnet chain 96: ใส่ address ของ LevelNFT และ ArcadeVault ก่อนขึ้นเวที]</p>
     <p>ทุก mint และทุกรอบที่ปิด ถูกเขียนซ้ำเป็น memo บน Solana devnet ด้วย</p>
     <p>ตรงกับที่ KUB Chain กับ Tether กำลังผลักดัน USDT บน KUB</p>
   </aside>
