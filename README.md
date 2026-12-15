@@ -18,6 +18,16 @@ Play it: scan the QR at https://beatmint.party on a phone. No wallet, no gas coi
 - **AI**: the song's brief and the boss are asked of Claude, then Tencent Hy4 (through OpenRouter), then Gemini; an answer whose spoken Thai has Latin, Chinese or Japanese letters is refused and the next model is asked. ElevenLabs makes the music, the boss's voice and the sound effects.
 - The record of the deployment is `deployments/mainnet.json`.
 
+## Deployed
+- **Game**: BeatMint, live at https://beatmint.party
+- **Network**: KUB Mainnet, chain 96. Explorer: https://www.kubscan.com
+- **LevelNFT**: [`0x32db998a6c626B9236ee136fE144093D7e432CCA`](https://www.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA)
+- **ArcadeVault**: [`0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3`](https://www.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3)
+- **USDT** (Bridged Tether USD, not ours): [`0x21CdC3706B8C7B1836Df0E533Dd884069521350B`](https://www.kubscan.com/address/0x21CdC3706B8C7B1836Df0E533Dd884069521350B)
+- **1 to 14 Dec 2026**: built and tested on KUB Testnet (chain 25925); those deployments are in `docs/DEPLOYMENTS.md`.
+- **15 Dec 2026, the event day**: deployed to KUB Mainnet (`deployments/mainnet.json`), with real USDT, the relayer that pays the play fee, the Solana devnet mirror and Tencent Hy4.
+- A full round on mainnet: [play](https://www.kubscan.com/tx/0x55bab5d3556cc089a4e3fa9d7d5ba846a4be91ae6ab6ce69e3f06fab25883c68), [score](https://www.kubscan.com/tx/0x14a4e695373f1cabf73796e25e5ad8fa82e6daf167f1c546b85b421d905cd337), [round closed](https://www.kubscan.com/tx/0x577c3789784a05bdd584df93cd9f13f956fed4eeb1f51266ede7931a776d2039), [prize claimed in USDT](https://www.kubscan.com/tx/0x9d1b2ed35db7cc05a732533ec2b06d45045753a4a750b6bf3859e335eccc68af).
+
 Everything below about MockUSDT and the faucet is the testnet (chain 25925) and the local chain only: on mainnet there is no mock token and no faucet.
 
 ## Layout
