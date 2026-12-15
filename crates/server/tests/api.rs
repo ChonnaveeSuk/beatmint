@@ -209,6 +209,7 @@ impl Harness {
             scoring: tokio::sync::Mutex::new(()),
             song_limits: SongLimits::new(180, 20),
             level_limits: LevelLimits::new(20, u64::MAX),
+            solana: None,
         });
         Harness {
             state,
@@ -1710,6 +1711,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
         level_limits: LevelLimits::new(20, u64::MAX),
+        solana: None,
     });
 
     for (path, expected) in [
@@ -1864,6 +1866,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
         level_limits: LevelLimits::new(20, u64::MAX),
+        solana: None,
     });
     h
 }
@@ -2010,6 +2013,7 @@ async fn without_an_opus_copy_the_original_is_served() {
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
         level_limits: LevelLimits::new(20, u64::MAX),
+        solana: None,
     });
     let hash = h.upload_level_for(b"not really audio").await;
     let path = format!("/api/levels/{hash}/audio");

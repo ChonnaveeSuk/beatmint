@@ -25,6 +25,8 @@ import { type BossLine, bossName, castBoss, formatHp } from '../boss'
 import { BossSprite } from '../BossSprite'
 import { RUSH_DONE_MS, type RaidFeed, type RaidFighter, type RaidView, bossOf, lastTier, raidCue, watchRaid } from '../raid'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
+import { SolanaMirrors } from './SolanaMirrors'
+import { mirrorsChanged } from './solana'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
 
@@ -418,6 +420,7 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
         </button>
       </p>
       <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest={!!guest} />
+      <SolanaMirrors levelId={levelId} watch={level.round} />
 
       <h3>LEADERBOARD · รอบ {level.round + 1}</h3>
       {level.board.length === 0 ? (
@@ -1073,6 +1076,7 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
     try {
       await closeRoundOnServer(levelId)
       setClosing({ busy: false, done: true })
+      mirrorsChanged()
     } catch (reason) {
       setClosing({ busy: false, error: reason instanceof Error ? reason.message : String(reason) })
     }
@@ -1232,6 +1236,7 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
         ) : (
           raid?.defeated && <p className="host-foot">ปิดรอบได้ที่หน้าด่าน ด้วย wallet ที่ถือ NFT ของด่านนี้</p>
         )}
+        <SolanaMirrors levelId={levelId} watch={level.round} className="host-foot" />
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
             relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} tKUB

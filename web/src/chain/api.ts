@@ -1,6 +1,7 @@
 import type { BossData } from '../boss'
 import type { Beatmap, Summary } from '../engine'
 import { waitText } from '../songs'
+import type { SolanaInfo } from './solana'
 
 /** What `/api/config` reports about the deployment. */
 export interface ChainInfo {
@@ -23,6 +24,8 @@ export interface ChainInfo {
   hostMinter: `0x${string}` | null
   /** False when the server has no HOST_PASSCODE: the host screen is then closed. */
   hostOpen: boolean
+  /** The Solana devnet mirror of mints and closed rounds; null while it is off (the default). */
+  solana: SolanaInfo | null
 }
 
 /** Null when the server is unreachable or has no contracts configured: the game then runs without chain features. */
@@ -30,10 +33,10 @@ export async function loadChainInfo(): Promise<ChainInfo | null> {
   try {
     const response = await fetch('/api/config', { signal: AbortSignal.timeout(4000) })
     if (!response.ok) return null
-    const body = (await response.json()) as { chain?: ChainInfo | null; publicBaseUrl?: string; mintBlocked?: string | null; host?: boolean }
+    const body = (await response.json()) as { chain?: ChainInfo | null; publicBaseUrl?: string; mintBlocked?: string | null; host?: boolean; solana?: SolanaInfo | null }
     if (!body.chain) return null
     // The server may hand out a path (`/rpc`) that this web server proxies to the chain.
-    return { ...body.chain, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null, mintBlocked: body.mintBlocked ?? null, hostMinter: body.chain.hostMinter ?? null, hostOpen: body.host === true }
+    return { ...body.chain, rpcUrl: new URL(body.chain.rpcUrl, window.location.origin).href, publicBaseUrl: body.publicBaseUrl ?? null, mintBlocked: body.mintBlocked ?? null, hostMinter: body.chain.hostMinter ?? null, hostOpen: body.host === true, solana: body.solana ?? null }
   } catch {
     return null
   }

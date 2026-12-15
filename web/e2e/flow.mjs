@@ -316,6 +316,19 @@ try {
   check('creator closed the round', true)
   check('creator is not offered the prize', (await button(page, 'รับรางวัล').count()) === 0)
 
+  // The cross-chain mirror. Off by default: nothing of Solana is on the page. With
+  // SOLANA_MIRROR=1 just e2e (needs the devnet wallet of `just solana-keygen`, with SOL in it)
+  // the mint and the closed round, both sent from this browser's wallet, link to their memos.
+  const solscan = page.locator('[data-testid=solana-mirrors] [data-testid=solscan-link]')
+  if (process.env.SOLANA_MIRROR === '1') {
+    await solscan.nth(1).waitFor({ timeout: 120_000 })
+    const links = await solscan.evaluateAll((all) => all.map((a) => a.href))
+    console.log(`      solana devnet: ${links.join(' ')}`)
+    check('the mint and the closed round link to their memos on Solana devnet', links.length === 2 && links.every((link) => /^https:\/\/solscan\.io\/tx\/[1-9A-HJ-NP-Za-km-z]{64,90}\?cluster=devnet$/.test(link)))
+  } else {
+    check('without SOLANA_MIRROR nothing of Solana is shown', (await page.locator('[data-testid=solana-mirrors]').count()) === 0)
+  }
+
   await switchAccount(PLAYER)
   const guestBeforeClaim = await usdtBalance(usdt, guest)
   await guestPage.goto(`${WEB}/#/level/${levelId}`)
