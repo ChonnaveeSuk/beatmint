@@ -147,9 +147,16 @@ fn check(providers: &Providers) {
         };
         println!("  {name:<20} {state}");
     }
+    let tencent = if providers.has_tencent() {
+        "set"
+    } else {
+        "not set"
+    };
+    println!("  {:<20} {tencent}", "OPENROUTER_API_KEY");
     println!("language models, in the order they are asked (LLM_ORDER):");
     for (n, llm) in providers.llms().into_iter().enumerate() {
         let from = match llm {
+            Llm::Tencent => "TENCENT_MODEL, through OpenRouter",
             Llm::Gemini => "GEMINI_MODEL",
             Llm::Claude => "CLAUDE_MODEL",
         };
@@ -1411,6 +1418,41 @@ async fn commentary(providers: &Providers, data_dir: &Path, force: bool) -> Resu
     Ok(())
 }
 
+/// One level (the song's brief and its boss) from Tencent alone, through OpenRouter: the
+/// JSON as the game will use it, how long it took, and what it cost. One request.
+async fn tencent(providers: &Providers, prompt: &str) -> Result<(), String> {
+    if !providers.has_tencent() {
+        return Err("OPENROUTER_API_KEY is not set".into());
+    }
+    let only = providers.only_tencent();
+    println!("asking {} through OpenRouter: {prompt}", only.tencent_model);
+    let made = only.level_traced(prompt).await?;
+    let boss = match &made.value.boss {
+        Ok(boss) => json!(boss),
+        Err(why) => json!({ "refused": why }),
+    };
+    let shown = json!({ "plan": made.value.plan, "boss": boss });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?
+    );
+    println!("time: {:.2} s", made.seconds);
+    match only.tencent_usage() {
+        Some(usage) => {
+            println!(
+                "tokens: {} in, {} out",
+                usage.prompt_tokens, usage.completion_tokens
+            );
+            match usage.cost_usd {
+                Some(cost) => println!("cost, as OpenRouter counted it: ${cost:.6}"),
+                None => println!("cost: OpenRouter did not say"),
+            }
+        }
+        None => println!("tokens and cost: OpenRouter did not say"),
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1435,6 +1477,13 @@ async fn main() -> ExitCode {
                     let models: Vec<String> = models.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
                     smoke(&providers, &prompt, &models, flag("--skip-claude"), flag("--skip-gemini"), &option("--out").unwrap_or_else(|| "fixtures/ai-smoke".into())).await
                 }
+                None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
+            }
+        }
+        Some("tencent") => {
+            let prompt = args.get(1).map(String::as_str).unwrap_or(BOSS_PROMPT);
+            match ai::clean_prompt(prompt) {
+                Some(prompt) => tencent(&providers, &prompt).await,
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
         }

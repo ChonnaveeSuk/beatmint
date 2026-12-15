@@ -18,7 +18,7 @@ import { type AiMode, MAX_PROMPT_CHARS, fetchLeaderLine, generateSong, loadAiMod
 import { buildLevel, loadEngine } from '../engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from '../fallback'
 import { loadFeatures } from '../features'
-import { type PasscodeAnswer, checkPasscode, closeRoundOnServer, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
+import { type LastBrief, type PasscodeAnswer, briefText, checkPasscode, closeRoundOnServer, fetchLastBrief, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
 import { FORGE_STAGES, ForgeError, type ForgeSource, type ForgeStatus, forgeLevel, forgeText } from '../hostForge'
 import { VOICE_BUDGET_MS, type Voice, newLeader, speak } from '../voice'
 import { type BossLine, bossName, castBoss, formatHp } from '../boss'
@@ -666,6 +666,17 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
   }, [])
   // The wait is counted on screen, so the room can see that something is happening.
   const busy = status !== null
+  // Which language model wrote the last brief: read when the screen opens and at every
+  // step of a level being made (the brief is there once composing starts).
+  const [lastBrief, setLastBrief] = useState<LastBrief | null>(null)
+  const stage = status?.stage
+  useEffect(() => {
+    let current = true
+    void fetchLastBrief().then((brief) => current && setLastBrief(brief))
+    return () => {
+      current = false
+    }
+  }, [stage])
   useEffect(() => {
     if (!busy) return
     const started = performance.now()
@@ -762,6 +773,11 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
           </button>
         </div>
       </form>
+      {briefText(lastBrief) && (
+        <p className="hint" data-testid="host-forge-llm" data-provider={lastBrief?.provider}>
+          {briefText(lastBrief)}
+        </p>
+      )}
       {info.hostMinter ? (
         <p className="hint" data-testid="host-forge-minter" data-mint={serverMints ? 'server' : 'wallet'}>
           {info.mintBlocked

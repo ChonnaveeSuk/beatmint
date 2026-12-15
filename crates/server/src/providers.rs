@@ -2,7 +2,10 @@
 //! for a song (and a boss, and the announcer's lines), ElevenLabs Music composes it,
 //! ElevenLabs text to speech reads a line aloud.
 //!
-//! The language model is Gemini first, then Claude (`LLM_ORDER` changes that), then nothing
+//! The language model is Tencent Hy4 through OpenRouter first where `OPENROUTER_API_KEY` is
+//! set (the OpenAI-compatible `POST {base}/chat/completions` with the schema as
+//! `response_format`, the instructions Claude gets, 20 seconds, one try), then
+//! Gemini, then Claude (`LLM_ORDER` changes that), then nothing
 //! (the callers have built-in stand-ins). Gemini gets 8 seconds and one try: a 429 (the free
 //! tier's quota), a 5xx, a timeout or a reply that is not the JSON asked for moves straight
 //! on to the next one.
@@ -63,6 +66,20 @@ const GEMINI_MODEL: &str = "gemini-4-hydrogen";
 /// Claude's model unless `CLAUDE_MODEL` names another: the quick, cheap one. The answers
 /// are a few short fields, and the audience is waiting.
 const CLAUDE_MODEL: &str = "claude-haiku-5-5";
+/// Tencent's model unless `TENCENT_MODEL` names another: on OpenRouter's list of 15 Dec 2026
+/// the cheapest Hy4 that takes `response_format` with a JSON Schema ($0.07 a million tokens
+/// in, $0.281 out; `tencent/hy4` costs six times that).
+const TENCENT_MODEL: &str = "tencent/hy4-flash";
+const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+/// Tencent answers within this (`TENCENT_TIMEOUT_SECS`) or the next provider is asked.
+const TENCENT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Hy4 thinks before it answers unless told not to: on 15 Dec 2026 a two-field reply took
+/// 14 s, 1063 of its 1117 tokens being thoughts. So thinking is off unless
+/// `TENCENT_REASONING` says low, medium or high ("default" sends nothing: the model's own).
+const TENCENT_REASONING: &str = "off";
+/// OpenRouter shows these on its side as the app the requests come from.
+const OPENROUTER_REFERER: &str = "https://beatmint.party";
+const OPENROUTER_TITLE: &str = "BeatMint";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// A spoken line longer than this would still be playing when the player has moved on.
 /// Counted in letters as a reader counts them (`ai::letters`), which for Thai is about
@@ -236,15 +253,20 @@ Thai gamers actually say (combo, perfect, miss), no quotation marks, no stage di
 /// A language model provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Llm {
+    /// Tencent Hy4, through OpenRouter.
+    Tencent,
     Gemini,
     Claude,
 }
 
 impl Llm {
-    pub const DEFAULT_ORDER: [Llm; 2] = [Llm::Gemini, Llm::Claude];
+    /// Tencent first where it has a key (`OPENROUTER_API_KEY`); without one it is passed
+    /// over and the order is what it always was.
+    pub const DEFAULT_ORDER: [Llm; 3] = [Llm::Tencent, Llm::Gemini, Llm::Claude];
 
     pub fn name(self) -> &'static str {
         match self {
+            Llm::Tencent => "Tencent",
             Llm::Gemini => "Gemini",
             Llm::Claude => "Claude",
         }
@@ -259,6 +281,7 @@ impl Llm {
         for word in text.unwrap_or_default().split(',') {
             let llm = match word.trim().to_lowercase().as_str() {
                 "" => continue,
+                "tencent" => Llm::Tencent,
                 "gemini" => Llm::Gemini,
                 "claude" => Llm::Claude,
                 _ => {
@@ -290,6 +313,17 @@ pub struct Providers {
     gemini_memory: Duration,
     /// What has been learnt about Gemini while running; shared by every copy.
     gemini_tuning: Arc<Mutex<GeminiTuning>>,
+    openrouter_key: Option<String>,
+    /// The model asked of OpenRouter (`TENCENT_MODEL`).
+    pub tencent_model: String,
+    openrouter_url: String,
+    tencent_timeout: Duration,
+    /// "off", "default", or an effort (low, medium, high) for OpenRouter's `reasoning`.
+    pub tencent_reasoning: String,
+    /// Tokens and cost of the last answer from Tencent, as OpenRouter counted them.
+    tencent_usage: Arc<Mutex<Option<Usage>>>,
+    /// Who wrote the last brief of a song (a plan, or a level's plan and boss).
+    last_brief: Arc<Mutex<Option<BriefBy>>>,
     anthropic_key: Option<String>,
     /// The providers to ask, first to last (`LLM_ORDER`).
     order: Vec<Llm>,
@@ -382,6 +416,26 @@ enum Blame {
     Other,
 }
 
+/// What one answer cost, as the provider reported it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Usage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// In US dollars, when the provider says.
+    pub cost_usd: Option<f64>,
+}
+
+/// Who wrote the last brief, for the host screen. No prompt and no text of the brief.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct BriefBy {
+    /// "Tencent", "Gemini", "Claude", or "built-in" when no model answered.
+    pub provider: &'static str,
+    pub model: Option<String>,
+    pub seconds: Option<f64>,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
 /// A level's plan and its boss, from one request.
 #[derive(Debug)]
 pub struct LevelIdea {
@@ -395,7 +449,7 @@ pub struct LevelIdea {
 #[derive(Debug)]
 pub struct Answered<T> {
     pub value: T,
-    /// "Gemini" or "Claude".
+    /// "Tencent", "Gemini" or "Claude".
     pub by: &'static str,
     pub model: String,
     pub seconds: f64,
@@ -444,6 +498,12 @@ pub fn fits_schema(value: &Value, schema: &Value) -> Result<(), String> {
             .ok_or_else(|| "not a whole number".to_string()),
         other => Err(format!("schema type {other:?} is not supported")),
     }
+}
+
+/// True when the text has Chinese characters (CJK ideographs) in it.
+fn has_han(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'))
 }
 
 /// The JSON inside a reply: models sometimes wrap it in a Markdown code fence.
@@ -719,7 +779,7 @@ impl Providers {
         let (order, unknown) = Llm::order(var("LLM_ORDER").as_deref());
         if !unknown.is_empty() {
             eprintln!(
-                "LLM_ORDER: {} is not a provider (use gemini, claude): ignored",
+                "LLM_ORDER: {} is not a provider (use tencent, gemini, claude): ignored",
                 unknown.join(", ")
             );
         }
@@ -742,6 +802,21 @@ impl Providers {
             },
             gemini_memory: GEMINI_MEMORY,
             gemini_tuning: Default::default(),
+            openrouter_key: var("OPENROUTER_API_KEY"),
+            tencent_model: var("TENCENT_MODEL").unwrap_or_else(|| TENCENT_MODEL.into()),
+            openrouter_url: var("OPENROUTER_BASE_URL")
+                .unwrap_or_else(|| OPENROUTER_URL.into())
+                .trim_end_matches('/')
+                .to_string(),
+            tencent_timeout: var("TENCENT_TIMEOUT_SECS")
+                .and_then(|seconds| seconds.parse().ok())
+                .filter(|seconds| (1..=120).contains(seconds))
+                .map_or(TENCENT_TIMEOUT, Duration::from_secs),
+            tencent_reasoning: var("TENCENT_REASONING")
+                .map(|effort| effort.to_lowercase())
+                .unwrap_or_else(|| TENCENT_REASONING.into()),
+            tencent_usage: Default::default(),
+            last_brief: Default::default(),
             anthropic_key: var("ANTHROPIC_API_KEY"),
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
             eleven: Gate::from_env(),
@@ -770,6 +845,13 @@ impl Providers {
             gemini_effort: None,
             gemini_memory: GEMINI_MEMORY,
             gemini_tuning: Default::default(),
+            openrouter_key: None,
+            tencent_model: TENCENT_MODEL.into(),
+            openrouter_url: base_url.into(),
+            tencent_timeout: TENCENT_TIMEOUT,
+            tencent_reasoning: TENCENT_REASONING.into(),
+            tencent_usage: Default::default(),
+            last_brief: Default::default(),
             anthropic_key: Some("test-anthropic".into()),
             elevenlabs_key: Some("test-eleven".into()),
             eleven: Gate::new(gate::DEFAULT_MAX),
@@ -825,6 +907,64 @@ impl Providers {
         self
     }
 
+    /// For tests: Tencent's key set, OpenRouter at `base_url`, with this long to answer.
+    pub fn with_tencent(mut self, base_url: &str, timeout: Duration) -> Providers {
+        self.openrouter_key = Some("test-openrouter".into());
+        self.openrouter_url = base_url.into();
+        self.tencent_timeout = timeout;
+        self
+    }
+
+    /// The same services with only Tencent as the language model.
+    pub fn only_tencent(&self) -> Providers {
+        Providers {
+            order: vec![Llm::Tencent],
+            ..self.clone()
+        }
+    }
+
+    pub fn has_tencent(&self) -> bool {
+        self.openrouter_key.is_some()
+    }
+
+    /// Tokens and cost of the last answer from Tencent.
+    pub fn tencent_usage(&self) -> Option<Usage> {
+        *self.tencent_usage.lock().expect("not poisoned")
+    }
+
+    /// Who wrote the last brief, if any was written since the server started.
+    pub fn last_brief(&self) -> Option<BriefBy> {
+        self.last_brief.lock().expect("not poisoned").clone()
+    }
+
+    fn note_brief(&self, provider: &'static str, model: Option<&str>, seconds: Option<f64>) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        *self.last_brief.lock().expect("not poisoned") = Some(BriefBy {
+            provider,
+            model: model.map(str::to_string),
+            seconds,
+            at,
+        });
+    }
+
+    /// The caller used its built-in rewrite of the prompt: no model wrote this brief.
+    pub fn note_built_in_brief(&self) {
+        println!("LLM: this brief is the built-in rewrite (no language model answered)");
+        self.note_brief("built-in", None, None);
+    }
+
+    /// How long the callers should wait for a brief before using the built-in one: `base`,
+    /// and Tencent's own time on top while it is asked, so that a Tencent that times out
+    /// still leaves the next provider its turn.
+    pub fn plan_wait(&self, base: Duration) -> Duration {
+        match self.llms().contains(&Llm::Tencent) {
+            true => base + self.tencent_timeout,
+            false => base,
+        }
+    }
+
     /// The same services with only Gemini, or only Claude, as the language model.
     pub fn only_gemini(&self) -> Providers {
         Providers {
@@ -845,6 +985,7 @@ impl Providers {
     /// The providers that will really be asked: those in the order that have a key.
     pub fn llms(&self) -> Vec<Llm> {
         let has_key = |llm: &Llm| match llm {
+            Llm::Tencent => self.openrouter_key.is_some(),
             Llm::Gemini => self.gemini_key.is_some(),
             Llm::Claude => self.anthropic_key.is_some(),
         };
@@ -861,6 +1002,7 @@ impl Providers {
     /// The model a provider is asked for.
     pub fn model_of(&self, llm: Llm) -> &str {
         match llm {
+            Llm::Tencent => &self.tencent_model,
             Llm::Gemini => &self.gemini_model,
             Llm::Claude => &self.claude_model,
         }
@@ -1110,6 +1252,7 @@ impl Providers {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         let kept = json!({ "at": at, "kind": kind, "by": by, "model": match by {
+            "Tencent" => &self.tencent_model,
             "Gemini" => &self.gemini_model,
             _ => &self.claude_model,
         }, "why": why, "asked": asked, "reply": reply });
@@ -1163,6 +1306,21 @@ impl Providers {
         let mut skipped = Vec::new();
         for (n, llm) in llms.iter().enumerate() {
             let (model, answer) = match llm {
+                Llm::Tencent => (
+                    self.tencent_model.as_str(),
+                    self.tencent_json(system, user, &schema)
+                        .await
+                        .and_then(|text| match has_han(&text) {
+                            // Seen on 15 Dec 2026 in a boss's line, in the middle of the
+                            // Thai. The line would be shown and read aloud as it is.
+                            true => {
+                                self.keep_reply(kind, "Tencent", "Chinese characters", user, &text);
+                                Err("the reply has Chinese characters in it".to_string())
+                            }
+                            false => checked("Tencent", text),
+                        })
+                        .map_err(|e| format!("Tencent: {e}")),
+                ),
                 Llm::Gemini => (
                     self.gemini_model.as_str(),
                     self.gemini_json(system, user, &schema)
@@ -1181,11 +1339,20 @@ impl Providers {
             };
             match answer {
                 Ok(value) => {
+                    let seconds = started.elapsed().as_secs_f64();
+                    println!(
+                        "LLM: this {kind} came from {} ({model}) in {seconds:.1} s",
+                        llm.name()
+                    );
+                    // The brief of a song; a boss or an announcer's line on its own is not one.
+                    if kind == "plan" || kind == "level" {
+                        self.note_brief(llm.name(), Some(model), Some(seconds));
+                    }
                     return Ok(Answered {
                         value,
                         by: llm.name(),
                         model: model.to_string(),
-                        seconds: started.elapsed().as_secs_f64(),
+                        seconds,
                         skipped,
                     });
                 }
@@ -1199,10 +1366,94 @@ impl Providers {
         }
         if skipped.is_empty() {
             return Err(
-                "no language model key is set (GEMINI_API_KEY or ANTHROPIC_API_KEY)".into(),
+                "no language model key is set (OPENROUTER_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY)".into(),
             );
         }
         Err(skipped.join(" · "))
+    }
+
+    /// One request to Tencent Hy4 through OpenRouter (the OpenAI-compatible
+    /// `POST {base}/chat/completions`) that must come back as JSON of the given shape: the
+    /// same instructions and the same JSON Schema that Claude gets, the schema sent as
+    /// `response_format`. One try: the caller moves on to the next provider on any error.
+    async fn tencent_json(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &Value,
+    ) -> Result<String, String> {
+        let key = self
+            .openrouter_key
+            .as_ref()
+            .ok_or("OPENROUTER_API_KEY is not set")?;
+        let mut body = json!({
+            "model": self.tencent_model,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user }
+            ],
+            // Thoughts share this budget with the answer; the longest answer (a level with
+            // its boss in three forms, in Thai) is about 900 tokens.
+            "max_tokens": 4000,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "beatmint", "strict": true, "schema": schema }
+            },
+        });
+        match self.tencent_reasoning.as_str() {
+            "default" => {}
+            "off" | "none" => {
+                body["reasoning"] = json!({ "enabled": false });
+                // Without thoughts nothing but the answer is written: a reply that runs on
+                // (it has been seen repeating itself to the limit) is cut short sooner.
+                body["max_tokens"] = json!(2000);
+            }
+            effort => body["reasoning"] = json!({ "effort": effort }),
+        }
+        let late = || format!("no reply within {} s", self.tencent_timeout.as_secs_f32());
+        let response = self
+            .http
+            .post(format!("{}/chat/completions", self.openrouter_url))
+            .bearer_auth(key)
+            .header("HTTP-Referer", OPENROUTER_REFERER)
+            .header("X-Title", OPENROUTER_TITLE)
+            .timeout(self.tencent_timeout)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| match e.is_timeout() {
+                true => late(),
+                false => e.without_url().to_string(),
+            })?;
+        let status = response.status().as_u16();
+        if !response.status().is_success() {
+            return Err(brief(status, &response.text().await.unwrap_or_default()));
+        }
+        let reply: Value = response.json().await.map_err(|e| match e.is_timeout() {
+            true => late(),
+            false => format!("unreadable reply: {}", e.without_url()),
+        })?;
+        // OpenRouter can answer 200 with an error from the provider behind it.
+        if let Some(message) = reply["error"]["message"].as_str() {
+            return Err(message.chars().take(200).collect());
+        }
+        let usage = &reply["usage"];
+        *self.tencent_usage.lock().expect("not poisoned") =
+            usage["prompt_tokens"].as_u64().map(|prompt_tokens| Usage {
+                prompt_tokens,
+                completion_tokens: usage["completion_tokens"].as_u64().unwrap_or(0),
+                cost_usd: usage["cost"].as_f64(),
+            });
+        let choice = &reply["choices"][0];
+        match choice["finish_reason"].as_str() {
+            Some("stop") | None => {}
+            Some(other) => return Err(format!("the reply stopped early ({other})")),
+        }
+        choice["message"]["content"]
+            .as_str()
+            .map(|text| unfenced(text).to_string())
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "the reply has no text".to_string())
     }
 
     /// One request to Claude that must come back as JSON of the given shape.
@@ -1892,6 +2143,227 @@ mod tests {
         (url, seen)
     }
 
+    /// A stand-in for OpenRouter on a local port, and the requests it was sent. It answers
+    /// only requests shaped the way Tencent is asked; what it answers is chosen by a word in
+    /// the player's prompt.
+    async fn openrouter() -> (String, Seen) {
+        async fn chat(
+            State(seen): State<Seen>,
+            headers: HeaderMap,
+            Json(body): Json<Value>,
+        ) -> (StatusCode, Json<Value>) {
+            seen.lock().unwrap().push(body.clone());
+            let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+            let format = &body["response_format"];
+            let shaped = header("authorization") == Some("Bearer test-openrouter")
+                && header("http-referer") == Some("https://beatmint.party")
+                && header("x-title") == Some("BeatMint")
+                && body["model"] == "tencent/hy4-flash"
+                && body["messages"][0]["role"] == "system"
+                && body["messages"][1]["role"] == "user"
+                && format["type"] == "json_schema"
+                && format["json_schema"]["strict"] == true
+                && format["json_schema"]["schema"]["additionalProperties"] == false
+                && body["reasoning"] == json!({ "enabled": false });
+            if !shaped {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": { "message": "bad shape" } })),
+                );
+            }
+            let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+            if user.contains("slow") {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            if user.contains("no credit") {
+                return (
+                    StatusCode::PAYMENT_REQUIRED,
+                    Json(json!({ "error": { "message": "Insufficient credits" } })),
+                );
+            }
+            let mut plan = json!({
+                "music_prompt": "Instrumental mor lam EDM, 128 BPM, punchy drums",
+                "title": "จาก Tencent",
+                "bpm": 128,
+                "difficulty": "normal"
+            });
+            let mut finish = "stop";
+            let content = if user.contains("garbage") {
+                "Sure! Here is the plan you asked for.".to_string()
+            } else if user.contains("wrong shape") {
+                json!({ "title": "x", "bpm": "fast" }).to_string()
+            } else if user.contains("cut off") {
+                finish = "length";
+                "{\"music_prompt\": \"Instr".to_string()
+            } else if user.contains("chinese") {
+                plan["title"] = json!("หมอลำ甘草งานวัด");
+                plan.to_string()
+            } else if user.contains("provider error") {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "error": { "message": "Provider returned error" } })),
+                );
+            } else {
+                plan.to_string()
+            };
+            let reply = json!({
+                "choices": [{ "finish_reason": finish, "message": { "role": "assistant", "content": content } }],
+                "usage": { "prompt_tokens": 1100, "completion_tokens": 602, "cost": 0.000246 }
+            });
+            (StatusCode::OK, Json(reply))
+        }
+        let seen = Seen::default();
+        let app = Router::new()
+            .route("/chat/completions", post(chat))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn tencent_is_asked_first_with_claudes_instructions_and_schema() {
+        let (tencent, seen) = openrouter().await;
+        let providers = Providers::at(&services().await).with_tencent(&tencent, LONG);
+        assert_eq!(providers.llms(), [Llm::Tencent, Llm::Claude]);
+        assert!(
+            providers
+                .llm_order()
+                .starts_with("Tencent tencent/hy4-flash -> Claude ")
+        );
+        assert_eq!(providers.last_brief(), None);
+
+        let plan = providers.plan_traced("หมอลำ EDM งานวัด").await.unwrap();
+        assert_eq!(
+            (plan.by, plan.model.as_str()),
+            ("Tencent", "tencent/hy4-flash")
+        );
+        assert_eq!(plan.value.title, "จาก Tencent");
+        assert!(plan.skipped.is_empty());
+        let sent = seen.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent["messages"][0]["content"], PLAN_SYSTEM,
+            "Claude's own instructions"
+        );
+        assert_eq!(
+            sent["response_format"]["json_schema"]["schema"],
+            plan_schema()
+        );
+        assert_eq!(
+            providers.tencent_usage(),
+            Some(Usage {
+                prompt_tokens: 1100,
+                completion_tokens: 602,
+                cost_usd: Some(0.000246)
+            })
+        );
+        // The host screen is told who wrote the brief, and nothing of what was written.
+        let last = providers.last_brief().unwrap();
+        assert_eq!(
+            (last.provider, last.model.as_deref()),
+            ("Tencent", Some("tencent/hy4-flash"))
+        );
+        assert!(last.seconds.is_some() && last.at > 1_700_000_000);
+        assert!(!format!("{providers:?}").contains("test-openrouter"));
+    }
+
+    #[tokio::test]
+    async fn a_tencent_reply_that_cannot_be_used_moves_on_to_the_next_provider() {
+        let (tencent, _) = openrouter().await;
+        let url = services().await;
+        for (prompt, why) in [
+            ("garbage please", "not JSON"),
+            ("wrong shape please", "not the JSON asked for"),
+            ("cut off please", "stopped early"),
+            ("chinese please", "Chinese characters"),
+            ("no credit please", "Insufficient credits"),
+            ("provider error please", "Provider returned error"),
+        ] {
+            let providers = Providers::at(&url).with_tencent(&tencent, LONG);
+            let plan = providers.plan_traced(prompt).await.unwrap();
+            assert_eq!(plan.by, "Claude", "{prompt}");
+            assert_eq!(plan.skipped.len(), 1, "{prompt}");
+            assert!(
+                plan.skipped[0].starts_with("Tencent: ") && plan.skipped[0].contains(why),
+                "{prompt}: {}",
+                plan.skipped[0]
+            );
+            assert!(!plan.skipped[0].contains("test-openrouter"));
+            assert_eq!(providers.last_brief().unwrap().provider, "Claude");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tencent_that_is_too_slow_moves_on_and_leaves_the_next_one_its_time() {
+        let (tencent, _) = openrouter().await;
+        let providers = Providers::at(&services().await)
+            .with_tencent(&tencent, Duration::from_millis(100))
+            .in_order("tencent,claude,gemini");
+        let started = Instant::now();
+        let plan = providers.plan_traced("slow please").await.unwrap();
+        assert_eq!(plan.by, "Claude");
+        assert!(
+            plan.skipped[0].contains("no reply within"),
+            "{}",
+            plan.skipped[0]
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(390),
+            "did not wait for Tencent"
+        );
+        // Whoever waits for the brief gives Tencent's time on top of their own.
+        let base = Duration::from_secs(20);
+        assert_eq!(providers.plan_wait(base), base + Duration::from_millis(100));
+        assert_eq!(Providers::at("http://unused").plan_wait(base), base);
+    }
+
+    #[tokio::test]
+    async fn without_its_key_tencent_is_passed_over_and_nothing_else_changes() {
+        let (url, seen) = services_seen().await;
+        // In the order, first, but OPENROUTER_API_KEY is not set.
+        let providers = Providers::at(&url)
+            .with_gemini(LONG, LONG)
+            .in_order("tencent,claude,gemini");
+        assert!(!providers.has_tencent());
+        assert_eq!(providers.llms(), [Llm::Claude, Llm::Gemini]);
+        assert_eq!(providers.llms_without_a_key(), [Llm::Tencent]);
+        let plan = providers.plan_traced("lofi").await.unwrap();
+        assert_eq!(plan.by, "Claude");
+        assert!(plan.skipped.is_empty());
+        assert!(seen.lock().unwrap().is_empty(), "nobody else was asked");
+        // Asked for alone, it says which key is missing.
+        let error = providers
+            .only_tencent()
+            .plan_traced("lofi")
+            .await
+            .unwrap_err();
+        assert!(error.contains("OPENROUTER_API_KEY"), "{error}");
+        // The default order has it first, so setting the key is all it takes.
+        let defaults = Providers::at(&url).with_gemini(LONG, LONG);
+        assert_eq!(defaults.llms(), [Llm::Gemini, Llm::Claude]);
+        let (tencent, _) = openrouter().await;
+        assert_eq!(
+            defaults.with_tencent(&tencent, LONG).llms(),
+            [Llm::Tencent, Llm::Gemini, Llm::Claude]
+        );
+    }
+
+    #[tokio::test]
+    async fn when_every_model_fails_tencent_first_the_errors_name_each() {
+        let (tencent, _) = openrouter().await;
+        let providers = Providers::at("http://127.0.0.1:1")
+            .with_tencent(&tencent, LONG)
+            .in_order("tencent,claude");
+        let error = providers.plan_traced("garbage").await.unwrap_err();
+        assert!(
+            error.starts_with("Tencent: ") && error.contains(" · Claude: "),
+            "{error}"
+        );
+        providers.note_built_in_brief();
+        assert_eq!(providers.last_brief().unwrap().provider, "built-in");
+    }
+
     const LONG: Duration = Duration::from_secs(8);
     /// The longest line `just warm-commentary` stored on 13 Dec 2026, with a few more words.
     const LONG_LINE: &str =
@@ -2133,7 +2605,14 @@ mod tests {
     #[test]
     fn llm_order_is_read_leniently_and_falls_back_to_gemini_then_claude() {
         let order = |text: &str| Llm::order(Some(text));
-        assert_eq!(Llm::order(None), (vec![Llm::Gemini, Llm::Claude], vec![]));
+        assert_eq!(
+            Llm::order(None),
+            (vec![Llm::Tencent, Llm::Gemini, Llm::Claude], vec![])
+        );
+        assert_eq!(
+            order("tencent,claude,gemini"),
+            (vec![Llm::Tencent, Llm::Claude, Llm::Gemini], vec![])
+        );
         assert_eq!(order("claude,gemini").0, [Llm::Claude, Llm::Gemini]);
         assert_eq!(
             order(" Claude , GEMINI, claude ").0,
@@ -2144,7 +2623,8 @@ mod tests {
             order("gemini,hunyuan"),
             (vec![Llm::Gemini], vec!["hunyuan".to_string()])
         );
-        assert_eq!(order("gpt, ,").0, [Llm::Gemini, Llm::Claude]);
+        // Nothing usable is the default order: Tencent (asked only with its key), Gemini, Claude.
+        assert_eq!(order("gpt, ,").0, Llm::DEFAULT_ORDER);
     }
 
     #[tokio::test]

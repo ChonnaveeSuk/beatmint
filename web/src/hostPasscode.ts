@@ -84,3 +84,32 @@ export async function closeRoundOnServer(levelId: number): Promise<{ round: numb
   if (!response.ok || typeof body?.txHash !== 'string') throw new Error(body?.message ?? `HTTP ${response.status}`)
   return { round: typeof body.round === 'number' ? body.round : null, txHash: body.txHash }
 }
+
+/** Who wrote the last brief of a song on this server: a language model, or the built-in rewrite. */
+export interface LastBrief {
+  /** "Tencent", "Gemini", "Claude" or "built-in". */
+  provider: string
+  model: string | null
+  seconds: number | null
+}
+
+/** The host screen's line about it, or null when there is nothing to say (no brief yet, MOCK_AI). */
+export function briefText(brief: LastBrief | null): string | null {
+  if (!brief) return null
+  if (brief.provider === 'built-in') return 'brief ล่าสุด: ไม่มี LLM ตอบ ใช้ตัวสำรองในเครื่อง'
+  const model = brief.model ? ` · ${brief.model}` : ''
+  const seconds = typeof brief.seconds === 'number' ? ` · ${brief.seconds.toFixed(1)} วิ` : ''
+  return `brief ล่าสุดเขียนโดย ${brief.provider}${model}${seconds}`
+}
+
+/** Asks the server who wrote the last brief. Null when it cannot say: this line is never an error on screen. */
+export async function fetchLastBrief(): Promise<LastBrief | null> {
+  try {
+    const response = await fetch('/api/host/llm', { headers: hostHeaders(), signal: AbortSignal.timeout(6000) })
+    if (!response.ok) return null
+    const body = (await response.json()) as { brief?: LastBrief | null }
+    return body.brief ?? null
+  } catch {
+    return null
+  }
+}

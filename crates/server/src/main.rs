@@ -100,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             p.elevenlabs_at_once()
         ),
         (false, None) => println!(
-            "song generation is off: set GEMINI_API_KEY or ANTHROPIC_API_KEY, and ELEVENLABS_API_KEY, or MOCK_AI=1"
+            "song generation is off: set OPENROUTER_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY, and ELEVENLABS_API_KEY, or MOCK_AI=1"
         ),
     }
     if config.public_create {

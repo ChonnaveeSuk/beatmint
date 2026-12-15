@@ -125,6 +125,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/guest/claim", post(guest_claim))
         .route("/api/host/session", post(host_session))
         .route("/api/host/songs", post(host_song))
+        .route("/api/host/llm", get(host_llm))
         .route("/api/host/mint", post(host_mint))
         .route("/api/host/close-round", post(host_close_round))
         .route("/api/raid/join", post(raid_join))
@@ -372,6 +373,25 @@ async fn host_song(
     let request: SongRequest =
         serde_json::from_slice(&body).map_err(|_| bad("bad_request", "send a prompt"))?;
     make_song(state.0, request.prompt, Asker::Host).await
+}
+
+/// `GET /api/host/llm`: which language model wrote the last brief of a song, for the host
+/// screen. `brief` is null until one has been written (and always with MOCK_AI).
+async fn host_llm(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    let live = (!state.config.mock_ai)
+        .then_some(state.providers.as_ref())
+        .flatten();
+    Ok(Json(json!({
+        "order": live.map(|providers| {
+            providers.llms().into_iter().map(|llm| llm.name()).collect::<Vec<_>>()
+        }),
+        "brief": live.and_then(|providers| providers.last_brief()),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1808,11 +1828,12 @@ async fn make_song(
                         false => providers.plan(&prompt).await.map(|plan| (plan, None)),
                     }
                 };
-                let planned = tokio::time::timeout(PLAN_WAIT, planned).await;
+                let planned = tokio::time::timeout(providers.plan_wait(PLAN_WAIT), planned).await;
                 match planned.unwrap_or_else(|_| Err("no plan in time".into())) {
                     Ok(planned) => planned,
                     Err(e) => {
                         eprintln!("FALLBACK: built-in rewrite of the prompt: {e}");
+                        providers.note_built_in_brief();
                         let nobody = Err("no language model answered".to_string());
                         (ai::fallback_plan(&prompt), Some(nobody))
                     }
