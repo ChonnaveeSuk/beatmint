@@ -80,6 +80,7 @@ doctor:
 
 # tKUB held by the deployer, score signer and relayer wallets on KUB testnet. The addresses
 # are worked out from the private keys in .env inside the script; keys are never printed.
+# KUB_NETWORK=mainnet just balances shows the same wallets' KUB on KUB Mainnet.
 balances:
     @cd web && node scripts/balances.mjs
 
@@ -776,3 +777,14 @@ fund to amount="0.2":
 # Simulate the deployment without sending transactions
 deploy-dry:
     cd contracts && forge script script/Deploy.s.sol --rpc-url {{rpc}} --legacy
+
+# KUB Mainnet (chain 96, real KUB): shows the deployer, the gas price and a simulation, then
+# asks you to type MAINNET before anything is sent. Writes deployments/mainnet.json (never
+# .env, never an existing file); the server uses it with KUB_NETWORK=mainnet.
+# MAINNET_USDT_ADDRESS=0x… uses a token that is already on mainnet instead of a new MockUSDT.
+deploy-mainnet:
+    deploy/deploy-mainnet.sh send
+
+# The same without sending anything: the simulation and its gas estimate only.
+deploy-mainnet-dry:
+    deploy/deploy-mainnet.sh dry

@@ -4,8 +4,13 @@
 import { createPublicClient, formatEther, http } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 
-const RPC = process.env.KUB_TESTNET_RPC_URL || 'https://rpc-testnet.bitkubchain.io'
-const EXPECTED_CHAIN = Number(process.env.KUB_TESTNET_CHAIN_ID || 25925)
+// KUB_NETWORK=mainnet looks at KUB Mainnet (chain 96); anything else is the testnet.
+const MAINNET = process.env.KUB_NETWORK === 'mainnet'
+const RPC = MAINNET
+  ? process.env.KUB_MAINNET_RPC_URL || 'https://rpc.bitkubchain.io'
+  : process.env.KUB_TESTNET_RPC_URL || 'https://rpc-testnet.bitkubchain.io'
+const EXPECTED_CHAIN = MAINNET ? 96 : Number(process.env.KUB_TESTNET_CHAIN_ID || 25925)
+const COIN = MAINNET ? 'KUB' : 'tKUB'
 const WALLETS = [
   { role: 'deployer', variable: 'DEPLOYER_PRIVATE_KEY', needs: 'deploying the three contracts' },
   { role: 'score signer', variable: 'SCORE_SIGNER_PRIVATE_KEY', needs: 'nothing: it only signs, it never sends a transaction' },
@@ -43,11 +48,11 @@ async function main() {
       continue
     }
     const balance = await client.getBalance({ address }).catch(() => null)
-    const shown = balance === null ? 'balance unavailable' : `${formatEther(balance)} tKUB`
+    const shown = balance === null ? 'balance unavailable' : `${formatEther(balance)} ${COIN}`
     const shared = seen.has(address) ? `  ⚠ same wallet as the ${seen.get(address)}: use separate wallets` : ''
     seen.set(address, wallet.role)
     console.log(`${wallet.role.padEnd(13)} ${address}  ${shown}${shared}`)
-    console.log(`${''.padEnd(13)} needs tKUB for ${wallet.needs}`)
+    console.log(`${''.padEnd(13)} needs ${COIN} for ${wallet.needs}`)
   }
 }
 

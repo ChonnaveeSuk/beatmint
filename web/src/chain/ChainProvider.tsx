@@ -10,10 +10,11 @@ import { ANVIL_CHAIN_ID, type Address, DEV_ACCOUNTS, type Wallet, WalletContext 
 
 function buildConfig(info: ChainInfo): Config {
   const local = info.chainId === ANVIL_CHAIN_ID
+  const mainnet = info.chainId === 96
   const chain = defineChain({
     id: info.chainId,
-    name: local ? 'Anvil (local)' : 'KUB Testnet',
-    nativeCurrency: { name: 'KUB', symbol: local ? 'ETH' : 'tKUB', decimals: 18 },
+    name: local ? 'Anvil (local)' : mainnet ? 'KUB Mainnet' : 'KUB Testnet',
+    nativeCurrency: { name: 'KUB', symbol: local ? 'ETH' : mainnet ? 'KUB' : 'tKUB', decimals: 18 },
     rpcUrls: { default: { http: [info.rpcUrl] } },
     blockExplorers: info.explorerUrl ? { default: { name: 'KubScan', url: info.explorerUrl } } : undefined,
   })

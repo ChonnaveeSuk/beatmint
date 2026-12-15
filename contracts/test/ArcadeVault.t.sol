@@ -333,7 +333,7 @@ contract ArcadeVaultScoreTest is VaultFixture {
         vault.submitScore(playId, 100, deadline, otherVault);
 
         bytes memory thisChain = _sign(SIGNER_KEY, vault, playId, alice, levelId, 100, deadline);
-        vm.chainId(96); // same contract address on KUB mainnet
+        vm.chainId(block.chainid + 1); // same contract address on another chain (the test itself may run as chain 96)
         vm.expectRevert(ArcadeVault.BadSignature.selector);
         vm.prank(alice);
         vault.submitScore(playId, 100, deadline, thisChain);

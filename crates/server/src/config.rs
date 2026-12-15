@@ -146,6 +146,86 @@ pub fn default_tx_type(chain_id: u64) -> &'static str {
     }
 }
 
+/// KUB_NETWORK: the one setting that picks the chain. Empty or "testnet" is KUB Testnet
+/// (25925), "mainnet" is KUB Mainnet (96).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Testnet,
+    Mainnet,
+}
+
+impl Network {
+    pub fn parse(text: Option<&str>) -> Result<Network, String> {
+        match text {
+            None | Some("testnet") => Ok(Network::Testnet),
+            Some("mainnet") => Ok(Network::Mainnet),
+            Some(_) => Err("KUB_NETWORK must be testnet or mainnet".into()),
+        }
+    }
+
+    pub fn chain_id(self) -> u64 {
+        match self {
+            Network::Testnet => 25925,
+            Network::Mainnet => 96,
+        }
+    }
+
+    /// The variable that replaces the default RPC address of this network.
+    pub fn rpc_variable(self) -> &'static str {
+        match self {
+            Network::Testnet => "KUB_TESTNET_RPC_URL",
+            Network::Mainnet => "KUB_MAINNET_RPC_URL",
+        }
+    }
+
+    pub fn default_rpc_url(self) -> &'static str {
+        match self {
+            Network::Testnet => "https://rpc-testnet.bitkubchain.io",
+            Network::Mainnet => "https://rpc.bitkubchain.io",
+        }
+    }
+
+    pub fn explorer_url(self) -> &'static str {
+        match self {
+            Network::Testnet => "https://testnet.kubscan.com",
+            Network::Mainnet => "https://www.kubscan.com",
+        }
+    }
+}
+
+/// The three contract addresses from a deployment file (deployments/mainnet.json, written by
+/// `just deploy-mainnet`). No file means nothing is deployed yet. A file made for another
+/// chain is refused.
+pub fn read_deployment(
+    file: &std::path::Path,
+    chain_id: u64,
+) -> Result<Option<(Address, Address, Address)>, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", file.display())),
+    };
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+    if json["chainId"].as_u64() != Some(chain_id) {
+        return Err(format!(
+            "{} is not a deployment on chain {chain_id}",
+            file.display()
+        ));
+    }
+    let field = |name: &str| {
+        json[name]
+            .as_str()
+            .and_then(|text| text.parse::<Address>().ok())
+            .ok_or_else(|| format!("{}: {name} is not a valid address", file.display()))
+    };
+    Ok(Some((
+        field("usdt")?,
+        field("levelNft")?,
+        field("arcadeVault")?,
+    )))
+}
+
 impl Config {
     pub fn from_env() -> Result<Config, String> {
         let number = |name: &str, default: u64| match var(name) {
@@ -155,20 +235,35 @@ impl Config {
                 .map_err(|_| format!("{name} must be a whole number")),
         };
         let port = number("PORT", 8787)?;
-        let chain = match (
-            address("MOCK_USDT_ADDRESS")?,
-            address("LEVEL_NFT_ADDRESS")?,
-            address("ARCADE_VAULT_ADDRESS")?,
-        ) {
-            (Some(usdt), Some(levels), Some(vault)) => {
-                // RPC_URL / CHAIN_ID point the server at another chain (local anvil).
-                let chain_id = match var("CHAIN_ID") {
-                    Some(_) => number("CHAIN_ID", 0)?,
-                    None => number("KUB_TESTNET_CHAIN_ID", 25925)?,
+        let network = Network::parse(var("KUB_NETWORK").as_deref())?;
+        // CHAIN_ID set by hand means a chain of its own (local anvil): the addresses then
+        // come from the environment whatever KUB_NETWORK says.
+        let custom_chain = var("CHAIN_ID").is_some();
+        let addresses = if network == Network::Mainnet && !custom_chain {
+            // Mainnet addresses live in a file of their own, so the testnet addresses in
+            // .env can never be used on mainnet by mistake.
+            let file = var("DEPLOYMENTS_FILE").unwrap_or_else(|| "deployments/mainnet.json".into());
+            read_deployment(std::path::Path::new(&file), network.chain_id())?
+        } else {
+            match (
+                address("MOCK_USDT_ADDRESS")?,
+                address("LEVEL_NFT_ADDRESS")?,
+                address("ARCADE_VAULT_ADDRESS")?,
+            ) {
+                (Some(usdt), Some(levels), Some(vault)) => Some((usdt, levels, vault)),
+                _ => None,
+            }
+        };
+        let chain = match addresses {
+            Some((usdt, levels, vault)) => {
+                let chain_id = match (custom_chain, network) {
+                    (true, _) => number("CHAIN_ID", 0)?,
+                    (false, Network::Testnet) => number("KUB_TESTNET_CHAIN_ID", 25925)?,
+                    (false, Network::Mainnet) => network.chain_id(),
                 };
                 let rpc_url = var("RPC_URL")
-                    .or_else(|| var("KUB_TESTNET_RPC_URL"))
-                    .unwrap_or_else(|| "https://rpc-testnet.bitkubchain.io".into());
+                    .or_else(|| var(network.rpc_variable()))
+                    .unwrap_or_else(|| network.default_rpc_url().into());
                 Some(ChainConfig {
                     public_rpc_url: var("PUBLIC_RPC_URL").unwrap_or_else(|| rpc_url.clone()),
                     rpc_url,
@@ -176,12 +271,10 @@ impl Config {
                     usdt,
                     levels,
                     vault,
-                    explorer_url: var("EXPLORER_URL").unwrap_or_else(|| {
-                        if chain_id == 25925 {
-                            "https://testnet.kubscan.com".into()
-                        } else {
-                            String::new()
-                        }
+                    explorer_url: var("EXPLORER_URL").unwrap_or_else(|| match chain_id {
+                        25925 => Network::Testnet.explorer_url().into(),
+                        96 => Network::Mainnet.explorer_url().into(),
+                        _ => String::new(),
                     }),
                     tx_type: match var("TX_TYPE").as_deref() {
                         None => default_tx_type(chain_id).into(),
@@ -263,7 +356,55 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_tx_type, is_temporary_url};
+    use super::{Network, default_tx_type, is_temporary_url, read_deployment};
+
+    #[test]
+    fn the_network_setting_picks_the_chain() {
+        assert_eq!(Network::parse(None), Ok(Network::Testnet));
+        assert_eq!(Network::parse(Some("testnet")), Ok(Network::Testnet));
+        assert_eq!(Network::parse(Some("mainnet")), Ok(Network::Mainnet));
+        assert!(Network::parse(Some("Mainnet ")).is_err());
+        assert_eq!(Network::Testnet.chain_id(), 25925);
+        assert_eq!(Network::Mainnet.chain_id(), 96);
+        assert_eq!(
+            Network::Mainnet.default_rpc_url(),
+            "https://rpc.bitkubchain.io"
+        );
+        assert_eq!(Network::Mainnet.explorer_url(), "https://www.kubscan.com");
+    }
+
+    #[test]
+    fn a_deployment_file_is_read_only_for_its_own_chain() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/tmp/deployment-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mainnet.json");
+        assert_eq!(read_deployment(&file, 96), Ok(None));
+        std::fs::write(
+            &file,
+            r#"{"chainId":96,"usdt":"0x5FbDB2315678afecb367f032d93F642f64180aa3","levelNft":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","arcadeVault":"0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"}"#,
+        )
+        .unwrap();
+        let (usdt, levels, vault) = read_deployment(&file, 96).unwrap().unwrap();
+        assert_eq!(
+            format!("{usdt:#x}"),
+            "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        );
+        assert_eq!(
+            format!("{levels:#x}"),
+            "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512"
+        );
+        assert_eq!(
+            format!("{vault:#x}"),
+            "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
+        );
+        assert!(read_deployment(&file, 25925).is_err());
+        std::fs::write(&file, r#"{"chainId":96,"usdt":"0x1"}"#).unwrap();
+        assert!(read_deployment(&file, 96).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn addresses_that_will_not_last_are_recognised() {
