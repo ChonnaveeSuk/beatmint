@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeatMint: เอกสารซ้อมก่อน pitch</title>
+<style>
+  @page { size: A4; margin: 13mm 13mm 14mm; }
+  :root { --ink:#14171c; --soft:#4d5663; --line:#d5dae1; --bg:#f4f6f8; --kub:#0a7d4f; --warn:#a8480a; --sol:#6a3fc4; --ai:#1f5fbf; }
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans Thai", "Sarabun", "Leelawadee UI", "Tahoma", sans-serif; color: var(--ink); font-size: 10.6pt; line-height: 1.5; margin: 0 auto; max-width: 820px; padding: 0 12px; }
+  h1 { font-size: 21pt; margin: 0 0 2px; line-height: 1.25; }
+  h2 { font-size: 14.5pt; margin: 0 0 6px; padding: 5px 0 4px; border-bottom: 2.5px solid var(--ink); break-after: avoid; }
+  h3 { font-size: 11.3pt; margin: 11px 0 3px; break-after: avoid; }
+  p { margin: 4px 0; }
+  ul, ol { margin: 3px 0 5px; padding-left: 19px; }
+  li { margin: 1.5px 0; }
+  section { break-before: page; padding-top: 2px; }
+  section.same { break-before: auto; margin-top: 14px; }
+  code { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 8.6pt; background: var(--bg); padding: 0 3px; border-radius: 3px; overflow-wrap: anywhere; }
+  table { border-collapse: collapse; width: 100%; margin: 5px 0 8px; font-size: 9.6pt; }
+  th, td { border: 1px solid var(--line); padding: 3.5px 6px; vertical-align: top; text-align: left; }
+  th { background: var(--bg); font-weight: 600; }
+  tr { break-inside: avoid; }
+  .sub { color: var(--soft); font-size: 9.6pt; }
+  .toc { columns: 2; column-gap: 26px; font-size: 10.4pt; padding-left: 0; list-style: none; }
+  .toc li { display: flex; gap: 6px; break-inside: avoid; border-bottom: 1px dotted var(--line); padding: 2px 0; }
+  .toc span:first-child { flex: 1; }
+  .box { border: 1px solid var(--line); border-left: 4px solid var(--kub); background: var(--bg); padding: 5px 9px; margin: 6px 0; break-inside: avoid; border-radius: 3px; }
+  .box.warn { border-left-color: var(--warn); }
+  .box.sol { border-left-color: var(--sol); }
+  .flow { margin: 4px 0 8px; }
+  .step { border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; background: #fff; break-inside: avoid; }
+  .step b.n { display: inline-block; min-width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 10px; background: var(--ink); color: #fff; font-size: 8.8pt; margin-right: 5px; }
+  .step .who { color: var(--kub); font-weight: 600; }
+  .arrow { text-align: center; line-height: 1; font-size: 11pt; color: var(--soft); margin: 1px 0; }
+  .tx { font-size: 8.6pt; color: var(--soft); display: block; margin-top: 1px; overflow-wrap: anywhere; }
+  .q { break-inside: avoid; margin: 5px 0; }
+  .q b { display: block; }
+  .tag { display: inline-block; font-size: 8.4pt; font-weight: 600; color: #fff; background: var(--ink); border-radius: 3px; padding: 0 6px; margin-top: 8px; }
+  .no { color: var(--warn); font-weight: 600; }
+  svg { max-width: 100%; height: auto; display: block; margin: 4px auto; }
+  svg text { font-family: "Noto Sans Thai", "Sarabun", "Leelawadee UI", "Tahoma", sans-serif; }
+  @media screen and (max-width: 560px) { .toc { columns: 1; } body { font-size: 12pt; } table { font-size: 10.5pt; } }
+</style>
+</head>
+<body>
+
+<section class="same">
+<h1>BeatMint: เอกสารซ้อมก่อน pitch</h1>
+<p class="sub">สำหรับเจ้าของโปรเจกต์ · 15 ธ.ค. 2026 · ข้อมูลจากโค้ดใน repo, <code>deployments/mainnet.json</code>, รายงาน QA และ tx จริงของวันนี้ · จุดที่ตรวจไม่ได้เขียนว่า "ยังไม่ได้ยืนยัน"</p>
+
+<h3>สารบัญ</h3>
+<ul class="toc">
+  <li><span>1. ภาพรวม</span><span>หน้า 1</span></li>
+  <li><span>2. ส่วนประกอบทุกชิ้น</span><span>หน้า 2</span></li>
+  <li><span>3. กระเป๋า 3 ใบ + guest wallet</span><span>หน้า 4</span></li>
+  <li><span>4. สี่ flow ทีละขั้น</span><span>หน้า 5</span></li>
+  <li><span>5. เส้นทางเงิน</span><span>หน้า 7</span></li>
+  <li><span>6. กันโกง</span><span>หน้า 8</span></li>
+  <li><span>7. ข้อจำกัดที่ต้องพูดให้ตรง</span><span>หน้า 9</span></li>
+  <li><span>8. คำถามกรรมการ 20 + 5 ข้อ</span><span>หน้า 10</span></li>
+  <li><span>9. คำที่ห้ามพูด</span><span>หน้า 12</span></li>
+  <li><span>10. Runbook เดโม 3 นาที</span><span>หน้า 13</span></li>
+  <li><span>11. อภิธานศัพท์</span><span>หน้า 14</span></li>
+  <li><span>ท้ายเล่ม: จุดที่ยังไม่ได้ยืนยัน</span><span>หน้า 14</span></li>
+</ul>
+</section>
+
+<section class="same" id="s1">
+<h2>1. ภาพรวม</h2>
+<p>BeatMint คือเกมกดตามจังหวะ 4 เลน ผู้เล่นพิมพ์ prompt แล้ว AI แต่งเพลงและสร้างบอส ด่านถูก mint เป็น NFT บน KUB Mainnet ค่าเล่นเป็น USDT แบ่งโดย contract ทั้งห้องตีบอสตัวเดียวกันจากมือถือ</p>
+
+<svg viewBox="0 0 780 372" role="img" aria-label="แผนภาพระบบ">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#14171c"/></marker></defs>
+  <g font-size="12.5" fill="#14171c">
+    <rect x="8" y="22" width="150" height="74" rx="7" fill="#fff" stroke="#14171c" stroke-width="1.6"/>
+    <text x="83" y="45" text-anchor="middle" font-weight="700">มือถือผู้เล่น</text>
+    <text x="83" y="63" text-anchor="middle" font-size="11">เว็บ + engine (WASM)</text>
+    <text x="83" y="80" text-anchor="middle" font-size="11">guest wallet ในเบราว์เซอร์</text>
+
+    <rect x="8" y="126" width="150" height="62" rx="7" fill="#fff" stroke="#14171c" stroke-width="1.6"/>
+    <text x="83" y="150" text-anchor="middle" font-weight="700">จอ host (/host)</text>
+    <text x="83" y="169" text-anchor="middle" font-size="11">บอส · QR · leaderboard</text>
+
+    <rect x="196" y="74" width="112" height="62" rx="7" fill="#f4f6f8" stroke="#4d5663" stroke-dasharray="5 3"/>
+    <text x="252" y="99" text-anchor="middle" font-weight="700" font-size="12">Cloudflare Tunnel</text>
+    <text x="252" y="118" text-anchor="middle" font-size="11">beatmint.party</text>
+
+    <rect x="346" y="40" width="170" height="130" rx="7" fill="#fff" stroke="#14171c" stroke-width="2.2"/>
+    <text x="431" y="62" text-anchor="middle" font-weight="700">server บนโน้ตบุ๊ก</text>
+    <text x="431" y="80" text-anchor="middle" font-size="11">Rust · พอร์ต 8787</text>
+    <text x="431" y="100" text-anchor="middle" font-size="11">replay + เซ็นคะแนน</text>
+    <text x="431" y="117" text-anchor="middle" font-size="11">relayer · minter</text>
+    <text x="431" y="134" text-anchor="middle" font-size="11">เก็บเพลงและ beatmap</text>
+    <text x="431" y="151" text-anchor="middle" font-size="11">สถานะ HP ของบอส</text>
+
+    <rect x="584" y="8" width="188" height="92" rx="7" fill="#fff" stroke="#1f5fbf" stroke-width="1.8"/>
+    <text x="678" y="30" text-anchor="middle" font-weight="700" fill="#1f5fbf">AI ภายนอก</text>
+    <text x="678" y="49" text-anchor="middle" font-size="11">Claude → Tencent Hy4 → Gemini</text>
+    <text x="678" y="66" text-anchor="middle" font-size="11">(คิดเพลงและบอส)</text>
+    <text x="678" y="85" text-anchor="middle" font-size="11">ElevenLabs: เพลง เสียงพากย์ SFX</text>
+
+    <rect x="584" y="124" width="188" height="108" rx="7" fill="#fff" stroke="#0a7d4f" stroke-width="2.2"/>
+    <text x="678" y="146" text-anchor="middle" font-weight="700" fill="#0a7d4f">KUB Mainnet (chain 96)</text>
+    <text x="678" y="166" text-anchor="middle" font-size="11">LevelNFT: ด่านเป็น NFT</text>
+    <text x="678" y="184" text-anchor="middle" font-size="11">ArcadeVault: เงิน คะแนน รอบ</text>
+    <text x="678" y="202" text-anchor="middle" font-size="11">USDT (Bridged Tether USD)</text>
+    <text x="678" y="220" text-anchor="middle" font-size="11">ตรวจได้บน KubScan</text>
+
+    <rect x="584" y="262" width="188" height="64" rx="7" fill="#fff" stroke="#6a3fc4" stroke-width="1.8"/>
+    <text x="678" y="285" text-anchor="middle" font-weight="700" fill="#6a3fc4">Solana devnet</text>
+    <text x="678" y="304" text-anchor="middle" font-size="11">memo ของทุก mint และปิดรอบ</text>
+  </g>
+  <g stroke="#14171c" stroke-width="1.5" fill="none" marker-end="url(#a)">
+    <path d="M158 62 L196 92"/><path d="M158 154 L196 122"/>
+    <path d="M308 105 L346 105"/>
+    <path d="M516 66 L584 54"/>
+    <path d="M516 122 L584 160"/>
+    <path d="M500 170 L584 284"/>
+  </g>
+  <path d="M83 188 L83 346 L678 346 L678 326" stroke="#0a7d4f" stroke-width="1.3" fill="none" stroke-dasharray="5 4"/>
+  <path d="M740 346 L740 232" stroke="#0a7d4f" stroke-width="1.3" fill="none" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M678 346 L740 346" stroke="#0a7d4f" stroke-width="1.3" fill="none" stroke-dasharray="5 4"/>
+  <text x="300" y="363" font-size="11" fill="#0a7d4f">เส้นประ: เบราว์เซอร์อ่านข้อมูลจาก chain เองผ่าน RPC (อ่านอย่างเดียว ไม่ส่งธุรกรรม)</text>
+  <g font-size="10.5" fill="#4d5663">
+    <text x="524" y="48">ขอเพลง/บอส</text>
+    <text x="524" y="134">ส่ง tx</text>
+    <text x="508" y="246">memo</text>
+  </g>
+</svg>
+
+<div class="box">
+<b>จำ 4 ประโยคนี้</b>
+<ul>
+  <li>เงินและกติกาอยู่ใน contract บน KUB Mainnet server แตะเงินรางวัลไม่ได้</li>
+  <li>server ทำ 3 อย่างแทนผู้เล่น: จ่าย gas, ออกค่าเล่น 0.001 USDT, เซ็นรับรองคะแนนหลังเล่นซ้ำ</li>
+  <li>ผู้เล่นไม่ต้องมี wallet เบราว์เซอร์สร้างกระเป๋าชั่วคราวให้ และเซ็นคำขอเล่นด้วยกุญแจนั้น</li>
+  <li>Solana เป็นสำเนาบันทึกทางเดียวบน devnet ไม่มีเงินหรือสินทรัพย์ข้าม chain</li>
+</ul>
+</div>
+</section>
+
+<section id="s2">
+<h2>2. ส่วนประกอบทุกชิ้น</h2>
+<table>
+<tr><th style="width:19%">ชิ้น</th><th style="width:36%">ทำอะไร</th><th style="width:19%">อยู่ไฟล์ไหน</th><th>ทำไมออกแบบแบบนี้</th></tr>
+<tr><td><b>Engine วางโน้ต</b></td><td>ฟังไฟล์เพลง หาจังหวะกระแทก (onset) และ tempo แล้ววางโน้ตลงตาราง 4 เลน มี 3 ระดับความยาก ตัดสิน Perfect ±45 ms, Great ±90, Good ±135 ผลลัพธ์คือ beatmap และ hash (keccak256) ของมัน</td><td><code>crates/engine/src</code> <code>generate.rs</code> <code>onset.rs</code> <code>tempo.rs</code> <code>judge.rs</code></td><td>เขียนด้วย Rust ครั้งเดียว compile เป็น WASM ให้มือถือ และใช้ตัวเดิมบน server จึงได้คะแนนเท่ากันทุกที่ นี่คือฐานของการกันโกง</td></tr>
+<tr><td><b>AI routing</b></td><td>ถาม LLM ให้คิดแผนเพลง ชื่อบอส และบทพูด ลำดับ Claude → Tencent Hy4 (ผ่าน OpenRouter) → Gemini → ชุดสำรองในโค้ด ตัวไหนช้า error หรือตอบไม่ผ่านตัวตรวจ ก็ข้ามไปตัวถัดไป Tencent ได้ 12 วิ Gemini 8 วิ รวมรอไม่เกิน 32 วิ</td><td><code>crates/server/src</code> <code>providers.rs</code> <code>ai.rs</code> <code>boss.rs</code></td><td>บนเวทีห้ามค้าง ถ้า AI ทุกตัวล่ม ด่านยังเกิดได้จากชุดสำรอง เปลี่ยนลำดับได้ด้วย <code>LLM_ORDER</code> ไม่ต้องแก้โค้ด</td></tr>
+<tr><td><b>ตัวตรวจภาษาไทย</b></td><td>ชื่อบอสและบทพูดต้องเป็นอักษรไทยล้วน มีอักษรละตินหรือจีนปนจะถูกปฏิเสธ มีรายการคำหยาบ 13 คำ เหตุที่ข้ามแสดงบน /host</td><td><code>providers.rs</code> (<code>unspeakable</code>, <code>spoken_fault</code>), <code>boss.rs</code></td><td>ElevenLabs อ่านข้อความนี้ออกเสียงต่อหน้าคนทั้งห้อง คำอังกฤษปนทำให้เสียงพากย์เพี้ยน</td></tr>
+<tr><td><b>ElevenLabs</b></td><td>3 งาน: แต่งเพลง (<code>/v1/music</code>), พากย์เสียงบอสและผู้บรรยาย (text to speech), เสียงเอฟเฟกต์ เรียกพร้อมกันได้ไม่เกิน 3 คำขอ</td><td><code>providers.rs</code> <code>announcer.rs</code> <code>transcode.rs</code></td><td>เพลงใหม่ทุกด่านคือจุดขาย เพดาน 3 คำขอมาจากข้อจำกัดของบัญชี (บันทึกใน <code>docs/DECISIONS.md</code>)</td></tr>
+<tr><td><b>Relayer</b></td><td>กระเป๋าของ server ที่ส่งธุรกรรมแทน guest: <code>playFor</code>, <code>submitScoreFor</code>, <code>claimPrizeFor</code> จ่าย gas เป็น KUB และออกค่าเล่นเป็น USDT มีคิว nonce และ rate limit ต่อผู้เล่น (ค่าเริ่มต้น 8 tx ต่อนาที)</td><td><code>crates/server/src/relayer.rs</code></td><td>ผู้ชมในห้องไม่มี KUB และไม่มี wallet ถ้าต้องติดตั้งก่อนจะไม่มีใครได้เล่นใน 3 นาที</td></tr>
+<tr><td><b>Deployer / minter</b></td><td>กระเป๋าที่ deploy contract เป็น owner ของ ArcadeVault และเป็นกระเป๋าที่ server ใช้ mint ด่านจาก /host กับปิดรอบ</td><td><code>lib.rs</code> (<code>host_mint</code>, <code>host_close_round</code>), <code>host.rs</code></td><td>แยกจาก relayer โดยตั้งใจ กุญแจที่ผู้เล่นทั้งห้องใช้ผ่าน API ต้องไม่ใช่กุญแจที่ถือ NFT และสิทธิ์ owner</td></tr>
+<tr><td><b>Score signer</b></td><td>กุญแจที่เซ็นรับรองคะแนนแบบ EIP-712 หลัง server เล่นซ้ำจาก log การกด ไม่ส่งธุรกรรมเอง ไม่ถือเงิน</td><td><code>crates/server/src/signer.rs</code>, <code>lib.rs</code> (<code>post_score</code>)</td><td>contract คำนวณคะแนนเองไม่ได้ (แพงเกิน) จึงเชื่อลายเซ็นของกุญแจนี้ใบเดียว</td></tr>
+<tr><td><b>Guest wallet</b></td><td>กุญแจที่เบราว์เซอร์สุ่มขึ้นตอนเข้าเว็บ เก็บใน localStorage ใช้เซ็นคำขอเล่น (EIP-712 <code>Play</code>) และเป็นที่อยู่รับรางวัล</td><td><code>web/src/chain/guest.ts</code>, <code>ui.tsx</code></td><td>สแกน QR แล้วเล่นได้ทันที ตัวตนบน chain ยังเป็นของผู้เล่นจริง ไม่ใช่ของ server</td></tr>
+<tr><td><b>LevelNFT</b></td><td>ERC-721 ชื่อ "BeatMint Level" ใครก็ mint ได้ เก็บผู้สร้าง (<code>creatorOf</code>) และ hash ของ beatmap (<code>beatmapHashOf</code>) ไม่มี owner</td><td><code>contracts/src/LevelNFT.sol</code></td><td>hash ผูกด่านกับ beatmap ชุดเดียว แก้โน้ตทีหลังไม่ได้ สิทธิ์ปิดรอบโอนได้พร้อม NFT</td></tr>
+<tr><td><b>ArcadeVault</b></td><td>รับค่าเล่น แบ่ง 70/30 เก็บ leaderboard 10 อันดับต่อรอบ ตรวจลายเซ็นคะแนน ปิดรอบ จ่ายรางวัล</td><td><code>contracts/src/ArcadeVault.sol</code></td><td>เงินทุกบาทเดินตามกติกาใน contract ที่ verify แล้ว ใครก็อ่านได้</td></tr>
+<tr><td><b>Solana mirror</b></td><td>ฟัง event <code>LevelMinted</code> และ <code>RoundClosed</code> บน KUB แล้วเขียน memo บน Solana devnet พร้อม tx hash ของ KUB ลอง 3 ครั้ง ถ้าไม่ผ่านลองใหม่ทุกนาทีอีกไม่เกิน 10 ครั้ง ทำงานเมื่อ <code>SOLANA_MIRROR=1</code></td><td><code>crates/server/src/solana.rs</code></td><td>ไม่มีคำขอไหนรอ Solana ถ้า Solana ล่ม เกมบน KUB เดินต่อ โค้ดตรวจ genesis ของ devnet จึงส่งไป mainnet ของ Solana ไม่ได้</td></tr>
+<tr><td><b>Cloudflare Tunnel</b></td><td>ทำให้ server บนโน้ตบุ๊กมีที่อยู่ HTTPS สาธารณะ (beatmint.party) โดยไม่ต้องเปิดพอร์ต</td><td><code>justfile</code> (<code>tunnel</code>), <code>docs/HOSTING.md</code></td><td>เร็วที่สุดสำหรับคนเดียวในเวลา 2 สัปดาห์ แลกกับจุดล่มจุดเดียวที่โน้ตบุ๊ก</td></tr>
+<tr><td><b>RPC cache / backoff</b></td><td>เก็บราคา gas, ยอด KUB และสถานะ USDT ของ relayer ไว้ 30 วิ เจอ "Rate limit exceeded" (-32005) จะรอตามที่ RPC บอก (ไม่เกิน 10 วิ) แล้วถามซ้ำอีก 2 ครั้ง จอ raid ใช้คำตอบเรื่องด่านร่วมกัน 3 วิ</td><td><code>chain.rs</code>, <code>relayer.rs</code> (commit <code>c6847e7</code>)</td><td>วันนี้ RPC สาธารณะตัดโควตา ผู้เล่นเห็น "the transaction would fail" ทั้งที่ contract ปกติ ตอนนี้ rate limit ถูกรายงานว่า "ติดต่อ chain ไม่ได้ ลองใหม่"</td></tr>
+</table>
+<p class="sub">ตัวแปร RPC: <code>KUB_MAINNET_RPC_URL</code> (server ใช้) และ <code>PUBLIC_RPC_URL</code> (ส่งให้เบราว์เซอร์) RPC สำรอง <code>https://rpc.kubchain.io</code> ตอบ chain id 0x60 (ตรวจวันนี้ 1 คำขอ)</p>
+</section>
+
+<section id="s3">
+<h2>3. กระเป๋า 3 ใบของระบบ + guest wallet</h2>
+<table>
+<tr><th style="width:17%">กระเป๋า</th><th style="width:20%">กุญแจอยู่ที่ไหน</th><th style="width:31%">จ่ายอะไร / ทำอะไร</th><th>ทำอะไรไม่ได้</th></tr>
+<tr><td><b>Deployer</b><br><code>0x5a6b…fdd5</code></td><td><code>.env</code> บนโน้ตบุ๊ก ตัวแปร <code>DEPLOYER_PRIVATE_KEY</code> (หรือ <code>CREATOR_PRIVATE_KEY</code> ถ้าตั้งไว้)</td><td>จ่าย gas ตอน deploy, mint ด่านจาก /host, ปิดรอบ เป็นผู้สร้างด่าน 1 จึงได้ส่วนแบ่ง 70% และเป็น owner ของ vault (เปลี่ยน score signer และ relayer ได้)</td><td>ถอนเงินรางวัลของรอบไม่ได้ ปิดรอบก่อน 60 วิไม่ได้ เลือกผู้ชนะไม่ได้ (contract ใช้อันดับ 1 ของ leaderboard)</td></tr>
+<tr><td><b>Relayer</b><br><code>0x4699…9b11</code></td><td><code>.env</code> ตัวแปร <code>RELAYER_PRIVATE_KEY</code></td><td>จ่าย gas ของ <code>playFor</code>, <code>submitScoreFor</code>, <code>claimPrizeFor</code> และออกค่าเล่น 0.001 USDT ต่อรอบจากยอดของตัวเอง (approve ให้ vault ไว้แล้ว)</td><td>เล่นแทนใครไม่ได้ถ้าไม่มีลายเซ็นของ guest คนนั้น แก้คะแนนไม่ได้ รับรางวัลเข้าตัวเองไม่ได้ (เงินไปที่ผู้ชนะเท่านั้น)</td></tr>
+<tr><td><b>Score signer</b><br><code>0xe194…E1D5</code></td><td><code>.env</code> ตัวแปร <code>SCORE_SIGNER_PRIVATE_KEY</code></td><td>เซ็นคะแนนนอก chain ไม่ต้องมี KUB ไม่ต้องมี USDT</td><td>ไม่ถือเงิน ไม่ส่งธุรกรรม ลายเซ็นหนึ่งใช้ได้กับการเล่นครั้งเดียว ผู้เล่นคนเดียว ด่านเดียว vault นี้ chain นี้ และหมดอายุ (ค่าเริ่มต้น 600 วิ)</td></tr>
+<tr><td><b>Guest wallet</b><br>คนละใบต่อเบราว์เซอร์</td><td>localStorage ในเบราว์เซอร์ของผู้เล่น server ไม่เคยเห็นกุญแจ</td><td>เซ็นคำขอเล่น รับรางวัล USDT ไม่จ่ายอะไรเลย (มี 0 KUB)</td><td>ส่งธุรกรรมเองไม่ได้เพราะไม่มี gas จึงย้าย USDT ออกไม่ได้ในวันนี้ ล้างเบราว์เซอร์แล้วกุญแจหาย</td></tr>
+</table>
+<div class="box warn">
+<b>จุดที่ต้องรู้ไว้ตอบ</b>
+<ul>
+  <li>กุญแจ 3 ใบของระบบอยู่ในไฟล์เดียวบนโน้ตบุ๊กเครื่องเดียว ไม่มี multisig</li>
+  <li>owner เรียก <code>setScoreSigner</code> และ <code>setRelayer</code> ได้ คนที่ถือกุญแจ deployer จึงตั้ง signer ใหม่แล้วเซ็นคะแนนปลอมได้ นี่คือจุดที่ต้องเชื่อใจผู้ดูแล</li>
+  <li><code>claimPrizeFor</code> ใครเรียกก็ได้ เงินไปที่ผู้ชนะเสมอ จึงไม่ต้องมีลายเซ็น</li>
+  <li><code>submitScoreFor</code> ใครเรียกก็ได้เช่นกัน ลายเซ็นของ score signer คือสิ่งที่ contract ตรวจ</li>
+</ul>
+</div>
+<p class="sub">address เต็ม: LevelNFT <code>0x32db998a6c626B9236ee136fE144093D7e432CCA</code> · ArcadeVault <code>0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3</code> · USDT <code>0x21CdC3706B8C7B1836Df0E533Dd884069521350B</code> · relayer <code>0x46994227122956135FBc5752070Ee91860319b11</code> · deployer <code>0x5a6baDAF2E10a195020D99F46FCD3510bE73fdd5</code> · deploy เมื่อ 15 ธ.ค. 12:52</p>
+</section>
+
+<section id="s4">
+<h2>4. สี่ flow ทีละขั้น</h2>
+
+<h3>A. สร้างด่าน</h3>
+<div class="flow">
+<div class="step"><b class="n">1</b><span class="who">host</span> พิมพ์ prompt บน /host (ต้องใส่ passcode) กด "สร้างด่าน + บอส"</div><div class="arrow">↓</div>
+<div class="step"><b class="n">2</b><span class="who">server</span> ถาม LLM ตามลำดับ ได้แผนเพลง ชื่อบอส 3 ร่าง และบทพูด ผ่านตัวตรวจภาษาไทย</div><div class="arrow">↓</div>
+<div class="step"><b class="n">3</b><span class="who">ElevenLabs</span> แต่งเพลง พากย์เสียงบอส ทำเสียงเอฟเฟกต์</div><div class="arrow">↓</div>
+<div class="step"><b class="n">4</b><span class="who">engine</span> ฟังเพลง วางโน้ต ได้ beatmap และ hash server เก็บไฟล์ไว้ในโฟลเดอร์ <code>data/</code></div><div class="arrow">↓</div>
+<div class="step"><b class="n">5</b><span class="who">deployer</span> ส่ง <code>LevelNFT.mint(uri, beatmapHash)</code> ได้ levelId ผู้ส่งคือผู้สร้างด่าน
+<span class="tx">ตัวอย่างจริง (ด่าน 1): 0x68cdc56e4189f86018451c0558cf6a45ca1f0d9eb478d2079f9be1cc2bdab14d</span></div><div class="arrow">↓</div>
+<div class="step"><b class="n">6</b><span class="who">Solana mirror</span> เขียน memo ของ mint บน devnet
+<span class="tx">memo จริง: VTsJrrNtchQ8NSdiFXbsgoN4oDgCJfabYKraAFMy6i93BmYHFPHffKdGuPqYD1LJCS7SeQz87t9ZgUgJmjbUXSE</span></div>
+</div>
+
+<h3>B. เล่น</h3>
+<div class="flow">
+<div class="step"><b class="n">1</b><span class="who">มือถือ</span> สแกน QR เบราว์เซอร์สร้าง guest wallet กด PAY TO PLAY</div><div class="arrow">↓</div>
+<div class="step"><b class="n">2</b><span class="who">มือถือ</span> อ่าน <code>playNonces</code> ของตัวเองจาก chain แล้วเซ็นข้อความ <code>Play(player, levelId, nonce, deadline)</code> อายุ 10 นาที ส่งให้ <code>/api/guest/play</code></div><div class="arrow">↓</div>
+<div class="step"><b class="n">3</b><span class="who">server</span> ตรวจว่า guest ใบนี้ยังไม่ครบรอบฟรี (วันนี้ตั้ง 2) จำลองธุรกรรมก่อน แล้ว relayer ส่ง <code>playFor</code> vault ดึง 0.001 USDT จาก relayer แบ่ง 70/30 ออก playId
+<span class="tx">ตัวอย่างจริง: 0x55bab5d3556cc089a4e3fa9d7d5ba846a4be91ae6ab6ce69e3f06fab25883c68</span></div><div class="arrow">↓</div>
+<div class="step"><b class="n">4</b><span class="who">มือถือ</span> เล่นเพลง engine (WASM) ตัดสินทุกการกด และบันทึก log เวลาที่กด</div><div class="arrow">↓</div>
+<div class="step"><b class="n">5</b><span class="who">server</span> รับ log ตรวจว่า playId เป็นของผู้เล่นนี้ ด่านตรง ยังไม่เคยส่งคะแนน รอบยังเปิด แล้วเล่นซ้ำ (replay) ด้วย engine ตัวเดียวกัน คะแนนมาจาก replay ไม่ใช่จากตัวเลขที่มือถือบอก</div><div class="arrow">↓</div>
+<div class="step"><b class="n">6</b><span class="who">score signer</span> เซ็น <code>Score(playId, player, levelId, score, deadline)</code> ดาเมจของรอบนี้ถูกบวกเข้า HP บอสของห้อง</div><div class="arrow">↓</div>
+<div class="step"><b class="n">7</b><span class="who">relayer</span> ส่ง <code>submitScoreFor</code> vault ตรวจลายเซ็น แล้วจัดอันดับ leaderboard
+<span class="tx">ตัวอย่างจริง: 0x14a4e695373f1cabf73796e25e5ad8fa82e6daf167f1c546b85b421d905cd337</span></div>
+</div>
+
+<h3>C. ปิดรอบ</h3>
+<div class="flow">
+<div class="step"><b class="n">1</b><span class="who">host</span> กด "ปิดรอบ + บอสใหม่" กดได้เมื่อ pool มากกว่า 0 และรอบเริ่มมาครบ 60 วิ (รอบแรกนับจากการจ่ายเล่นครั้งแรก รอบถัดไปนับจากตอนปิดรอบก่อน)</div><div class="arrow">↓</div>
+<div class="step"><b class="n">2</b><span class="who">deployer</span> (ผู้ถือ NFT ด่าน) ส่ง <code>closeRound(levelId)</code> vault บันทึกผู้ชนะ = อันดับ 1 และเปิดรอบใหม่ ถ้าไม่มีคะแนนเลย pool ยกไปรอบถัดไป <b>ขั้นนี้ยังไม่มีเงินเคลื่อน</b>
+<span class="tx">ตัวอย่างจริง: 0x577c3789784a05bdd584df93cd9f13f956fed4eeb1f51266ede7931a776d2039</span></div><div class="arrow">↓</div>
+<div class="step"><b class="n">3</b><span class="who">จอ host</span> บอสขึ้นร่างถัดไป (ร่างผูกกับเลขรอบบน chain) HP ×1.5 แล้ว ×2 <span class="who">Solana mirror</span> เขียน memo ปิดรอบ
+<span class="tx">memo จริง: idWgq1D5LAruU2Sc9dFM7dvKnX74NaayoriseFJnLVmWTidFvqdBwAuGGP1ALnvpJdmxJqPe7PJvAcuhBtEK6L3</span></div>
+</div>
+<p class="sub">HP บอสเหลือ 0 ไม่ได้ปิดรอบเอง จอขึ้น K.O. และค้างจนกว่า host จะกดปิดรอบ ระหว่างนั้นผู้เล่นยังจ่ายเล่นและส่งคะแนนได้ คะแนนยังนับ</p>
+
+<h3>D. รับรางวัล</h3>
+<div class="flow">
+<div class="step"><b class="n">1</b><span class="who">ผู้ชนะ</span> เปิดหน้าด่าน กด "รับรางวัล" มือถือเรียก <code>/api/guest/claim</code></div><div class="arrow">↓</div>
+<div class="step"><b class="n">2</b><span class="who">relayer</span> ส่ง <code>claimPrizeFor(levelId, round)</code> vault โอน pool ทั้งก้อนให้ที่อยู่ของผู้ชนะ รับได้ครั้งเดียว
+<span class="tx">ตัวอย่างจริง (0.0006 USDT เข้าผู้ชนะ): 0x9d1b2ed35db7cc05a732533ec2b06d45045753a4a750b6bf3859e335eccc68af</span></div>
+</div>
+<p class="sub">ผู้สร้างด่านรับส่วน 70% ด้วย <code>withdraw()</code> จากกระเป๋าของตัวเอง ยอดสะสมอยู่ใน <code>withdrawable</code> จนกว่าจะกดถอน</p>
+</section>
+
+<section id="s5">
+<h2>5. เส้นทางเงิน</h2>
+<svg viewBox="0 0 780 205" role="img" aria-label="เส้นทางเงิน">
+  <g font-size="12.5" fill="#14171c">
+    <rect x="8" y="70" width="160" height="62" rx="7" fill="#fff" stroke="#14171c" stroke-width="1.6"/>
+    <text x="88" y="95" text-anchor="middle" font-weight="700">Relayer</text>
+    <text x="88" y="114" text-anchor="middle" font-size="11">ออก 0.001 USDT + gas</text>
+    <rect x="250" y="62" width="180" height="78" rx="7" fill="#fff" stroke="#0a7d4f" stroke-width="2.2"/>
+    <text x="340" y="88" text-anchor="middle" font-weight="700" fill="#0a7d4f">ArcadeVault</text>
+    <text x="340" y="107" text-anchor="middle" font-size="11">แบ่งทันทีใน playFor</text>
+    <text x="340" y="125" text-anchor="middle" font-size="11">เงินอยู่ใน contract</text>
+    <rect x="530" y="12" width="242" height="70" rx="7" fill="#fff" stroke="#14171c" stroke-width="1.6"/>
+    <text x="651" y="36" text-anchor="middle" font-weight="700">70% = 0.0007 USDT</text>
+    <text x="651" y="54" text-anchor="middle" font-size="11">ยอดถอนได้ของผู้สร้างด่าน</text>
+    <text x="651" y="71" text-anchor="middle" font-size="11">ถอนด้วย withdraw()</text>
+    <rect x="530" y="118" width="242" height="70" rx="7" fill="#fff" stroke="#14171c" stroke-width="1.6"/>
+    <text x="651" y="142" text-anchor="middle" font-weight="700">30% = 0.0003 USDT</text>
+    <text x="651" y="160" text-anchor="middle" font-size="11">pool รางวัลของรอบ</text>
+    <text x="651" y="177" text-anchor="middle" font-size="11">ผู้ชนะกดรับหลังปิดรอบ</text>
+  </g>
+  <g stroke="#14171c" stroke-width="1.5" fill="none" marker-end="url(#a)">
+    <path d="M168 101 L250 101"/><path d="M430 86 L530 52"/><path d="M430 116 L530 150"/>
+  </g>
+  <text x="178" y="93" font-size="10.5" fill="#4d5663">playFor</text>
+</svg>
+<ul>
+  <li><b>ค่าเล่น:</b> <code>playFee</code> = 1000 หน่วยย่อย USDT ตัวนี้มี 6 ทศนิยม จึงเท่ากับ 0.001 USDT ค่านี้ตั้งตอน deploy และเปลี่ยนไม่ได้ใน contract ชุดนี้</li>
+  <li><b>แบ่ง:</b> <code>CREATOR_BPS</code> = 7000 จาก 10000 ผู้สร้าง 70% ที่เหลือเข้า pool contract แบ่งจากยอดที่เข้ามาจริง</li>
+  <li><b>ตัวอย่างจริง:</b> รอบ 1 ของด่าน 1 ผู้ชนะรับ 0.0006 USDT ซึ่งเท่ากับ pool ของการจ่ายเล่น 2 ครั้ง (2 × 0.0003)</li>
+  <li><b>ใครจ่าย gas:</b> relayer จ่ายให้การเล่น ส่งคะแนน และรับรางวัล deployer จ่ายให้ mint และปิดรอบ guest ไม่จ่ายเลย</li>
+  <li><b>ผู้ที่มี wallet เอง:</b> contract มี <code>payToPlay</code> ให้จ่ายค่าเล่นเองอยู่แล้ว หน้าเว็บวันนี้พา guest ไปทางที่ระบบออกให้</li>
+</ul>
+<table>
+<tr><th style="width:32%">งบของ relayer (ตัวเลขที่เจ้าของให้มา)</th><th>ค่า</th><th>คิดเป็นรอบ</th></tr>
+<tr><td>KUB สำหรับ gas</td><td>ราว 1.46 KUB</td><td>หนึ่งรอบ (playFor + submitScoreFor) ใช้ราว 0.008–0.010 KUB ที่ 30 gwei จึงได้ราว 160 รอบ</td></tr>
+<tr><td>USDT สำหรับค่าเล่น</td><td>ราว 0.207 USDT</td><td>207 รอบ</td></tr>
+<tr><td><b>ตัวจำกัดจริง</b></td><td colspan="2">gas ราว 160 รอบ ที่ 2 รอบฟรีต่อคน รับได้ราว 80 คน หน้า /host แสดง "เหลือเล่นได้อีกประมาณ … รอบ" (คิดที่ 300,000 gas ต่อรอบ)</td></tr>
+</table>
+<p class="sub">เส้นเตือนบน /host: KUB ต่ำกว่า 0.15 หรือ USDT ที่ใช้ได้ต่ำกว่า 0.01 เงินทั้งระบบวันนี้มาจากเราเอง ผู้เล่นยังไม่ได้จ่าย</p>
+</section>
+
+<section id="s6">
+<h2>6. กันโกง</h2>
+<h3>ทำงานยังไง</h3>
+<ol>
+  <li>มือถือส่ง log เวลาที่กดทุกครั้ง ไม่ได้ส่งคะแนน</li>
+  <li>server ดึง beatmap ตาม hash ที่อยู่ใน NFT แล้วเล่นซ้ำด้วย engine ตัวเดียวกับในมือถือ คะแนนที่ได้คือคะแนนจริง</li>
+  <li>server เซ็นคะแนนด้วย EIP-712 ผูกกับ playId ผู้เล่น ด่าน คะแนน เวลาหมดอายุ chain id และ address ของ vault</li>
+  <li>contract รับคะแนนเมื่อลายเซ็นมาจาก score signer การเล่นนั้นมีจริง ยังไม่เคยส่งคะแนน และรอบยังเปิด</li>
+</ol>
+<table>
+<tr><th style="width:50%">กันได้ (มี test รองรับ)</th><th>ยังกันไม่ได้</th></tr>
+<tr><td>
+<ul>
+  <li>แก้ตัวเลขคะแนนหลังเซ็น หรือยืดเวลาหมดอายุ</li>
+  <li>ส่งคะแนนซ้ำ หรือขอลายเซ็นที่สองให้การเล่นเดิม</li>
+  <li>เอาลายเซ็นไปใช้กับการเล่นอื่น ผู้เล่นอื่น ด่านอื่น</li>
+  <li>เอาลายเซ็นจาก vault อื่นหรือ chain อื่นมาใช้</li>
+  <li>ลายเซ็นจากกุญแจอื่น ลายเซ็นผิดรูป ลายเซ็นหมดอายุ</li>
+  <li>ส่งคะแนนให้การเล่นที่ไม่มีจริง หรือรอบที่ปิดไปแล้ว</li>
+  <li>เล่นโดยไม่จ่าย: ไม่มี playId ก็ไม่มีอะไรให้เซ็น</li>
+  <li>โปรแกรมกดแม่นเกินคน: กดโดน 20 ครั้งขึ้นไปและทุกครั้งคลาดไม่เกิน ±2 ms ถูกปฏิเสธ</li>
+  <li>ใช้ลายเซ็นคำขอเล่นซ้ำ: <code>playNonces</code> เพิ่มทุกครั้ง</li>
+</ul>
+<p class="sub">ชุด test ของ contract มี <code>test_Cheat_*</code> 14 ตัว</p>
+</td><td>
+<ul>
+  <li><b>ล้างเบราว์เซอร์หรือเปิดโหมดไม่ระบุตัวตน</b> ได้ guest wallet ใหม่ รอบฟรีใหม่ เพราะนับต่อกระเป๋า วันนี้มีแค่ rate limit ของ relayer และค่าเล่นที่เล็กมาก</li>
+  <li><b>Score signer รวมศูนย์</b> server เซ็นคะแนนอะไรก็ได้ และ owner เปลี่ยน signer ได้</li>
+  <li><b>บอทที่กดคลาดแบบคน</b> replay ตรวจว่า log ให้คะแนนเท่าไร ไม่ได้พิสูจน์ว่าคนกด ตัวจับมีแค่กรณีแม่นเกิน ±2 ms</li>
+  <li><b>ผู้สร้างด่านเล่นด่านตัวเอง</b> แล้วชนะ pool ของตัวเอง contract ไม่ห้าม</li>
+  <li><b>ผู้ถือ NFT เลือกเวลาปิดรอบ</b> ได้เองหลัง 60 วิ</li>
+  <li><b>ไฟล์ beatmap อยู่บน server</b> บน chain มีแต่ hash ถ้าเครื่องหาย คนอื่นตรวจซ้ำไม่ได้</li>
+</ul>
+</td></tr>
+</table>
+<div class="box">ประโยคที่พูดได้: "contract ปฏิเสธคะแนนปลอม 14 แบบ และ server เล่นซ้ำทุกการกด จุดที่ยังต้องเชื่อใจคือกุญแจเซ็นคะแนนที่อยู่กับ server ตัวเดียว"</div>
+</section>
+
+<section id="s7">
+<h2>7. ข้อจำกัดที่ต้องพูดให้ตรง</h2>
+<table>
+<tr><th style="width:27%">เรื่อง</th><th style="width:38%">ความจริง</th><th>พูดว่า</th></tr>
+<tr><td>ปิดรอบไม่โอนเงินเอง</td><td><code>closeRound</code> แค่บันทึกผู้ชนะ เงินออกเมื่อมีคนเรียก <code>claimPrizeFor</code></td><td>"ผู้ชนะกดรับรางวัลเอง ระบบจ่าย gas ให้"</td></tr>
+<tr><td>Guest key อยู่ในเบราว์เซอร์</td><td>เก็บใน localStorage โค้ดในหน้าเว็บอ่านได้ ล้างข้อมูลแล้วหาย</td><td>"เป็นกระเป๋าชั่วคราว เหมาะกับจำนวนเล็ก"</td></tr>
+<tr><td>ยังไม่มีถอนไป wallet อื่น</td><td>guest มี 0 KUB และ contract ไม่มีทางให้ relayer ย้าย USDT แทน</td><td>"รางวัลอยู่ในกระเป๋าของผู้เล่นบน chain ตรวจได้บน KubScan ปุ่มย้ายออกคืองานถัดไป"</td></tr>
+<tr><td>Solana เป็น devnet ทางเดียว</td><td>memo เขียนโดย server ไม่มีสินทรัพย์ ไม่มี logic ข้าม chain KUB ไม่อ่านอะไรจาก Solana</td><td>"เป็นสำเนาบันทึกบน chain ที่สอง ตรวจย้อนไป tx ของ KUB ได้"</td></tr>
+<tr><td>Server รันบนโน้ตบุ๊ก</td><td>ออกเน็ตผ่าน Cloudflare Tunnel ปิดเครื่องแล้วเว็บ เพลง และ beatmap หายจากเน็ต contract ยังอยู่</td><td>"contract อยู่บน mainnet ไม่ขึ้นกับเครื่องนี้ ตัวเว็บวันนี้รันจากเครื่องนี้"</td></tr>
+<tr><td>Wi-Fi งานบล็อก tunnel</td><td>ต้องใช้ hotspot ทั้งโน้ตบุ๊กและมือถือผู้ชม</td><td>"ปิด Wi-Fi ใช้ 4G หรือ 5G ครับ"</td></tr>
+<tr><td>เตรียมมาก่อน 2 สัปดาห์</td><td>เกม contract และ AI ทำบน testnet มาก่อน วันนี้ทำ mainnet, USDT จริง, Solana mirror และ Tencent Hy4</td><td>"เตรียมบน testnet สองสัปดาห์ วันนี้ย้ายขึ้น mainnet และเพิ่ม 4 อย่าง"</td></tr>
+<tr><td>ผู้เล่นไม่ได้จ่ายเอง</td><td>relayer ออกค่าเล่นให้ 2 รอบต่อ guest</td><td>"วันนี้ระบบออกให้เพื่อให้ทั้งห้องได้ลอง"</td></tr>
+<tr><td>กุญแจอยู่ที่เดียว</td><td>deployer, relayer, score signer อยู่ใน <code>.env</code> เครื่องเดียว</td><td>"วันนี้เป็นกุญแจเดี่ยว ขั้นต่อไปคือแยกและใช้ multisig"</td></tr>
+</table>
+</section>
+
+<section id="s8">
+<h2>8. คำถามกรรมการ 20 ข้อ + คำถามยาก 5 ข้อ</h2>
+
+<span class="tag">On-chain (350)</span>
+<div class="q"><b>1. ทำไมต้องอยู่บน chain</b>ค่าเล่นถูกแบ่ง 70/30 โดย contract ไม่ใช่โดย server สิทธิ์ในด่านเป็น NFT ที่โอนได้ และคะแนนกับผู้ชนะทุกรอบตรวจได้บน KubScan</div>
+<div class="q"><b>2. contract มีกี่ตัว ทำอะไร</b>2 ตัว LevelNFT เก็บด่านกับ hash ของ beatmap และ ArcadeVault รับค่าเล่น เก็บ leaderboard ปิดรอบ จ่ายรางวัล ทั้งคู่ verify บน KubScan</div>
+<div class="q"><b>3. ผู้เล่นไม่มี KUB แล้วส่งธุรกรรมยังไง</b>ผู้เล่นเซ็นข้อความ EIP-712 ด้วยกุญแจในเบราว์เซอร์ relayer ของเราเป็นคนส่งและจ่าย gas contract ตรวจลายเซ็นว่ามาจากผู้เล่นคนนั้นจริง</div>
+<div class="q"><b>4. NFT ของด่านให้สิทธิ์อะไร</b>ผู้ที่ mint ได้ส่วนแบ่ง 70% ของค่าเล่นทุกครั้ง และผู้ถือ NFT เป็นคนเดียวที่ปิดรอบได้</div>
+<div class="q"><b>5. มี tx จริงไหม</b>มีครบวงจรบน mainnet วันนี้: mint, playFor, submitScoreFor, closeRound, claimPrizeFor เปิดจากลิงก์ในหน้า 12 ของ deck ได้</div>
+
+<span class="tag">Gameplay (250)</span>
+<div class="q"><b>6. ต่างจากเกมกดจังหวะอื่นตรงไหน</b>เพลงและบอสเกิดจาก prompt ของคนในห้อง และทั้งห้องตีบอสตัวเดียวกันพร้อมกัน บอสมี 3 ร่าง HP เพิ่มเป็น ×1.5 และ ×2</div>
+<div class="q"><b>7. โน้ตมาจากไหน</b>engine ฟังไฟล์เพลงจริง หา tempo และจังหวะกระแทก แล้ววางโน้ตตามนั้น ไม่ได้ให้ AI เดาโน้ต</div>
+<div class="q"><b>8. เล่นซ้ำได้ไหม ทำไมต้องกลับมา</b>ทุกรอบมี leaderboard และ pool รางวัลใหม่ คนที่สร้างด่านได้ส่วนแบ่งทุกครั้งที่มีคนเล่นด่านของเขา</div>
+
+<span class="tag">AI build (250)</span>
+<div class="q"><b>9. ใช้ AI สร้างอะไรบ้าง</b>ตอนสร้าง: โค้ดเกือบทั้งหมดเขียนด้วย Claude Code จากแผนที่ผมกำหนด 150+ commits ในตัวเกม: AI คิดเพลงและบอส ElevenLabs แต่งเพลง พากย์ และทำเสียงเอฟเฟกต์</div>
+<div class="q"><b>10. ทำไมถาม Claude ก่อน Tencent</b>ผมวัด Hy4 กับ prompt ไทย 3 แบบ บทพูดผ่านตัวตรวจ 1 ใน 3 ส่วน hy4-flash ผ่าน 0 ใน 3 จึงตั้ง Claude เป็นตัวแรกและ Hy4 เป็นตัวสำรองทันที เปลี่ยนได้ด้วยค่าเดียว</div>
+<div class="q"><b>11. ถ้า AI ล่มกลางเดโม</b>LLM ตัวถัดไปรับต่อ ถ้าล่มทั้งสามตัวมีแผนเพลงและบอสสำรองในโค้ด ส่วนเพลงต้องพึ่ง ElevenLabs ถ้าตัวนี้ล่มผมใช้ด่านที่สร้างไว้แล้ว</div>
+<div class="q"><b>12. รู้ได้ยังไงว่าโค้ดที่ AI เขียนถูก</b>มี test 665 ตัว (Rust, contract, เว็บ) และ contract มี test โกงคะแนน 14 แบบ ผมเป็นคนกำหนดแผนและตรวจผลทุกขั้น</div>
+
+<span class="tag">UX / Demo (150)</span>
+<div class="q"><b>13. ผู้เล่นใหม่ต้องทำกี่ขั้น</b>สแกน QR แล้วกด PAY TO PLAY ไม่ต้องติดตั้ง ไม่ต้องสมัคร ไม่ต้องมีเหรียญ</div>
+<div class="q"><b>14. ทำไมกดแล้วต้องรอ</b>นั่นคือธุรกรรมจริงบน mainnet ต้องรอ block ยืนยันก่อนเริ่มเล่น</div>
+<div class="q"><b>15. server อยู่ไหน ถ้าล่มล่ะ</b>อยู่บนโน้ตบุ๊กเครื่องนี้ผ่าน Cloudflare Tunnel ถ้าล่มเว็บจะหยุด แต่ NFT คะแนน และเงินรางวัลยังอยู่บน chain</div>
+
+<span class="tag">Solana (โบนัส)</span>
+<div class="q"><b>16. Solana ทำอะไร</b>ทุก mint และทุกรอบที่ปิดบน KUB ถูกเขียนเป็น memo บน Solana devnet พร้อม tx hash ของ KUB เปิดดูบน Solscan ได้</div>
+<div class="q"><b>17. ทำไม devnet ทำไมไม่มีสินทรัพย์</b>วันนี้ทำเป็นบันทึกทางเดียวก่อน โค้ดล็อกไว้ที่ devnet เพื่อไม่ให้ใช้ SOL จริงโดยพลาด สะพานสินทรัพย์ยังไม่ได้ทำ</div>
+
+<span class="tag">USDT (โบนัส)</span>
+<div class="q"><b>18. USDT ใช้ตรงไหน</b>เป็นทั้งค่าเล่นและเงินรางวัล เคลื่อนจริงบน mainnet ใน playFor และ claimPrizeFor</div>
+<div class="q"><b>19. USDT ตัวนี้ของ Tether จริงไหม</b>ชื่อบน chain คือ "Bridged Tether USD" address มาจาก kit DeFi Master ของผู้จัด ผมไม่ได้เป็นคนออกเหรียญนี้</div>
+<div class="q"><b>20. ทำไมค่าเล่นแค่ 0.001 USDT</b>งบ mainnet วันนี้มีจำกัด จึงตั้งให้เล่นได้ทั้งห้อง ค่าเล่นกำหนดตอน deploy ตั้งค่าใหม่ได้โดยไม่แก้โค้ด</div>
+
+<h3>คำถามยาก 5 ข้อ และวิธีตอบแบบซื่อตรง</h3>
+<div class="q"><b>ก. "ถ้า server โกงคะแนนเองล่ะ"</b>"ทำได้ครับ กุญแจเซ็นคะแนนอยู่กับ server ตัวเดียว และ owner เปลี่ยนกุญแจนี้ได้ ขั้นต่อไปคือแยกกุญแจและเปิด log ให้คนอื่น replay ตรวจซ้ำ" <span class="sub">อย่าเถียงว่ากันได้</span></div>
+<div class="q"><b>ข. "ระบบจ่ายเงินให้ตัวเองวนไปมาใช่ไหม"</b>"วันนี้ใช่ครับ ค่าเล่นออกจาก relayer ของผม 70% กลับมาที่กระเป๋าผู้สร้างซึ่งเป็นของผม มีแค่ 30% ที่ไปถึงผู้เล่น contract เดียวกันมี <code>payToPlay</code> ให้ผู้เล่นจ่ายเองแล้ว"</div>
+<div class="q"><b>ค. "ล้างเบราว์เซอร์ก็เล่นฟรีได้ไม่จำกัดสิ"</b>"ได้ครับ รอบฟรีนับต่อกระเป๋า วันนี้เสียหายสูงสุดรอบละ 0.001 USDT กับค่า gas และ relayer มี rate limit ของจริงต้องผูกกับตัวตนหรือให้จ่ายเอง"</div>
+<div class="q"><b>ง. "Solana แค่เขียนข้อความ นับเป็น integration ได้เหรอ"</b>"เป็นขั้นเล็กที่สุดที่เดโมได้จริงครับ ข้อมูลของเกมอยู่บนสอง chain และตรวจย้อนกันได้ ยังไม่มีสินทรัพย์ข้าม chain ผมไม่อ้างเกินนั้น"</div>
+<div class="q"><b>จ. "ทำในวันเดียวจริงเหรอ"</b>"ไม่ครับ เตรียมบน testnet มาสองสัปดาห์ วันนี้ทำ 4 อย่าง: ขึ้น mainnet, ใช้ USDT จริง, Solana mirror และ Tencent Hy4"</div>
+</section>
+
+<section id="s9">
+<h2>9. คำที่ห้ามพูด</h2>
+<table>
+<tr><th style="width:38%">ห้ามพูด</th><th style="width:30%">เพราะ</th><th>พูดแทน</th></tr>
+<tr><td class="no">"รางวัลเข้าทันทีหลังปิดรอบ"</td><td>ต้องมีคนกดรับก่อน</td><td>"ผู้ชนะกดรับ รางวัลเข้ากระเป๋าบน chain"</td></tr>
+<tr><td class="no">"ทดสอบแล้ว Claude ดีที่สุด"</td><td>วัดแค่ Hy4 กับ prompt ไทย 6 ครั้ง ไม่ได้เทียบ Claude แบบเดียวกัน</td><td>"Hy4 ยังมีคำอังกฤษหลุด จึงให้ Claude เป็นตัวแรก"</td></tr>
+<tr><td class="no">"ทำในวันเดียว"</td><td>เตรียมมา 2 สัปดาห์</td><td>"สองสัปดาห์บน testnet วันนี้ขึ้น mainnet"</td></tr>
+<tr><td class="no">"ค่าเล่น 1 USDT"</td><td>ของจริง 0.001</td><td>"0.001 USDT ระบบออกให้"</td></tr>
+<tr><td class="no">"USDT ทางการของ Tether"</td><td>ยังไม่มีคำยืนยัน</td><td>"Bridged Tether USD จาก kit ของผู้จัด"</td></tr>
+<tr><td class="no">"เชื่อม wallet ตอนถอนรางวัล"</td><td>ยังไม่มีฟีเจอร์นี้</td><td>"ปุ่มย้ายออกคืองานถัดไป"</td></tr>
+<tr><td class="no">"ผู้เล่นจ่าย USDT"</td><td>relayer จ่ายแทน</td><td>"ระบบออกค่าเล่นให้"</td></tr>
+<tr><td class="no">"โกงไม่ได้" / "trustless"</td><td>score signer รวมศูนย์</td><td>"contract ปฏิเสธคะแนนปลอม 14 แบบ"</td></tr>
+<tr><td class="no">"cross-chain" / "bridge"</td><td>เป็น memo ทางเดียวบน devnet</td><td>"mirror บน Solana devnet"</td></tr>
+<tr><td class="no">"decentralized ทั้งระบบ"</td><td>server อยู่บนโน้ตบุ๊ก</td><td>"เงินและกติกาอยู่บน chain"</td></tr>
+<tr><td class="no">"ต่อไปคือ USDT จริงบน mainnet"</td><td>ทำแล้ว</td><td>"USDT จริงบน mainnet ใช้อยู่วันนี้"</td></tr>
+<tr><td class="no">"ปิดรอบอัตโนมัติเมื่อบอสตาย"</td><td>host ต้องกดเอง</td><td>"บอสล้ม ผมกดปิดรอบ บอสร่างใหม่ขึ้น"</td></tr>
+</table>
+</section>
+
+<section id="s10">
+<h2>10. Runbook เดโมบนเวที 3 นาที</h2>
+<h3>เปิดไว้ก่อนขึ้นเวที</h3>
+<ul>
+  <li>โน้ตบุ๊กต่อ <b>hotspot</b> เสียบปลั๊ก ปิด sleep</li>
+  <li>แท็บ 1: deck · แท็บ 2: <code>beatmint.party/#/host</code> ใส่ passcode แล้ว และด่าน 1 ขึ้นอยู่ · แท็บ 3: KubScan ของ ArcadeVault · แท็บ 4: Solscan ของ memo</li>
+  <li>มือถือตัวเอง 1 เครื่อง เปิดด้วย 4G ค้างที่หน้าด่าน</li>
+  <li>ดู /host: "เหลือเล่นได้อีกประมาณ … รอบ" ต้องมากกว่าจำนวนคน × 2</li>
+</ul>
+<table>
+<tr><th style="width:11%">เวลา</th><th style="width:40%">ทำ</th><th>พูด</th></tr>
+<tr><td>0:00–0:20</td><td>แท็บ /host ขอ prompt จากกรรมการ พิมพ์ กด "สร้างด่าน + บอส"</td><td>"ขอคำอะไรก็ได้ครับ AI จะแต่งเพลงและสร้างบอสจากคำนี้"</td></tr>
+<tr><td>0:20–0:45</td><td>ระหว่างแถบวิ่ง ชี้ขั้นตอนบนจอ</td><td>"Claude คิดเพลงกับบอส ElevenLabs แต่งเพลง engine ของเราวางโน้ต แล้ว mint เป็น NFT บน KUB Mainnet"</td></tr>
+<tr><td>0:45–1:00</td><td>บอสกับ QR ขึ้น</td><td>"สแกนได้เลยครับ ไม่ต้องมี wallet ปิด Wi-Fi ใช้ 4G เปิดเสียงมือถือ"</td></tr>
+<tr><td>1:00–2:00</td><td>กด PAY TO PLAY บนมือถือตัวเองด้วย ดูหลอด HP และ TOP DAMAGE</td><td>"ปุ่มนี้คือธุรกรรมจริง ระบบออกค่าเล่น 0.001 USDT ให้ ทุกคนตีบอสตัวเดียวกัน"</td></tr>
+<tr><td>2:00–2:25</td><td>กด "ปิดรอบ + บอสใหม่" (ต้องครบ 60 วิจากการจ่ายเล่นครั้งแรก)</td><td>"ผมปิดรอบ contract บันทึกผู้ชนะ บอสร่าง 2 ขึ้น"</td></tr>
+<tr><td>2:25–2:45</td><td>แท็บ KubScan เปิด tx ล่าสุด</td><td>"นี่คือ playFor เมื่อครู่ USDT 70% เข้าผู้สร้าง 30% เข้ารางวัล"</td></tr>
+<tr><td>2:45–3:00</td><td>แท็บ Solscan แล้วกลับ deck</td><td>"และรอบที่เพิ่งปิดถูกเขียนซ้ำบน Solana devnet ผู้ชนะกดรับรางวัลได้ที่หน้าด่านครับ"</td></tr>
+</table>
+<p class="sub">prompt ที่ซ้อมแล้วให้เติมคำใหม่ เพราะ prompt เดิมได้เพลงเดิม (จาก <code>docs/RUNBOOK_DEMO_DAY.md</code>)</p>
+
+<h3>แผนสำรอง 6 กรณี</h3>
+<table>
+<tr><th style="width:21%">อาการ</th><th style="width:42%">ทำทันที</th><th>พูด</th></tr>
+<tr><td>1. tunnel หลุด เว็บไม่ขึ้น</td><td>ดูว่าโน้ตบุ๊กยังต่อ hotspot ไม่ได้เด้งกลับ Wi-Fi งาน ถ้าไม่ขึ้นใน 10 วิ กลับ deck กด <b>D</b> เปิดคลิปเต็ม</td><td>"เน็ตในห้องบล็อกเรา ดูคลิปที่อัดจากเกมจริงก่อนครับ"</td></tr>
+<tr><td>2. RPC rate limit ("ติดต่อ chain ไม่ได้")</td><td>รอ 10 วิ แล้วกดซ้ำครั้งเดียว server รอและถามซ้ำเองอยู่แล้ว ให้ผู้ชมใช้ 4G แทน Wi-Fi เดียวกัน การเปลี่ยน RPC ต้อง restart ห้ามทำบนเวที</td><td>"RPC สาธารณะของ mainnet จำกัดคำขอ รอสักครู่ครับ"</td></tr>
+<tr><td>3. ElevenLabs ช้า เกิน 25 วิ</td><td>เลิกรอ เปิดด่าน 1 ที่สร้างไว้แล้วจาก /host</td><td>"ระหว่างรอ AI เล่นด่านที่สร้างเมื่อเช้ากันก่อนครับ"</td></tr>
+<tr><td>4. มือถือค้างหน้าเก่า (cache)</td><td>ปิดแท็บแล้วเปิดใหม่ หรือ reload สองครั้ง ถ้ายังไม่หายใช้มือถือของตัวเองแทน อย่าแนะนำโหมดไม่ระบุตัวตน (ได้กระเป๋าใหม่)</td><td>"ลองปิดแท็บแล้วสแกนใหม่ครับ"</td></tr>
+<tr><td>5. relayer หมด หรือ "รอบฟรีหมดแล้ว"</td><td>ไม่เติมบนเวที ให้คนที่ยังไม่ได้เล่นสแกนแทน ถ้า relayer หมดจริงให้เปิด tx บน KubScan</td><td>"ค่าเล่นเป็น USDT จริง เราแจกคนละ 2 รอบครับ"</td></tr>
+<tr><td>6. ปุ่มปิดรอบยังกดไม่ได้</td><td>อ่านบรรทัดใต้ปุ่ม: ต้องมีคนจ่ายเล่นแล้ว และครบ 60 วิ ให้เล่น 1 รอบจากมือถือตัวเอง แล้วเปิด KubScan เล่าไปก่อน</td><td>"contract ไม่ให้ปิดรอบก่อน 60 วินาที กันการปิดตัดหน้าครับ"</td></tr>
+</table>
+</section>
+
+<section id="s11">
+<h2>11. อภิธานศัพท์</h2>
+<table>
+<tr><th style="width:17%">คำ</th><th>ความหมายสั้นๆ</th></tr>
+<tr><td>chain id</td><td>เลขประจำเครือข่าย KUB Mainnet คือ 96 (0x60) testnet คือ 25925 ลายเซ็นผูกกับเลขนี้ จึงเอาไปใช้ข้ามเครือข่ายไม่ได้</td></tr>
+<tr><td>gas</td><td>ค่าธรรมเนียมของธุรกรรม จ่ายเป็น KUB ธุรกรรมยิ่งทำงานมากยิ่งใช้ gas มาก</td></tr>
+<tr><td>relayer</td><td>กระเป๋าที่ส่งธุรกรรมและจ่าย gas แทนคนอื่น คนนั้นแค่เซ็นข้อความ</td></tr>
+<tr><td>EIP-712</td><td>มาตรฐานการเซ็นข้อความที่มีโครงสร้าง ระบุชื่อแอป chain id และ address ของ contract ในลายเซ็น เราใช้ 2 แบบ: <code>Play</code> (ผู้เล่นขอเล่น) และ <code>Score</code> (server รับรองคะแนน)</td></tr>
+<tr><td>NFT</td><td>โทเคนที่มีชิ้นเดียว มีเจ้าของคนเดียว โอนได้ ด่านของเราเป็น ERC-721</td></tr>
+<tr><td>nonce</td><td>เลขนับที่เพิ่มทุกครั้ง ทำให้ลายเซ็นเดิมใช้ซ้ำไม่ได้</td></tr>
+<tr><td>memo</td><td>ธุรกรรมบน Solana ที่มีแต่ข้อความ เราใส่เหตุการณ์ของเกมและ tx hash ของ KUB</td></tr>
+<tr><td>devnet</td><td>เครือข่ายทดสอบของ Solana เหรียญไม่มีมูลค่า</td></tr>
+<tr><td>RPC</td><td>ประตูที่โปรแกรมใช้ถามและส่งธุรกรรมไปยัง chain ตัวสาธารณะจำกัดจำนวนคำขอ</td></tr>
+<tr><td>tx hash</td><td>รหัสประจำธุรกรรม วางใน KubScan แล้วเห็นว่าใครส่ง เรียกอะไร เงินไปไหน</td></tr>
+<tr><td>verify</td><td>อัปโหลดซอร์สโค้ดให้ explorer ตรวจว่าตรงกับ contract ที่ deploy คนอื่นจึงอ่านโค้ดจริงได้</td></tr>
+<tr><td>replay</td><td>server เล่นซ้ำจาก log การกดด้วย engine เดิม เพื่อคิดคะแนนเอง</td></tr>
+</table>
+</section>
+
+<section class="same" id="s12">
+<h2>ท้ายเล่ม: จุดที่ยังไม่ได้ยืนยัน</h2>
+<ul>
+  <li><b>tx hash 5 ตัวและ memo 2 ตัว</b> ใช้ตามที่เจ้าของให้มาและตามลิงก์ใน deck รอบนี้ไม่ได้เปิดบน chain ซ้ำ (ห้ามเรียก RPC) memo ของ mint เคยตรวจแล้วก่อนหน้า</li>
+  <li><b>งบ relayer</b> (1.46 KUB, 0.207 USDT, ราว 160 รอบ) เป็นตัวเลขที่เจ้าของให้มา ให้ดูค่าจริงบน /host ก่อนขึ้นเวที</li>
+  <li><b>กุญแจที่ mint</b> เป็น <code>CREATOR_PRIVATE_KEY</code> หรือ <code>DEPLOYER_PRIVATE_KEY</code> ยังไม่ได้ยืนยัน (ไม่ได้อ่าน <code>.env</code>) ที่รู้คือผู้สร้างด่าน 1 บน chain คือ address ของ deployer</li>
+  <li><b>USDT ตัวนี้มี blacklist หรือ pause ไหม</b> ยังไม่ได้ตรวจ contract ของเหรียญ</li>
+  <li><b>ความเป็น "ทางการ" ของ USDT</b> และข่าวความร่วมมือ KUB × Tether ไม่มีแหล่งอ้างอิงใน repo</li>
+  <li><b>เวลา block ของ mainnet</b> (บันทึกเดิมเขียนราว 5 วิ) ยังไม่ได้วัดเอง</li>
+  <li><b>โควตาของ RPC สองโฮสต์</b> แยกกันหรือไม่ ยังไม่ได้ทดสอบ</li>
+  <li><b>จำนวน test 665</b> เป็นตัวเลขหลัง merge วันนี้เพิ่ม test ของ server อีก แต่ไม่ได้รันทั้งสามชุดใหม่หลัง commit ล่าสุด</li>
+  <li><b>server ที่รันอยู่</b> เป็น build ที่มีการแก้ rate limit (<code>c6847e7</code>) แล้วหรือยัง ผมไม่ได้แตะ server จึงยืนยันไม่ได้</li>
+  <li><b>วิธีแก้ cache บนมือถือ</b> (ปิดแท็บแล้วเปิดใหม่) มาจากพฤติกรรมทั่วไปของ service worker ยังไม่ได้ลองบนเครื่องจริง</li>
+  <li><b>ผลวัด Tencent Hy4</b> (1 ใน 3 และ 0 ใน 3) มาจากการวัด 6 ครั้งเมื่อ 15 ธ.ค. จำนวนน้อย อย่าอ้างเป็นสถิติ</li>
+</ul>
+</section>
+
+</body>
+</html>
