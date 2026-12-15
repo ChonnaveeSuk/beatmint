@@ -1486,7 +1486,7 @@ async fn raid_of(state: &AppState, level_id: u64, round: Option<u64>) -> Result<
         )
     };
     let level = chain
-        .level(level_id)
+        .level_for_raid(level_id)
         .await
         .map_err(chain_error)?
         .ok_or_else(unknown)?;
@@ -1580,6 +1580,9 @@ async fn raid_events(
                     }
                 }
                 Ok(_) => {}
+                // The level is not on this deployment (a browser kept the address of a
+                // level of another one): the stream ends, and asks the chain nothing more.
+                Err(ApiError(_, "unknown_level", _)) => return,
                 Err(ApiError(_, code, message)) => eprintln!("raid stream: {code}: {message}"),
             }
         }

@@ -356,6 +356,7 @@ pub struct GuestState {
 }
 
 /// The relayer's own USDT when it pays the play fees (mainnet).
+#[derive(Clone)]
 pub struct SponsorState {
     pub balance: U256,
     /// What the vault may still take from the relayer.
@@ -384,6 +385,48 @@ pub struct Relayer {
     pub per_player_per_minute: usize,
     pub low_balance_wei: U256,
     receipt_timeout: Duration,
+    /// Answers of the chain that the host screen asks for every few seconds, kept for
+    /// `KEEP`: a public RPC counts every request, and ran out of them on 15 Dec 2026.
+    gas_price_seen: Kept<U256>,
+    balance_seen: Kept<U256>,
+    sponsor_seen: Kept<SponsorState>,
+}
+
+/// How long the gas price and the relayer's own balances are taken as still true.
+const KEEP: Duration = Duration::from_secs(30);
+
+/// One answer and when it was given.
+struct Kept<T>(std::sync::Mutex<Option<(Instant, T)>>);
+
+impl<T: Clone> Kept<T> {
+    fn new() -> Kept<T> {
+        Kept(std::sync::Mutex::new(None))
+    }
+
+    fn fresh(&self) -> Option<T> {
+        let kept = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.as_ref()
+            .filter(|(at, _)| at.elapsed() < KEEP)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn keep(&self, value: &T) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((Instant::now(), value.clone()));
+    }
+
+    fn forget(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
 }
 
 fn quantity(value: &Value) -> Result<U256, String> {
@@ -500,6 +543,9 @@ impl Relayer {
             per_player_per_minute,
             low_balance_wei,
             receipt_timeout: Duration::from_secs(90),
+            gas_price_seen: Kept::new(),
+            balance_seen: Kept::new(),
+            sponsor_seen: Kept::new(),
         })
     }
 
@@ -521,12 +567,18 @@ impl Relayer {
         unhex(&raw)
     }
 
+    /// The relayer's gas coin, as the chain said at most `KEEP` ago.
     pub async fn balance(&self) -> Result<U256, String> {
-        quantity(
+        if let Some(balance) = self.balance_seen.fresh() {
+            return Ok(balance);
+        }
+        let balance = quantity(
             &self
                 .rpc("eth_getBalance", json!([self.address(), "latest"]))
                 .await?,
-        )
+        )?;
+        self.balance_seen.keep(&balance);
+        Ok(balance)
     }
 
     pub async fn guest(&self, player: Address) -> Result<GuestState, String> {
@@ -558,6 +610,15 @@ impl Relayer {
 
     /// The relayer's USDT balance, what the vault may take of it, and whom the vault accepts.
     pub async fn sponsor(&self) -> Result<SponsorState, String> {
+        if let Some(state) = self.sponsor_seen.fresh() {
+            return Ok(state);
+        }
+        let state = self.sponsor_now().await?;
+        self.sponsor_seen.keep(&state);
+        Ok(state)
+    }
+
+    async fn sponsor_now(&self) -> Result<SponsorState, String> {
         let (usdt, vault, me) = (self.config.usdt, self.config.vault, self.address());
         let (balance, allowance, fee, appointed) = tokio::try_join!(
             self.view(usdt, balanceOfCall { account: me }.abi_encode()),
@@ -594,7 +655,12 @@ impl Relayer {
 
     /// The chain's current gas price (wei).
     pub async fn gas_price(&self) -> Result<U256, String> {
-        quantity(&self.rpc("eth_gasPrice", json!([])).await?)
+        if let Some(price) = self.gas_price_seen.fresh() {
+            return Ok(price);
+        }
+        let price = quantity(&self.rpc("eth_gasPrice", json!([])).await?)?;
+        self.gas_price_seen.keep(&price);
+        Ok(price)
     }
 
     /// True when the relayer pays the play fees itself.
@@ -645,16 +711,15 @@ impl Relayer {
             Err(e) if e.contains("unreachable") || e.contains("bad reply") => {
                 return Err(RelayError::Chain(e));
             }
-            Err(e) => return Err(RelayError::WouldFail(explain_revert(&e))),
+            // Only a revert says the transaction would fail. A rate limit or any other
+            // trouble of the RPC's is the chain not answering: the player may try again.
+            Err(e) if crate::chain::is_revert(&e) => {
+                return Err(RelayError::WouldFail(explain_revert(&e)));
+            }
+            Err(e) => return Err(RelayError::Chain(e)),
         };
         let gas_limit = call.gas_limit(u64::try_from(estimate).unwrap_or(u64::MAX));
-        let price = quantity(
-            &self
-                .rpc("eth_gasPrice", json!([]))
-                .await
-                .map_err(RelayError::Chain)?,
-        )
-        .map_err(RelayError::Chain)?;
+        let price = self.gas_price().await.map_err(RelayError::Chain)?;
         // Head-room over the base fee, the same 20% the web app adds.
         let gas_price = u128::try_from(price)
             .unwrap_or(u128::MAX)
@@ -682,6 +747,9 @@ impl Relayer {
             match self.rpc("eth_sendRawTransaction", json!([hex(&raw)])).await {
                 Ok(hash) => {
                     *next = Some(nonce + 1);
+                    // The transaction spends gas, and a play spends USDT.
+                    self.balance_seen.forget();
+                    self.sponsor_seen.forget();
                     hash.as_str().unwrap_or_default().to_string()
                 }
                 Err(e) => {
@@ -749,6 +817,96 @@ mod tests {
             explorer_url: String::new(),
             tx_type: "legacy".into(),
             sponsored: false,
+        }
+    }
+
+    /// An RPC that gives every method the same answer, and counts what it is asked.
+    async fn counting_rpc(
+        answer: fn(&str) -> Value,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let method = body["method"].as_str().unwrap_or_default().to_string();
+                seen.lock().unwrap().push(method.clone());
+                async move { axum::Json(answer(&method)) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, asked)
+    }
+
+    #[tokio::test]
+    async fn the_gas_price_and_the_relayers_balances_are_asked_once_in_thirty_seconds() {
+        let (rpc_url, asked) = counting_rpc(|_| {
+            json!({ "jsonrpc": "2.0", "id": 1, "result": format!("{:#x}", B256::from(U256::from(5))) })
+        })
+        .await;
+        let config = ChainConfig {
+            rpc_url,
+            ..config()
+        };
+        let relayer = Relayer::new(TEST_KEY, config, 6, 600, U256::ZERO).unwrap();
+        // The host screen asks every few seconds.
+        for _ in 0..10 {
+            assert_eq!(relayer.gas_price().await.unwrap(), U256::from(5));
+            assert_eq!(relayer.balance().await.unwrap(), U256::from(5));
+            assert_eq!(relayer.sponsor().await.unwrap().fee, U256::from(5));
+        }
+        let asked = asked.lock().unwrap().clone();
+        let count = |method: &str| asked.iter().filter(|m| *m == method).count();
+        assert_eq!(count("eth_gasPrice"), 1);
+        assert_eq!(count("eth_getBalance"), 1);
+        // The relayer's USDT, the allowance, the fee and the vault's relayer: four reads, once.
+        assert_eq!(count("eth_call"), 4);
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_rpc_is_the_chain_not_answering_and_not_a_transaction_that_would_fail() {
+        let (rpc_url, _) = counting_rpc(|_| {
+            json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32005, "data": { "retryAfter": 0.01 }, "message": "Rate limit exceeded" } })
+        })
+        .await;
+        let config1 = ChainConfig {
+            rpc_url,
+            ..config()
+        };
+        let relayer = Relayer::new(TEST_KEY, config1, 6, 600, U256::ZERO).unwrap();
+        let play = RelayCall::PlayFor {
+            player: GUEST,
+            level_id: 1,
+            deadline: 1,
+            signature: vec![0x11; 65].into(),
+        };
+        match relayer.send(play.clone()).await {
+            Err(RelayError::Chain(e)) => assert!(e.contains("Rate limit exceeded"), "{e}"),
+            other => panic!(
+                "expected a chain error, got {:?}",
+                other.err().map(|e| format!("{e:?}"))
+            ),
+        }
+        // A revert still is a transaction that would fail, with its reason.
+        let (rpc_url, _) = counting_rpc(|_| {
+            json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": 3, "message": "execution reverted", "data": "0x5cd5d233" } })
+        })
+        .await;
+        let config2 = ChainConfig {
+            rpc_url,
+            ..config()
+        };
+        let relayer = Relayer::new(TEST_KEY, config2, 6, 600, U256::ZERO).unwrap();
+        match relayer.send(play).await {
+            Err(RelayError::WouldFail(why)) => {
+                assert!(why.contains("signature is not valid"), "{why}")
+            }
+            other => panic!(
+                "expected a revert, got {:?}",
+                other.err().map(|e| format!("{e:?}"))
+            ),
         }
     }
 
