@@ -306,26 +306,31 @@ html.still .ai-part.eleven::after, html.print .ai-part.eleven::after, .still .ai
    one tick for every commit of every day. Every number is from git (main after the merge, 15 Dec 2026). */
 .s-built .kicker { left: 120px; top: 60px; color: var(--cyan); }
 .s-built .head { left: 120px; top: 104px; font-size: 60px; }
-.crew { position: absolute; left: 120px; top: 236px; width: 720px; }
-.crew::before { content: ''; position: absolute; left: 18px; top: 20px; height: 252px; width: 6px; background: var(--edge); }
-.crew .who { position: relative; height: 134px; padding-left: 76px; animation: pop 0.45s ease-out var(--d, 0s) both; }
-.crew .who::before { content: ''; position: absolute; left: 0; top: 4px; width: 42px; height: 42px; background: var(--c); box-shadow: 6px 6px 0 var(--black); }
-.crew .who h3 { font-size: 40px; font-weight: 700; line-height: 1.2; }
-.crew .who h3 small { font-size: 26px; font-weight: 400; color: var(--dim); margin-left: 14px; }
-.crew .who p { font-size: 28px; color: var(--dim); margin-top: 6px; }
-.crew .who.code { height: auto; }
-.wins { display: flex; gap: 14px; margin-top: 18px; }
-.win { width: 150px; height: 124px; box-sizing: border-box; background: var(--black); border: 3px solid var(--cyan); animation: pop 0.4s ease-out var(--d, 0s) both; }
-.win .bar { height: 22px; background: var(--cyan); display: flex; align-items: center; gap: 5px; padding-left: 8px; }
-.win .bar i { width: 8px; height: 8px; background: var(--bg); }
-.win p { margin: 18px 0 0 14px !important; font-size: 28px !important; font-weight: 600; color: var(--ink) !important; line-height: 1.2; }
-.win .cur { display: block; margin: 10px 0 0 14px; width: 14px; height: 22px; background: var(--lime); animation: blink 1.1s steps(1) infinite; animation-delay: var(--d, 0s); }
-.gitlog { position: absolute; left: 920px; top: 236px; width: 880px; }
-.gitlog .cmd { font-size: 26px; font-weight: 600; color: var(--lime); padding-bottom: 12px; border-bottom: 4px solid var(--edge); }
+.crew { position: absolute; left: 120px; top: 204px; width: 1680px; display: flex; gap: 16px; }
+.crew .who { flex: 1; box-sizing: border-box; padding: 10px 20px 12px; background: var(--panel); border-left: 10px solid var(--c); animation: pop 0.45s ease-out var(--d, 0s) both; }
+.crew .who.code { flex: 1.25; }
+.crew .who h3 { font-size: 32px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.crew .who h3 small { font-size: 24px; font-weight: 400; color: var(--dim); margin-left: 12px; }
+.crew .who p { font-size: 24px; color: var(--dim); margin-top: 2px; white-space: nowrap; }
+.phase { position: absolute; left: 120px; width: 720px; box-sizing: border-box; animation: pop 0.45s ease-out var(--d, 0s) both; }
+.phase.prep { top: 322px; padding: 12px 22px 14px; border: 3px solid var(--edge); }
+.phase.today { top: 440px; padding: 14px 22px 16px; background: var(--panel); border: 4px solid var(--pink); box-shadow: 8px 8px 0 var(--black); }
+.phase .when { display: flex; align-items: baseline; gap: 16px; font-size: 26px; color: var(--dim); white-space: nowrap; }
+.phase .when b { font-size: 34px; font-weight: 700; color: var(--ink); }
+.phase.today .when b { color: var(--pink); }
+.phase .when em { margin-left: auto; font-style: normal; font-size: 30px; font-weight: 700; color: var(--ink); }
+.phase > p { font-size: 24px; color: var(--dim); margin-top: 2px; white-space: nowrap; }
+.phase ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.phase li { position: relative; padding-left: 28px; font-size: 27px; line-height: 1.4; white-space: nowrap; }
+.phase li::before { content: ''; position: absolute; left: 0; top: 13px; width: 12px; height: 12px; background: var(--pink); }
+.gitlog { position: absolute; left: 920px; top: 322px; width: 880px; }
+.gitlog .cmd { font-size: 26px; font-weight: 600; color: var(--lime); padding-bottom: 8px; border-bottom: 4px solid var(--edge); }
 .gitlog .cmd span { color: var(--dim); font-weight: 400; margin-left: 16px; }
-.gitlog .c { display: grid; grid-template-columns: 150px 1fr; padding: 15px 0 14px; border-bottom: 2px solid var(--edge); animation: pop 0.4s ease-out var(--d, 0s) both; }
-.gitlog .c code { font-family: 'Chakra Petch', sans-serif; font-size: 28px; font-weight: 600; color: var(--yellow); padding-top: 6px; }
-.gitlog .c h3 { font-size: 36px; font-weight: 700; line-height: 1.2; }
+.gitlog .c { display: grid; grid-template-columns: 150px 1fr; padding: 9px 0 9px; border-bottom: 2px solid var(--edge); animation: pop 0.4s ease-out var(--d, 0s) both; }
+.gitlog .c code { font-family: 'Chakra Petch', sans-serif; font-size: 28px; font-weight: 600; color: var(--yellow); padding-top: 4px; }
+.gitlog .c code small { display: block; font-size: 22px; font-weight: 400; color: var(--dim); }
+.gitlog .c.now code small { color: var(--pink); font-weight: 700; }
+.gitlog .c h3 { font-size: 34px; font-weight: 700; line-height: 1.2; }
 .gitlog .c p { font-size: 26px; color: var(--dim); margin-top: 4px; white-space: nowrap; }
 .tally { position: absolute; left: 0; top: 782px; width: 1920px; height: 298px; background: var(--black); border-top: 4px solid var(--edge); }
 .tally .big { position: absolute; left: 120px; top: 52px; font-size: 92px; color: var(--lime); text-shadow: 8px 8px 0 var(--pink); }
@@ -335,6 +340,8 @@ html.still .ai-part.eleven::after, html.print .ai-part.eleven::after, .still .ai
 .days .cap { font-size: 24px; color: var(--dim); }
 .days .cols { position: absolute; left: 0; right: 0; bottom: 30px; height: 154px; display: grid; grid-template-columns: repeat(15, 1fr); gap: 8px; align-items: end; border-bottom: 3px solid var(--edge); }
 .days .cols i { display: block; height: calc(var(--n) * 5px); background: repeating-linear-gradient(to top, var(--lime) 0 4px, transparent 4px 5px); }
+.days .cols i.event { background: repeating-linear-gradient(to top, var(--pink) 0 4px, transparent 4px 5px); }
+.days .axis b { color: var(--pink); font-weight: 700; }
 .days .axis { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; font-size: 22px; color: var(--dim); }
 .loc { position: absolute; left: 1220px; top: 28px; width: 580px; }
 .loc .cap { font-size: 24px; color: var(--dim); }
@@ -878,33 +885,41 @@ html.print .chip { display: none; }
 <!-- 8 ======================================================== -->
 <section class="slide s-built" data-title="Built with AI" data-time="20">
   <p class="abs kicker">BUILT WITH AI</p>
-  <h1 class="abs head">คน 1 คน กับ AI · 150+ commits ใน 15 วัน</h1>
+  <h1 class="abs head">เตรียมมา 2 สัปดาห์ · วันงานต่อยอดขึ้น mainnet ใน 3 ชั่วโมง</h1>
   <div class="crew">
     <div class="who" style="--c:var(--pink);--d:0.2s"><h3>คน <small>1 คน</small></h3><p>ไอเดีย · ทดสอบบนมือถือ · ตัดสินใจ</p></div>
     <div class="who" style="--c:var(--yellow);--d:0.5s"><h3>Claude</h3><p>ออกแบบ · วางแผน · เขียน prompt</p></div>
-    <div class="who code" style="--c:var(--cyan);--d:0.8s"><h3>Claude Code <small>หลายหน้าต่างพร้อมกัน</small></h3>
-      <div class="wins">
-        <div class="win" style="--d:1.0s"><div class="bar"><i></i><i></i><i></i></div><p>เขียนโค้ด</p><span class="cur" style="--d:0s"></span></div>
-        <div class="win" style="--d:1.15s"><div class="bar"><i></i><i></i><i></i></div><p>test</p><span class="cur" style="--d:0.3s"></span></div>
-        <div class="win" style="--d:1.3s"><div class="bar"><i></i><i></i><i></i></div><p>QA</p><span class="cur" style="--d:0.6s"></span></div>
-        <div class="win" style="--d:1.45s"><div class="bar"><i></i><i></i><i></i></div><p>deploy</p><span class="cur" style="--d:0.9s"></span></div>
-      </div>
-    </div>
+    <div class="who code" style="--c:var(--cyan);--d:0.8s"><h3>Claude Code <small>หลายหน้าต่างพร้อมกัน</small></h3><p>เขียนโค้ด · test · QA · deploy</p></div>
+  </div>
+  <div class="phase prep" style="--d:0.9s">
+    <p class="when"><b>1–14 ธ.ค.</b>เตรียมบน KUB Testnet<em>136 commits</em></p>
+    <p>engine · anti-cheat · boss raid · 2 contracts</p>
+  </div>
+  <div class="phase today" style="--d:1.2s">
+    <p class="when"><b>วันนี้ · 15 ธ.ค.</b>วันงาน<em>20+ commits</em></p>
+    <ul>
+      <li>deploy KUB Mainnet + verify บน KubScan</li>
+      <li>USDT จริง · relayer จ่ายค่าเล่น (playFor)</li>
+      <li>Solana devnet mirror</li>
+      <li>Tencent Hy4 + ตัวตรวจภาษาไทย</li>
+      <li>แก้ RPC rate limit ของ mainnet</li>
+      <li>เล่นจริงครบวงจรบน mainnet ถึงรับรางวัล USDT</li>
+    </ul>
   </div>
   <div class="gitlog">
     <p class="cmd">$ git log<span>งานจริง 4 อย่างที่ AI เขียน</span></p>
-    <div class="c" style="--d:0.6s"><code>797c8ec</code><div><h3>engine วางโน้ตจากเพลง</h3><p>หา onset ในเพลง แล้วสร้าง beatmap · รันทั้งบนมือถือและ server</p></div></div>
-    <div class="c" style="--d:0.8s"><code>cc32608</code><div><h3>anti-cheat EIP-712</h3><p>server replay ทุกการกดซ้ำ แล้วเซ็นคะแนนก่อนขึ้น chain</p></div></div>
-    <div class="c" style="--d:1.0s"><code>b2bbb37</code><div><h3>Solana mirror</h3><p>ทุก mint และปิดรอบ เขียน memo ลง devnet · เสร็จใน 1 ชั่วโมง</p></div></div>
-    <div class="c" style="--d:1.2s"><code>8e9f699</code><div><h3>ตัวตรวจภาษาไทยของ LLM</h3><p>บทพูดบอสมีอักษรละตินหรือ CJK = ปฏิเสธ แล้วถามโมเดลถัดไป</p></div></div>
+    <div class="c" style="--d:0.6s"><code>797c8ec<small>1 ธ.ค.</small></code><div><h3>engine วางโน้ตจากเพลง</h3><p>หา onset ในเพลง แล้วสร้าง beatmap · รันทั้งบนมือถือและ server</p></div></div>
+    <div class="c" style="--d:0.8s"><code>cc32608<small>1 ธ.ค.</small></code><div><h3>anti-cheat EIP-712</h3><p>server replay ทุกการกดซ้ำ แล้วเซ็นคะแนนก่อนขึ้น chain</p></div></div>
+    <div class="c now" style="--d:1.0s"><code>b2bbb37<small>วันนี้</small></code><div><h3>Solana mirror</h3><p>ทุก mint และปิดรอบ เขียน memo ลง devnet · เสร็จใน 1 ชั่วโมง</p></div></div>
+    <div class="c now" style="--d:1.2s"><code>8e9f699<small>วันนี้</small></code><div><h3>ตัวตรวจภาษาไทยของ LLM</h3><p>บทพูดบอสมีอักษรละตินหรือ CJK = ปฏิเสธ แล้วถามโมเดลถัดไป</p></div></div>
   </div>
   <div class="tally">
     <p class="big px">150+</p>
     <p class="bigcap">commits<span>1–15 ธ.ค. 2026 · มี commit 10 วัน</span></p>
     <div class="days">
       <p class="cap">commit ต่อวัน (1 ขีด = 1 commit)</p>
-      <div class="cols"><i style="--n:16"></i><i style="--n:15"></i><i style="--n:4"></i><i style="--n:0"></i><i style="--n:13"></i><i style="--n:17"></i><i style="--n:10"></i><i style="--n:2"></i><i style="--n:0"></i><i style="--n:0"></i><i style="--n:0"></i><i style="--n:0"></i><i style="--n:30"></i><i style="--n:29"></i><i style="--n:15"></i></div>
-      <div class="axis"><span>1 ธ.ค.</span><span>8</span><span>15 ธ.ค.</span></div>
+      <div class="cols"><i style="--n:16"></i><i style="--n:15"></i><i style="--n:4"></i><i style="--n:0"></i><i style="--n:13"></i><i style="--n:17"></i><i style="--n:10"></i><i style="--n:2"></i><i style="--n:0"></i><i style="--n:0"></i><i style="--n:0"></i><i style="--n:0"></i><i style="--n:30"></i><i style="--n:29"></i><i class="event" style="--n:22"></i></div>
+      <div class="axis"><span>1 ธ.ค.</span><span>8</span><b>15 ธ.ค. · วันงาน</b></div>
     </div>
     <div class="loc">
       <p class="cap"><b>36,710</b>บรรทัดโค้ด</p>
@@ -914,6 +929,7 @@ html.print .chip { display: none; }
     </div>
   </div>
   <aside class="notes">
+    <p>BeatMint เริ่มทำก่อนงาน 2 สัปดาห์บน testnet วันนี้ผมใช้ Claude Code หลายหน้าต่างพร้อมกัน ขึ้น KUB Mainnet ใส่ USDT จริง และ Solana ภายในไม่กี่ชั่วโมง</p>
     <p>ทั้งโปรเจกต์นี้ทำคนเดียวกับ AI: มากกว่า 150 commits ใน 15 วัน</p>
     <p>ผมเป็นคนคิดไอเดีย ทดสอบบนมือถือจริง และตัดสินใจ</p>
     <p>Claude ช่วยออกแบบ วางแผน และเขียน prompt ส่งต่อให้ Claude Code หลายหน้าต่างทำงานพร้อมกัน: เขียนโค้ด test QA และ deploy</p>
