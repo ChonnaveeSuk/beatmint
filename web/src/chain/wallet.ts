@@ -6,6 +6,7 @@ import type { Burner } from './guest'
 import type { ChainInfo } from './api'
 import { type FeeMode, type TxFees, feesFor } from './fees'
 import { gasCoin, explainError } from './format'
+import { isMirrored, reportKubTx } from './solana'
 
 export type Address = `0x${string}`
 
@@ -120,13 +121,16 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
         const receipt = await waitForTransactionReceipt(config, { hash, chainId: info.chainId })
         if (receipt.status !== 'success') throw new Error('transaction ถูก revert บน chain')
         setState({ phase: 'success', label, hash })
+        // With the cross-chain mirror on, the server is told of a mint or a closed round sent
+        // from this wallet. Not waited for: the transaction on KUB is done either way.
+        if (info.solana && isMirrored(request.functionName)) void reportKubTx(hash)
         return receipt
       } catch (reason) {
         setState({ phase: 'failed', label, message: explainError(reason), hash })
         return null
       }
     },
-    [config, info.chainId, info.txType, account, guest],
+    [config, info.chainId, info.txType, info.solana, account, guest],
   )
 
   const busy = state.phase === 'wallet' || state.phase === 'pending'

@@ -211,6 +211,7 @@ impl Harness {
             scoring: tokio::sync::Mutex::new(()),
             song_limits: SongLimits::new(180, 20),
             level_limits: LevelLimits::new(20, u64::MAX),
+            solana: None,
         });
         Harness {
             state,
@@ -1712,6 +1713,7 @@ async fn with_a_web_dir_the_server_serves_the_site_and_keeps_the_api() {
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
         level_limits: LevelLimits::new(20, u64::MAX),
+        solana: None,
     });
 
     for (path, expected) in [
@@ -1866,6 +1868,7 @@ fn harness_on(chain_id: u64, public_base_url: &str, allow: bool) -> Harness {
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
         level_limits: LevelLimits::new(20, u64::MAX),
+        solana: None,
     });
     h
 }
@@ -2012,6 +2015,7 @@ async fn without_an_opus_copy_the_original_is_served() {
         scoring: tokio::sync::Mutex::new(()),
         song_limits: SongLimits::new(180, 20),
         level_limits: LevelLimits::new(20, u64::MAX),
+        solana: None,
     });
     let hash = h.upload_level_for(b"not really audio").await;
     let path = format!("/api/levels/{hash}/audio");
@@ -2866,4 +2870,41 @@ async fn once_the_levels_fill_their_room_only_the_host_adds_more() {
     let c = beatmap_for(&song_c).hash_hex();
     let (status, _) = h.send(audio_request(&c, song_c, &[])).await;
     assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+}
+
+#[tokio::test]
+async fn the_host_screen_is_told_which_model_wrote_the_last_brief() {
+    async fn get(h: &Harness, passcode: Option<&str>) -> (StatusCode, Vec<u8>) {
+        let mut request = Request::builder().uri("/api/host/llm");
+        if let Some(passcode) = passcode {
+            request = request.header("x-host-passcode", passcode);
+        }
+        h.send(request.body(Body::empty()).unwrap()).await
+    }
+    // With the real services: nothing until a brief is written, then who wrote it.
+    let mut h = Harness::build(false, false);
+    let url = fake_services(200).await;
+    let providers = beatmint_server::providers::Providers::at(&url);
+    Arc::get_mut(&mut h.state).unwrap().providers = Some(providers);
+    assert_eq!(get(&h, None).await.0, StatusCode::UNAUTHORIZED);
+    let (status, body) = get(&h, Some(HOST_PASSCODE)).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "order": ["Claude"], "brief": null }));
+    let (status, _) = make_song(&h, "synthwave night drive").await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get(&h, Some(HOST_PASSCODE)).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["brief"]["provider"], "Claude");
+    assert_eq!(body["brief"]["model"], "claude-haiku-5-5");
+    assert!(body["brief"]["seconds"].is_number());
+    // Only who and how long: nothing of the prompt or the brief itself.
+    assert_eq!(body["brief"]["skipped"], json!([]));
+    assert_eq!(body["brief"].as_object().unwrap().len(), 5);
+
+    // With MOCK_AI no model is asked, and the screen is told nothing.
+    let h = Harness::new(false);
+    let (_, body) = get(&h, Some(HOST_PASSCODE)).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body, json!({ "order": null, "brief": null }));
 }

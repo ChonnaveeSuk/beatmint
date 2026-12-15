@@ -12,6 +12,7 @@ pub mod providers;
 pub mod raid;
 pub mod relayer;
 pub mod signer;
+pub mod solana;
 pub mod song_limits;
 pub mod store;
 pub mod transcode;
@@ -77,6 +78,8 @@ pub struct AppState {
     pub song_limits: song_limits::SongLimits,
     /// How many new levels each address has stored, and how much `levels/` may hold.
     pub level_limits: level_limits::LevelLimits,
+    /// Writes mints and closed rounds to Solana devnet as memos. None unless SOLANA_MIRROR=1.
+    pub solana: Option<Arc<solana::SolanaMirror>>,
 }
 
 /// An error the browser can show: a stable `error` code and a readable `message`.
@@ -122,11 +125,14 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/api/guest/claim", post(guest_claim))
         .route("/api/host/session", post(host_session))
         .route("/api/host/songs", post(host_song))
+        .route("/api/host/llm", get(host_llm))
         .route("/api/host/mint", post(host_mint))
         .route("/api/host/close-round", post(host_close_round))
         .route("/api/raid/join", post(raid_join))
         .route("/api/raid/{level}", get(get_raid))
         .route("/api/raid/{level}/events", get(raid_events))
+        .route("/api/solana/mirror", post(solana_mirror))
+        .route("/api/solana/level/{level}", get(solana_level))
         .route("/api/songs", post(post_song))
         .route("/api/songs/{id}/audio", get(get_song_audio))
         .route("/api/songs/{id}/{file}", get(get_song_boss_voice))
@@ -369,6 +375,25 @@ async fn host_song(
     make_song(state.0, request.prompt, Asker::Host).await
 }
 
+/// `GET /api/host/llm`: which language model wrote the last brief of a song, for the host
+/// screen. `brief` is null until one has been written (and always with MOCK_AI).
+async fn host_llm(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    peer: Peer,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    host_only(&state, &headers, &peer)?;
+    let live = (!state.config.mock_ai)
+        .then_some(state.providers.as_ref())
+        .flatten();
+    Ok(Json(json!({
+        "order": live.map(|providers| {
+            providers.llms().into_iter().map(|llm| llm.name()).collect::<Vec<_>>()
+        }),
+        "brief": live.and_then(|providers| providers.last_brief()),
+    })))
+}
+
 #[derive(Deserialize)]
 struct HostMint {
     hash: String,
@@ -424,6 +449,7 @@ async fn host_mint(
         .level_id(chain.levels)
         .ok_or_else(|| internal("the mint was mined but reported no level id"))?;
     minted.insert(hash.to_string(), level_id);
+    mirror_to_solana(&state, &receipt.tx_hash, &receipt.logs);
     Ok(reply(level_id, Some(&receipt.tx_hash)))
 }
 
@@ -458,6 +484,7 @@ async fn host_close_round(
         .send(RelayCall::CloseRound { level_id })
         .await
         .map_err(relay_error)?;
+    mirror_to_solana(&state, &receipt.tx_hash, &receipt.logs);
     // The screens watching the raid look at the chain again now, not at their next turn.
     let round = match &state.chain {
         Some(chain) => chain
@@ -477,6 +504,97 @@ async fn host_close_round(
     }
     Ok(Json(
         json!({ "levelId": level_id, "round": round, "txHash": receipt.tx_hash }),
+    ))
+}
+
+/// Hands the mints and closed rounds of a mined KUB transaction to the Solana mirror, if it
+/// is on. Returns at once: the memos are sent from tasks of their own, and nothing that goes
+/// wrong there reaches the caller.
+fn mirror_to_solana(state: &Arc<AppState>, tx_hash: &str, logs: &[serde_json::Value]) {
+    let (Some(mirror), Some(chain)) = (&state.solana, &state.config.chain) else {
+        return;
+    };
+    for event in solana::events_in(logs, tx_hash, chain) {
+        // A closed round's log does not carry the level's beatmap hash: it is read from KUB.
+        let (state, level_id) = (state.clone(), event.level_id);
+        mirror.enqueue(event, async move {
+            let level = state.chain.as_ref()?.level(level_id).await.ok()??;
+            Some(format!("{:#x}", level.beatmap_hash))
+        });
+    }
+}
+
+fn solana_off() -> ApiError {
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "solana_off",
+        "the Solana mirror is off on this server (SOLANA_MIRROR=1 turns it on)".into(),
+    )
+}
+
+/// `GET /api/solana/level/{level}`: the memos written for a level, and how far each got.
+async fn solana_level(
+    State(state): State<Arc<AppState>>,
+    Path(level): Path<u64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (Some(mirror), Some(chain)) = (&state.solana, &state.config.chain) else {
+        return Err(solana_off());
+    };
+    Ok(Json(
+        json!({ "mirrors": mirror.of_level(chain.chain_id, level) }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SolanaMirrorRequest {
+    tx_hash: String,
+}
+
+/// `POST /api/solana/mirror`: a browser that minted a level or closed a round with its own
+/// wallet names the KUB transaction, so that it is mirrored like the server's own. Nothing
+/// is taken on trust: the receipt is read from KUB, and only a mined transaction's events
+/// from this deployment's contracts are mirrored, each once.
+async fn solana_mirror(
+    State(state): State<Arc<AppState>>,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (Some(mirror), Some(chain)) = (&state.solana, &state.config.chain) else {
+        return Err(solana_off());
+    };
+    let request: SolanaMirrorRequest = serde_json::from_slice(&body)
+        .map_err(|_| bad("bad_request", "send the transaction's hash as txHash"))?;
+    let tx_hash = request.tx_hash.trim().to_lowercase();
+    if !is_hash(&tx_hash) {
+        return Err(bad(
+            "bad_hash",
+            "txHash must be 0x followed by 64 hex digits",
+        ));
+    }
+    let known = mirror.of_tx(chain.chain_id, &tx_hash);
+    if !known.is_empty() {
+        return Ok(Json(json!({ "mirrors": known })));
+    }
+    let receipt = chain::rpc(
+        &reqwest::Client::new(),
+        &chain.rpc_url,
+        "eth_getTransactionReceipt",
+        json!([tx_hash]),
+    )
+    .await
+    .ok()
+    .filter(|receipt| receipt["status"].as_str() == Some("0x1"))
+    .ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "unknown_transaction",
+            "no successful transaction with this hash on the chain".into(),
+        )
+    })?;
+    let logs = receipt["logs"].as_array().cloned().unwrap_or_default();
+    mirror_to_solana(&state, &tx_hash, &logs);
+    Ok(Json(
+        json!({ "mirrors": mirror.of_tx(chain.chain_id, &tx_hash) }),
     ))
 }
 
@@ -513,6 +631,12 @@ async fn public_config(State(state): State<Arc<AppState>>) -> Json<serde_json::V
         "chain": chain,
         "ai": ai,
         "bossMode": state.config.boss_mode,
+        // The wallet that writes the memos on Solana devnet; null while the mirror is off.
+        "solana": state.solana.as_ref().map(|mirror| json!({
+            "cluster": "devnet",
+            "explorerUrl": solana::EXPLORER_URL,
+            "address": mirror.address(),
+        })),
         // False when only the host screen makes levels today (PUBLIC_CREATE=0).
         "publicCreate": state.config.public_create,
     }))
@@ -1707,11 +1831,12 @@ async fn make_song(
                         false => providers.plan(&prompt).await.map(|plan| (plan, None)),
                     }
                 };
-                let planned = tokio::time::timeout(PLAN_WAIT, planned).await;
+                let planned = tokio::time::timeout(providers.plan_wait(PLAN_WAIT), planned).await;
                 match planned.unwrap_or_else(|_| Err("no plan in time".into())) {
                     Ok(planned) => planned,
                     Err(e) => {
                         eprintln!("FALLBACK: built-in rewrite of the prompt: {e}");
+                        providers.note_built_in_brief();
                         let nobody = Err("no language model answered".to_string());
                         (ai::fallback_plan(&prompt), Some(nobody))
                     }

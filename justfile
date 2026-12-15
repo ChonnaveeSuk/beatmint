@@ -84,6 +84,20 @@ doctor:
 balances:
     @cd web && node scripts/balances.mjs
 
+# The Solana devnet wallet of the cross-chain mirror (SOLANA_MIRROR=1): makes the keypair in
+# data/solana-devnet.json if there is none (data/ is git-ignored; an existing file is never
+# replaced), prints its public key and nothing else of it, and asks the devnet faucet for 1 SOL.
+solana-keygen:
+    cargo run -q -p beatmint-server --bin beatmint-solana -- keygen
+
+# The mirror wallet's public key and how much devnet SOL it holds (a memo costs 0.000005 SOL).
+solana-balance:
+    cargo run -q -p beatmint-server --bin beatmint-solana -- balance
+
+# Sends one test memo to Solana devnet with the mirror's wallet and prints its Solscan link.
+solana-smoke:
+    cargo run -q -p beatmint-server --bin beatmint-solana -- smoke
+
 # Install JS dependencies
 setup:
     pnpm install

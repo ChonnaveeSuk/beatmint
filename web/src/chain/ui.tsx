@@ -18,13 +18,15 @@ import { type AiMode, MAX_PROMPT_CHARS, fetchLeaderLine, generateSong, loadAiMod
 import { buildLevel, loadEngine } from '../engine'
 import { type FallbackLevel, fetchFallbackAudio, loadFallbackLevels } from '../fallback'
 import { loadFeatures } from '../features'
-import { type PasscodeAnswer, checkPasscode, closeRoundOnServer, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
+import { type LastBrief, type PasscodeAnswer, briefText, checkPasscode, closeRoundOnServer, fetchLastBrief, hostHeaders, mintOnServer, rememberPasscode, storedPasscode } from '../hostPasscode'
 import { FORGE_STAGES, ForgeError, type ForgeSource, type ForgeStatus, forgeLevel, forgeText } from '../hostForge'
 import { VOICE_BUDGET_MS, type Voice, newLeader, speak } from '../voice'
 import { type BossLine, bossName, castBoss, formatHp } from '../boss'
 import { BossSprite } from '../BossSprite'
 import { RUSH_DONE_MS, type RaidFeed, type RaidFighter, type RaidView, bossOf, lastTier, raidCue, watchRaid } from '../raid'
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
+import { SolanaMirrors } from './SolanaMirrors'
+import { mirrorsChanged } from './solana'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
 
@@ -424,6 +426,7 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
         </button>
       </p>
       <TxStatus state={tx.state} explorerUrl={info.explorerUrl} guest={!!guest} />
+      <SolanaMirrors levelId={levelId} watch={level.round} />
 
       <h3>LEADERBOARD · รอบ {level.round + 1}</h3>
       {level.board.length === 0 ? (
@@ -669,6 +672,17 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
   }, [])
   // The wait is counted on screen, so the room can see that something is happening.
   const busy = status !== null
+  // Which language model wrote the last brief: read when the screen opens and at every
+  // step of a level being made (the brief is there once composing starts).
+  const [lastBrief, setLastBrief] = useState<LastBrief | null>(null)
+  const stage = status?.stage
+  useEffect(() => {
+    let current = true
+    void fetchLastBrief().then((brief) => current && setLastBrief(brief))
+    return () => {
+      current = false
+    }
+  }, [stage])
   useEffect(() => {
     if (!busy) return
     const started = performance.now()
@@ -765,6 +779,11 @@ function HostForge({ onReady }: { onReady: (levelId: number) => void }) {
           </button>
         </div>
       </form>
+      {briefText(lastBrief) && (
+        <p className="hint" data-testid="host-forge-llm" data-provider={lastBrief?.provider}>
+          {briefText(lastBrief)}
+        </p>
+      )}
       {info.hostMinter ? (
         <p className="hint" data-testid="host-forge-minter" data-mint={serverMints ? 'server' : 'wallet'}>
           {info.mintBlocked
@@ -1079,6 +1098,7 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
     try {
       await closeRoundOnServer(levelId)
       setClosing({ busy: false, done: true })
+      mirrorsChanged()
     } catch (reason) {
       setClosing({ busy: false, error: reason instanceof Error ? reason.message : String(reason) })
     }
@@ -1238,6 +1258,7 @@ function HostScreen({ levelId, onPick }: { levelId: number | null; onPick: (leve
         ) : (
           raid?.defeated && <p className="host-foot">ปิดรอบได้ที่หน้าด่าน ด้วย wallet ที่ถือ NFT ของด่านนี้</p>
         )}
+        <SolanaMirrors levelId={levelId} watch={level.round} className="host-foot" />
         {relayer && (
           <p className={relayer.low ? 'warn host-relayer' : 'host-foot host-relayer'} data-testid="relayer-balance" data-low={relayer.low}>
             relayer {shortAddress(relayer.address)} · {formatCoin(BigInt(relayer.balanceWei))} {gasCoin(info.chainId)}

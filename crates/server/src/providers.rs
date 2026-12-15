@@ -2,7 +2,10 @@
 //! for a song (and a boss, and the announcer's lines), ElevenLabs Music composes it,
 //! ElevenLabs text to speech reads a line aloud.
 //!
-//! The language model is Gemini first, then Claude (`LLM_ORDER` changes that), then nothing
+//! The language model is Tencent Hy4 through OpenRouter first where `OPENROUTER_API_KEY` is
+//! set (the OpenAI-compatible `POST {base}/chat/completions` with the schema as
+//! `response_format`, the instructions Claude gets, 20 seconds, one try), then
+//! Gemini, then Claude (`LLM_ORDER` changes that), then nothing
 //! (the callers have built-in stand-ins). Gemini gets 8 seconds and one try: a 429 (the free
 //! tier's quota), a 5xx, a timeout or a reply that is not the JSON asked for moves straight
 //! on to the next one.
@@ -63,6 +66,24 @@ const GEMINI_MODEL: &str = "gemini-4-hydrogen";
 /// Claude's model unless `CLAUDE_MODEL` names another: the quick, cheap one. The answers
 /// are a few short fields, and the audience is waiting.
 const CLAUDE_MODEL: &str = "claude-haiku-5-5";
+/// Tencent's model unless `TENCENT_MODEL` names another. Both Hy4 models on OpenRouter take
+/// `response_format` with a JSON Schema. `tencent/hy4-flash` is the cheaper ($0.07 a million
+/// tokens in, $0.281 out, against $0.417 and $1.25), but asked for three levels each on
+/// 15 Dec 2026 its boss had Latin letters or a broken word in the spoken Thai every time
+/// (hy4: two times in three), so the cleaner one is the default. About $0.003 a level.
+const TENCENT_MODEL: &str = "tencent/hy4";
+const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+/// Tencent answers within this (`TENCENT_TIMEOUT_SECS`) or the next provider is asked.
+const TENCENT_TIMEOUT: Duration = Duration::from_secs(12);
+/// However long the providers are given, nobody waits longer than this for a brief.
+const LONGEST_PLAN_WAIT: Duration = Duration::from_secs(32);
+/// Hy4 thinks before it answers unless told not to: on 15 Dec 2026 a two-field reply took
+/// 14 s, 1063 of its 1117 tokens being thoughts. So thinking is off unless
+/// `TENCENT_REASONING` says low, medium or high ("default" sends nothing: the model's own).
+const TENCENT_REASONING: &str = "off";
+/// OpenRouter shows these on its side as the app the requests come from.
+const OPENROUTER_REFERER: &str = "https://beatmint.party";
+const OPENROUTER_TITLE: &str = "BeatMint";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 /// A spoken line longer than this would still be playing when the player has moved on.
 /// Counted in letters as a reader counts them (`ai::letters`), which for Thai is about
@@ -230,21 +251,28 @@ And the same six things, under the same rules, for each later form:
 Each of the four lines is one line of spoken Thai, at most about fifteen words (no more \
 than five seconds when said aloud), in everyday \
 words that sound natural said aloud. The lines are reused for every fight, so do not state \
-a score, a count or any number, and do not name a player. No emoji, no English except words \
-Thai gamers actually say (combo, perfect, miss), no quotation marks, no stage directions.";
+a score, a count or any number, and do not name a player. No emoji, no quotation marks, no \
+stage directions. The name and every line are read aloud by a Thai voice, so they are written \
+in Thai script only: not one Latin letter (A to Z), not one Chinese or Japanese character. \
+Words Thai gamers borrow from English are spelt in Thai: คอมโบ, เพอร์เฟกต์, มิส, บีต, บอส.";
 
 /// A language model provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Llm {
+    /// Tencent Hy4, through OpenRouter.
+    Tencent,
     Gemini,
     Claude,
 }
 
 impl Llm {
-    pub const DEFAULT_ORDER: [Llm; 2] = [Llm::Gemini, Llm::Claude];
+    /// Tencent first where it has a key (`OPENROUTER_API_KEY`); without one it is passed
+    /// over and the order is what it always was.
+    pub const DEFAULT_ORDER: [Llm; 3] = [Llm::Claude, Llm::Tencent, Llm::Gemini];
 
     pub fn name(self) -> &'static str {
         match self {
+            Llm::Tencent => "Tencent",
             Llm::Gemini => "Gemini",
             Llm::Claude => "Claude",
         }
@@ -259,6 +287,7 @@ impl Llm {
         for word in text.unwrap_or_default().split(',') {
             let llm = match word.trim().to_lowercase().as_str() {
                 "" => continue,
+                "tencent" => Llm::Tencent,
                 "gemini" => Llm::Gemini,
                 "claude" => Llm::Claude,
                 _ => {
@@ -290,6 +319,19 @@ pub struct Providers {
     gemini_memory: Duration,
     /// What has been learnt about Gemini while running; shared by every copy.
     gemini_tuning: Arc<Mutex<GeminiTuning>>,
+    openrouter_key: Option<String>,
+    /// The model asked of OpenRouter (`TENCENT_MODEL`).
+    pub tencent_model: String,
+    openrouter_url: String,
+    tencent_timeout: Duration,
+    /// "off", "default", or an effort (low, medium, high) for OpenRouter's `reasoning`.
+    pub tencent_reasoning: String,
+    /// Tokens and cost of the last answer from Tencent, as OpenRouter counted them.
+    tencent_usage: Arc<Mutex<Option<Usage>>>,
+    /// Who wrote the last brief of a song (a plan, or a level's plan and boss).
+    last_brief: Arc<Mutex<Option<BriefBy>>>,
+    /// The providers passed over for the brief being asked for right now.
+    brief_skips: Arc<Mutex<Vec<Skipped>>>,
     anthropic_key: Option<String>,
     /// The providers to ask, first to last (`LLM_ORDER`).
     order: Vec<Llm>,
@@ -382,6 +424,91 @@ enum Blame {
     Other,
 }
 
+/// What one answer cost, as the provider reported it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Usage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// In US dollars, when the provider says.
+    pub cost_usd: Option<f64>,
+}
+
+/// Who wrote the last brief, for the host screen. No prompt and no text of the brief.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct BriefBy {
+    /// "Tencent", "Gemini", "Claude", or "built-in" when no model answered.
+    pub provider: &'static str,
+    pub model: Option<String>,
+    pub seconds: Option<f64>,
+    /// Seconds since 1970.
+    pub at: u64,
+    /// The providers asked before this one whose answers were not used, and why.
+    pub skipped: Vec<Skipped>,
+}
+
+/// A provider that was asked and passed over, with the reason as the host screen shows it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Skipped {
+    pub provider: &'static str,
+    /// In Thai, for the host: "มีตัวอักษรละตินในบทพูด".
+    pub why: String,
+}
+
+/// Why a provider was passed over, in the host's language. `error` is our own message.
+pub fn skip_reason(error: &str) -> String {
+    let known = [
+        ("Latin letters", "มีตัวอักษรละตินในบทพูด"),
+        ("Chinese", "มีอักษรจีนหรือญี่ปุ่นในคำตอบ"),
+        ("no reply within", "ตอบไม่ทันเวลา"),
+        ("not JSON", "คำตอบไม่ใช่ JSON"),
+        ("not the JSON asked for", "JSON ไม่ผ่าน schema"),
+        ("stopped early", "คำตอบถูกตัดกลางทาง"),
+        ("never says", "มีคำที่บอสห้ามพูด"),
+        ("does not fit", "บทพูดไม่ผ่านกติกา"),
+        ("has a number", "บทพูดมีตัวเลข"),
+        ("is not set", "ไม่มี key"),
+        ("over the quota", "ใช้เกินโควตา"),
+        ("declined", "ไม่รับ prompt นี้"),
+    ];
+    known
+        .iter()
+        .find(|(mark, _)| error.contains(mark))
+        .map_or("เรียกใช้ไม่สำเร็จ", |(_, why)| why)
+        .to_string()
+}
+
+/// Why a text that a Thai voice will read aloud cannot be read: it has letters of another
+/// script in it. The messages are matched by `skip_reason`.
+fn unspeakable(text: &str) -> Option<&'static str> {
+    let cjk = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}');
+    // The full-width forms count as well: they are read letter by letter all the same.
+    let latin = |c: char| c.is_ascii_alphabetic() || matches!(c, 'Ａ'..='Ｚ' | 'ａ'..='ｚ');
+    if text.chars().any(cjk) {
+        Some("Chinese or Japanese characters in the boss's spoken text")
+    } else if text.chars().any(latin) {
+        Some("Latin letters in the boss's spoken text")
+    } else {
+        None
+    }
+}
+
+/// The same for everything of a boss that is spoken: the name and the four lines of each of
+/// its three forms. (The music brief is English and is never read aloud.)
+fn spoken_fault(boss: &BossReply) -> Option<&'static str> {
+    [&boss.first, &boss.angry_form, &boss.final_form]
+        .into_iter()
+        .flat_map(|form| {
+            [
+                &form.name,
+                &form.opening,
+                &form.half,
+                &form.victory,
+                &form.defeat,
+            ]
+        })
+        .find_map(|text| unspeakable(text))
+}
+
 /// A level's plan and its boss, from one request.
 #[derive(Debug)]
 pub struct LevelIdea {
@@ -395,7 +522,7 @@ pub struct LevelIdea {
 #[derive(Debug)]
 pub struct Answered<T> {
     pub value: T,
-    /// "Gemini" or "Claude".
+    /// "Tencent", "Gemini" or "Claude".
     pub by: &'static str,
     pub model: String,
     pub seconds: f64,
@@ -444,6 +571,12 @@ pub fn fits_schema(value: &Value, schema: &Value) -> Result<(), String> {
             .ok_or_else(|| "not a whole number".to_string()),
         other => Err(format!("schema type {other:?} is not supported")),
     }
+}
+
+/// True when the text has Chinese characters (CJK ideographs) in it.
+fn has_han(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'))
 }
 
 /// The JSON inside a reply: models sometimes wrap it in a Markdown code fence.
@@ -687,6 +820,11 @@ fn read_form(reply: &FormReply) -> Result<Boss, String> {
 /// rule is an error (the caller then uses the built-in boss, forms and all); a later form
 /// that breaks one is replaced by the built-in form, and the rest of the boss is kept.
 fn read_boss(reply: BossReply) -> Result<(Boss, Option<String>), String> {
+    // Letters of another script anywhere in what is spoken refuse the whole answer: the
+    // next provider is asked, and no form is quietly swapped for a built-in one.
+    if let Some(fault) = spoken_fault(&reply) {
+        return Err(fault.to_string());
+    }
     let mut boss = read_form(&reply.first)?;
     let built_in = crate::boss::built_in_forms(&boss);
     let mut replaced = Vec::new();
@@ -719,7 +857,7 @@ impl Providers {
         let (order, unknown) = Llm::order(var("LLM_ORDER").as_deref());
         if !unknown.is_empty() {
             eprintln!(
-                "LLM_ORDER: {} is not a provider (use gemini, claude): ignored",
+                "LLM_ORDER: {} is not a provider (use tencent, gemini, claude): ignored",
                 unknown.join(", ")
             );
         }
@@ -742,6 +880,22 @@ impl Providers {
             },
             gemini_memory: GEMINI_MEMORY,
             gemini_tuning: Default::default(),
+            openrouter_key: var("OPENROUTER_API_KEY"),
+            tencent_model: var("TENCENT_MODEL").unwrap_or_else(|| TENCENT_MODEL.into()),
+            openrouter_url: var("OPENROUTER_BASE_URL")
+                .unwrap_or_else(|| OPENROUTER_URL.into())
+                .trim_end_matches('/')
+                .to_string(),
+            tencent_timeout: var("TENCENT_TIMEOUT_SECS")
+                .and_then(|seconds| seconds.parse().ok())
+                .filter(|seconds| (1..=120).contains(seconds))
+                .map_or(TENCENT_TIMEOUT, Duration::from_secs),
+            tencent_reasoning: var("TENCENT_REASONING")
+                .map(|effort| effort.to_lowercase())
+                .unwrap_or_else(|| TENCENT_REASONING.into()),
+            tencent_usage: Default::default(),
+            last_brief: Default::default(),
+            brief_skips: Default::default(),
             anthropic_key: var("ANTHROPIC_API_KEY"),
             elevenlabs_key: var("ELEVENLABS_API_KEY"),
             eleven: Gate::from_env(),
@@ -770,11 +924,20 @@ impl Providers {
             gemini_effort: None,
             gemini_memory: GEMINI_MEMORY,
             gemini_tuning: Default::default(),
+            openrouter_key: None,
+            tencent_model: TENCENT_MODEL.into(),
+            openrouter_url: base_url.into(),
+            tencent_timeout: TENCENT_TIMEOUT,
+            tencent_reasoning: TENCENT_REASONING.into(),
+            tencent_usage: Default::default(),
+            last_brief: Default::default(),
+            brief_skips: Default::default(),
             anthropic_key: Some("test-anthropic".into()),
             elevenlabs_key: Some("test-eleven".into()),
             eleven: Gate::new(gate::DEFAULT_MAX),
             voice_id: Some("voice1".into()),
-            order: Llm::DEFAULT_ORDER.to_vec(),
+            // Not the default order: the tests of Gemini were written with Gemini first.
+            order: vec![Llm::Tencent, Llm::Gemini, Llm::Claude],
             debug_dir: None,
             claude_model: CLAUDE_MODEL.into(),
             music_model: "music_v2_5".into(),
@@ -825,6 +988,66 @@ impl Providers {
         self
     }
 
+    /// For tests: Tencent's key set, OpenRouter at `base_url`, with this long to answer.
+    pub fn with_tencent(mut self, base_url: &str, timeout: Duration) -> Providers {
+        self.openrouter_key = Some("test-openrouter".into());
+        self.openrouter_url = base_url.into();
+        self.tencent_timeout = timeout;
+        self
+    }
+
+    /// The same services with only Tencent as the language model.
+    pub fn only_tencent(&self) -> Providers {
+        Providers {
+            order: vec![Llm::Tencent],
+            ..self.clone()
+        }
+    }
+
+    pub fn has_tencent(&self) -> bool {
+        self.openrouter_key.is_some()
+    }
+
+    /// Tokens and cost of the last answer from Tencent.
+    pub fn tencent_usage(&self) -> Option<Usage> {
+        *self.tencent_usage.lock().expect("not poisoned")
+    }
+
+    /// Who wrote the last brief, if any was written since the server started.
+    pub fn last_brief(&self) -> Option<BriefBy> {
+        self.last_brief.lock().expect("not poisoned").clone()
+    }
+
+    fn note_brief(&self, provider: &'static str, model: Option<&str>, seconds: Option<f64>) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let skipped = self.brief_skips.lock().expect("not poisoned").clone();
+        *self.last_brief.lock().expect("not poisoned") = Some(BriefBy {
+            provider,
+            model: model.map(str::to_string),
+            seconds,
+            at,
+            skipped,
+        });
+    }
+
+    /// The caller used its built-in rewrite of the prompt: no model wrote this brief.
+    pub fn note_built_in_brief(&self) {
+        println!("LLM: this brief is the built-in rewrite (no language model answered)");
+        self.note_brief("built-in", None, None);
+    }
+
+    /// How long the callers should wait for a brief before using the built-in one: `base`,
+    /// and Tencent's own time on top while it is asked, so that a Tencent that times out
+    /// still leaves the next provider its turn.
+    pub fn plan_wait(&self, base: Duration) -> Duration {
+        match self.llms().contains(&Llm::Tencent) {
+            true => (base + self.tencent_timeout).min(LONGEST_PLAN_WAIT.max(base)),
+            false => base,
+        }
+    }
+
     /// The same services with only Gemini, or only Claude, as the language model.
     pub fn only_gemini(&self) -> Providers {
         Providers {
@@ -845,6 +1068,7 @@ impl Providers {
     /// The providers that will really be asked: those in the order that have a key.
     pub fn llms(&self) -> Vec<Llm> {
         let has_key = |llm: &Llm| match llm {
+            Llm::Tencent => self.openrouter_key.is_some(),
             Llm::Gemini => self.gemini_key.is_some(),
             Llm::Claude => self.anthropic_key.is_some(),
         };
@@ -861,6 +1085,7 @@ impl Providers {
     /// The model a provider is asked for.
     pub fn model_of(&self, llm: Llm) -> &str {
         match llm {
+            Llm::Tencent => &self.tencent_model,
             Llm::Gemini => &self.gemini_model,
             Llm::Claude => &self.claude_model,
         }
@@ -1110,6 +1335,7 @@ impl Providers {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         let kept = json!({ "at": at, "kind": kind, "by": by, "model": match by {
+            "Tencent" => &self.tencent_model,
             "Gemini" => &self.gemini_model,
             _ => &self.claude_model,
         }, "why": why, "asked": asked, "reply": reply });
@@ -1161,8 +1387,27 @@ impl Providers {
         };
         let llms = self.llms();
         let mut skipped = Vec::new();
+        let is_brief = kind == "plan" || kind == "level";
+        if is_brief {
+            self.brief_skips.lock().expect("not poisoned").clear();
+        }
         for (n, llm) in llms.iter().enumerate() {
             let (model, answer) = match llm {
+                Llm::Tencent => (
+                    self.tencent_model.as_str(),
+                    self.tencent_json(system, user, &schema)
+                        .await
+                        .and_then(|text| match has_han(&text) {
+                            // Seen on 15 Dec 2026 in a boss's line, in the middle of the
+                            // Thai. The line would be shown and read aloud as it is.
+                            true => {
+                                self.keep_reply(kind, "Tencent", "Chinese characters", user, &text);
+                                Err("the reply has Chinese characters in it".to_string())
+                            }
+                            false => checked("Tencent", text),
+                        })
+                        .map_err(|e| format!("Tencent: {e}")),
+                ),
                 Llm::Gemini => (
                     self.gemini_model.as_str(),
                     self.gemini_json(system, user, &schema)
@@ -1181,15 +1426,34 @@ impl Providers {
             };
             match answer {
                 Ok(value) => {
+                    let seconds = started.elapsed().as_secs_f64();
+                    println!(
+                        "LLM: this {kind} came from {} ({model}) in {seconds:.1} s",
+                        llm.name()
+                    );
+                    // The brief of a song; a boss or an announcer's line on its own is not one.
+                    if is_brief {
+                        self.note_brief(llm.name(), Some(model), Some(seconds));
+                    }
                     return Ok(Answered {
                         value,
                         by: llm.name(),
                         model: model.to_string(),
-                        seconds: started.elapsed().as_secs_f64(),
+                        seconds,
                         skipped,
                     });
                 }
                 Err(e) => {
+                    let why = skip_reason(&e);
+                    eprintln!("LLM: {} ถูกข้าม ({kind}): {why}", llm.name());
+                    if is_brief {
+                        // Written as it happens: whoever waits may stop waiting before the end.
+                        let passed = Skipped {
+                            provider: llm.name(),
+                            why,
+                        };
+                        self.brief_skips.lock().expect("not poisoned").push(passed);
+                    }
                     if let Some(next) = llms.get(n + 1) {
                         eprintln!("FALLBACK: {e}; asking {} instead", next.name());
                     }
@@ -1199,10 +1463,94 @@ impl Providers {
         }
         if skipped.is_empty() {
             return Err(
-                "no language model key is set (GEMINI_API_KEY or ANTHROPIC_API_KEY)".into(),
+                "no language model key is set (OPENROUTER_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY)".into(),
             );
         }
         Err(skipped.join(" · "))
+    }
+
+    /// One request to Tencent Hy4 through OpenRouter (the OpenAI-compatible
+    /// `POST {base}/chat/completions`) that must come back as JSON of the given shape: the
+    /// same instructions and the same JSON Schema that Claude gets, the schema sent as
+    /// `response_format`. One try: the caller moves on to the next provider on any error.
+    async fn tencent_json(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &Value,
+    ) -> Result<String, String> {
+        let key = self
+            .openrouter_key
+            .as_ref()
+            .ok_or("OPENROUTER_API_KEY is not set")?;
+        let mut body = json!({
+            "model": self.tencent_model,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user }
+            ],
+            // Thoughts share this budget with the answer; the longest answer (a level with
+            // its boss in three forms, in Thai) is about 900 tokens.
+            "max_tokens": 4000,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "beatmint", "strict": true, "schema": schema }
+            },
+        });
+        match self.tencent_reasoning.as_str() {
+            "default" => {}
+            "off" | "none" => {
+                body["reasoning"] = json!({ "enabled": false });
+                // Without thoughts nothing but the answer is written: a reply that runs on
+                // (it has been seen repeating itself to the limit) is cut short sooner.
+                body["max_tokens"] = json!(2000);
+            }
+            effort => body["reasoning"] = json!({ "effort": effort }),
+        }
+        let late = || format!("no reply within {} s", self.tencent_timeout.as_secs_f32());
+        let response = self
+            .http
+            .post(format!("{}/chat/completions", self.openrouter_url))
+            .bearer_auth(key)
+            .header("HTTP-Referer", OPENROUTER_REFERER)
+            .header("X-Title", OPENROUTER_TITLE)
+            .timeout(self.tencent_timeout)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| match e.is_timeout() {
+                true => late(),
+                false => e.without_url().to_string(),
+            })?;
+        let status = response.status().as_u16();
+        if !response.status().is_success() {
+            return Err(brief(status, &response.text().await.unwrap_or_default()));
+        }
+        let reply: Value = response.json().await.map_err(|e| match e.is_timeout() {
+            true => late(),
+            false => format!("unreadable reply: {}", e.without_url()),
+        })?;
+        // OpenRouter can answer 200 with an error from the provider behind it.
+        if let Some(message) = reply["error"]["message"].as_str() {
+            return Err(message.chars().take(200).collect());
+        }
+        let usage = &reply["usage"];
+        *self.tencent_usage.lock().expect("not poisoned") =
+            usage["prompt_tokens"].as_u64().map(|prompt_tokens| Usage {
+                prompt_tokens,
+                completion_tokens: usage["completion_tokens"].as_u64().unwrap_or(0),
+                cost_usd: usage["cost"].as_f64(),
+            });
+        let choice = &reply["choices"][0];
+        match choice["finish_reason"].as_str() {
+            Some("stop") | None => {}
+            Some(other) => return Err(format!("the reply stopped early ({other})")),
+        }
+        choice["message"]["content"]
+            .as_str()
+            .map(|text| unfenced(text).to_string())
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "the reply has no text".to_string())
     }
 
     /// One request to Claude that must come back as JSON of the given shape.
@@ -1316,6 +1664,26 @@ impl Providers {
         let schema = level_schema();
         self.ask("level", model, &system, prompt, schema, PLAN_TIMEOUT, read)
             .await
+    }
+
+    /// For comparing models: a level asked of `model` through OpenRouter, once, exactly as
+    /// the game asks it. Returns the reply as it came (nothing checked), the seconds it
+    /// took and what it cost.
+    pub async fn tencent_level_raw(
+        &self,
+        model: &str,
+        prompt: &str,
+    ) -> Result<(String, f64, Option<Usage>), String> {
+        let asked = Providers {
+            tencent_model: model.to_string(),
+            tencent_usage: Default::default(),
+            ..self.clone()
+        };
+        let started = Instant::now();
+        let text = asked
+            .tencent_json(&level_system(), prompt, &level_schema())
+            .await?;
+        Ok((text, started.elapsed().as_secs_f64(), asked.tencent_usage()))
     }
 
     /// For timing runs: the same request to Gemini alone, once, with exactly this
@@ -1570,6 +1938,11 @@ impl Providers {
 fn read_level(prompt: &str, text: &str) -> Result<(LevelIdea, Option<String>), String> {
     let reply: LevelReply =
         serde_json::from_str(text).map_err(|e| format!("the reply is not a level: {e}"))?;
+    // Any other rule a boss breaks costs only the boss (the built-in one is used); this one
+    // costs the answer, and the next provider is asked for the level.
+    if let Some(fault) = spoken_fault(&reply.boss) {
+        return Err(fault.to_string());
+    }
     let (plan, title_fault) = read_plan(prompt, reply.plan)?;
     let (boss, boss_fault) = match read_boss(reply.boss) {
         Ok((boss, forms_replaced)) => (Ok(boss), forms_replaced),
@@ -1803,7 +2176,9 @@ mod tests {
             }
             if body["output_config"]["format"]["schema"]["properties"]["opening"].is_object() {
                 let line = "ลองดูสิว่านิ้วจะตามทันไหม";
-                let text = with_forms(if prompt.contains("rude boss") {
+                let text = with_forms(if prompt.contains("latin boss") {
+                    json!({ "name": "DJ บีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": line })
+                } else if prompt.contains("rude boss") {
                     json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": line, "victory": line, "defeat": "ไอ้เหี้ยนี่เก่งจัง" })
                 } else if prompt.contains("counting boss") {
                     json!({ "name": "เจ้าบีต", "personality": "ขี้แกล้ง", "opening": line, "half": "เหลือ 50 แล้วนะเนี่ย", "victory": line, "defeat": line })
@@ -1890,6 +2265,308 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (url, seen)
+    }
+
+    /// A stand-in for OpenRouter on a local port, and the requests it was sent. It answers
+    /// only requests shaped the way Tencent is asked; what it answers is chosen by a word in
+    /// the player's prompt.
+    async fn openrouter() -> (String, Seen) {
+        async fn chat(
+            State(seen): State<Seen>,
+            headers: HeaderMap,
+            Json(body): Json<Value>,
+        ) -> (StatusCode, Json<Value>) {
+            seen.lock().unwrap().push(body.clone());
+            let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+            let format = &body["response_format"];
+            let shaped = header("authorization") == Some("Bearer test-openrouter")
+                && header("http-referer") == Some("https://beatmint.party")
+                && header("x-title") == Some("BeatMint")
+                && body["model"] == "tencent/hy4"
+                && body["messages"][0]["role"] == "system"
+                && body["messages"][1]["role"] == "user"
+                && format["type"] == "json_schema"
+                && format["json_schema"]["strict"] == true
+                && format["json_schema"]["schema"]["additionalProperties"] == false
+                && body["reasoning"] == json!({ "enabled": false });
+            if !shaped {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": { "message": "bad shape" } })),
+                );
+            }
+            let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+            if user.contains("slow") {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            if user.contains("no credit") {
+                return (
+                    StatusCode::PAYMENT_REQUIRED,
+                    Json(json!({ "error": { "message": "Insufficient credits" } })),
+                );
+            }
+            let mut plan = json!({
+                "music_prompt": "Instrumental mor lam EDM, 128 BPM, punchy drums",
+                "title": "จาก Tencent",
+                "bpm": 128,
+                "difficulty": "normal"
+            });
+            let mut finish = "stop";
+            let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+            let line = "ลองดูสิว่านิ้วจะตามทันไหม";
+            let content = if system.contains("===== Part `boss` =====") {
+                let mut boss = with_forms(
+                    json!({ "name": "ผีหมอลำ", "personality": "ขี้เล่น", "opening": line, "half": line, "victory": line, "defeat": line }),
+                );
+                if user.contains("latin in the last form") {
+                    boss["final_form"]["defeat"] = json!("ผ่านทุก form แล้ว ยินดีด้วย");
+                }
+                json!({ "plan": plan, "boss": boss }).to_string()
+            } else if user.contains("garbage") {
+                "Sure! Here is the plan you asked for.".to_string()
+            } else if user.contains("wrong shape") {
+                json!({ "title": "x", "bpm": "fast" }).to_string()
+            } else if user.contains("cut off") {
+                finish = "length";
+                "{\"music_prompt\": \"Instr".to_string()
+            } else if user.contains("chinese") {
+                plan["title"] = json!("หมอลำ甘草งานวัด");
+                plan.to_string()
+            } else if user.contains("provider error") {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "error": { "message": "Provider returned error" } })),
+                );
+            } else {
+                plan.to_string()
+            };
+            let reply = json!({
+                "choices": [{ "finish_reason": finish, "message": { "role": "assistant", "content": content } }],
+                "usage": { "prompt_tokens": 1100, "completion_tokens": 602, "cost": 0.000246 }
+            });
+            (StatusCode::OK, Json(reply))
+        }
+        let seen = Seen::default();
+        let app = Router::new()
+            .route("/chat/completions", post(chat))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn tencent_is_asked_first_with_claudes_instructions_and_schema() {
+        let (tencent, seen) = openrouter().await;
+        let providers = Providers::at(&services().await).with_tencent(&tencent, LONG);
+        assert_eq!(providers.llms(), [Llm::Tencent, Llm::Claude]);
+        assert!(
+            providers
+                .llm_order()
+                .starts_with("Tencent tencent/hy4 -> Claude ")
+        );
+        assert_eq!(providers.last_brief(), None);
+
+        let plan = providers.plan_traced("หมอลำ EDM งานวัด").await.unwrap();
+        assert_eq!((plan.by, plan.model.as_str()), ("Tencent", "tencent/hy4"));
+        assert_eq!(plan.value.title, "จาก Tencent");
+        assert!(plan.skipped.is_empty());
+        let sent = seen.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent["messages"][0]["content"], PLAN_SYSTEM,
+            "Claude's own instructions"
+        );
+        assert_eq!(
+            sent["response_format"]["json_schema"]["schema"],
+            plan_schema()
+        );
+        assert_eq!(
+            providers.tencent_usage(),
+            Some(Usage {
+                prompt_tokens: 1100,
+                completion_tokens: 602,
+                cost_usd: Some(0.000246)
+            })
+        );
+        // The host screen is told who wrote the brief, and nothing of what was written.
+        let last = providers.last_brief().unwrap();
+        assert_eq!(
+            (last.provider, last.model.as_deref()),
+            ("Tencent", Some("tencent/hy4"))
+        );
+        assert!(last.seconds.is_some() && last.at > 1_700_000_000);
+        assert!(!format!("{providers:?}").contains("test-openrouter"));
+    }
+
+    #[tokio::test]
+    async fn a_tencent_reply_that_cannot_be_used_moves_on_to_the_next_provider() {
+        let (tencent, _) = openrouter().await;
+        let url = services().await;
+        for (prompt, why) in [
+            ("garbage please", "not JSON"),
+            ("wrong shape please", "not the JSON asked for"),
+            ("cut off please", "stopped early"),
+            ("chinese please", "Chinese characters"),
+            ("no credit please", "Insufficient credits"),
+            ("provider error please", "Provider returned error"),
+        ] {
+            let providers = Providers::at(&url).with_tencent(&tencent, LONG);
+            let plan = providers.plan_traced(prompt).await.unwrap();
+            assert_eq!(plan.by, "Claude", "{prompt}");
+            assert_eq!(plan.skipped.len(), 1, "{prompt}");
+            assert!(
+                plan.skipped[0].starts_with("Tencent: ") && plan.skipped[0].contains(why),
+                "{prompt}: {}",
+                plan.skipped[0]
+            );
+            assert!(!plan.skipped[0].contains("test-openrouter"));
+            assert_eq!(providers.last_brief().unwrap().provider, "Claude");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tencent_that_is_too_slow_moves_on_and_leaves_the_next_one_its_time() {
+        let (tencent, _) = openrouter().await;
+        let providers = Providers::at(&services().await)
+            .with_tencent(&tencent, Duration::from_millis(100))
+            .in_order("tencent,claude,gemini");
+        let started = Instant::now();
+        let plan = providers.plan_traced("slow please").await.unwrap();
+        assert_eq!(plan.by, "Claude");
+        assert!(
+            plan.skipped[0].contains("no reply within"),
+            "{}",
+            plan.skipped[0]
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(390),
+            "did not wait for Tencent"
+        );
+        // Whoever waits for the brief gives Tencent's time on top of their own: 12 s unless
+        // set otherwise, and never more than 32 s in all.
+        let base = Duration::from_secs(20);
+        assert_eq!(providers.plan_wait(base), base + Duration::from_millis(100));
+        assert_eq!(Providers::at("http://unused").plan_wait(base), base);
+        let (tencent, _) = openrouter().await;
+        let usual = Providers::at("http://unused").with_tencent(&tencent, TENCENT_TIMEOUT);
+        assert_eq!(usual.plan_wait(base), Duration::from_secs(32));
+        let patient = usual.with_tencent(&tencent, Duration::from_secs(60));
+        assert_eq!(patient.plan_wait(base), Duration::from_secs(32));
+        // And the host is told who was passed over, and why.
+        assert_eq!(
+            providers.last_brief().unwrap().skipped,
+            [Skipped {
+                provider: "Tencent",
+                why: "ตอบไม่ทันเวลา".into()
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_its_key_tencent_is_passed_over_and_nothing_else_changes() {
+        let (url, seen) = services_seen().await;
+        // In the order, first, but OPENROUTER_API_KEY is not set.
+        let providers = Providers::at(&url)
+            .with_gemini(LONG, LONG)
+            .in_order("tencent,claude,gemini");
+        assert!(!providers.has_tencent());
+        assert_eq!(providers.llms(), [Llm::Claude, Llm::Gemini]);
+        assert_eq!(providers.llms_without_a_key(), [Llm::Tencent]);
+        let plan = providers.plan_traced("lofi").await.unwrap();
+        assert_eq!(plan.by, "Claude");
+        assert!(plan.skipped.is_empty());
+        assert!(seen.lock().unwrap().is_empty(), "nobody else was asked");
+        // Asked for alone, it says which key is missing.
+        let error = providers
+            .only_tencent()
+            .plan_traced("lofi")
+            .await
+            .unwrap_err();
+        assert!(error.contains("OPENROUTER_API_KEY"), "{error}");
+        // The default order has it first, so setting the key is all it takes.
+        let defaults = Providers::at(&url).with_gemini(LONG, LONG);
+        assert_eq!(defaults.llms(), [Llm::Gemini, Llm::Claude]);
+        let (tencent, _) = openrouter().await;
+        assert_eq!(
+            defaults.with_tencent(&tencent, LONG).llms(),
+            [Llm::Tencent, Llm::Gemini, Llm::Claude]
+        );
+    }
+
+    #[tokio::test]
+    async fn when_every_model_fails_tencent_first_the_errors_name_each() {
+        let (tencent, _) = openrouter().await;
+        let providers = Providers::at("http://127.0.0.1:1")
+            .with_tencent(&tencent, LONG)
+            .in_order("tencent,claude");
+        let error = providers.plan_traced("garbage").await.unwrap_err();
+        assert!(
+            error.starts_with("Tencent: ") && error.contains(" · Claude: "),
+            "{error}"
+        );
+        providers.note_built_in_brief();
+        assert_eq!(providers.last_brief().unwrap().provider, "built-in");
+    }
+
+    #[test]
+    fn spoken_thai_with_letters_of_another_script_is_refused() {
+        assert_eq!(unspeakable("มาตีให้ตรงบีตสิ งานวัดเริ่มแล้วนะ ๆ!?"), None);
+        for (text, why) in [
+            ("Nice คอมโบมาก ตบมือให้คุณทั้งห้องเลย", "Latin letters"),
+            ("ผ่านทุก form แล้ว", "Latin letters"),
+            ("ｃｏｍｂｏ ยังอยู่", "Latin letters"),
+            ("ไม่甘草 เอ๊ย", "Chinese or Japanese"),
+            ("すごい มือไว", "Chinese or Japanese"),
+        ] {
+            assert!(unspeakable(text).unwrap().contains(why), "{text}");
+        }
+        // The reasons the host screen shows.
+        assert_eq!(
+            skip_reason("Tencent: Latin letters in the boss's spoken text"),
+            "มีตัวอักษรละตินในบทพูด"
+        );
+        assert_eq!(
+            skip_reason("Tencent: the reply has Chinese characters in it"),
+            "มีอักษรจีนหรือญี่ปุ่นในคำตอบ"
+        );
+        assert_eq!(skip_reason("Gemini: no reply within 8 s"), "ตอบไม่ทันเวลา");
+        assert_eq!(skip_reason("Claude: HTTP 500"), "เรียกใช้ไม่สำเร็จ");
+    }
+
+    #[tokio::test]
+    async fn a_boss_with_latin_letters_in_a_spoken_line_costs_the_whole_answer_for_any_provider() {
+        let (tencent, _) = openrouter().await;
+        let providers = Providers::at(&services().await).with_tencent(&tencent, LONG);
+        // Tencent's last form says "form": Claude is asked for the level, plan and boss.
+        let level = providers
+            .level_traced("latin in the last form")
+            .await
+            .unwrap();
+        assert_eq!(level.by, "Claude");
+        assert_eq!(level.value.plan.title, "จาก Claude");
+        assert!(
+            level.skipped[0].contains("Latin letters"),
+            "{:?}",
+            level.skipped
+        );
+        let last = providers.last_brief().unwrap();
+        assert_eq!(last.provider, "Claude");
+        assert_eq!(
+            last.skipped,
+            [Skipped {
+                provider: "Tencent",
+                why: "มีตัวอักษรละตินในบทพูด".into()
+            }]
+        );
+        // A clean one from Tencent is used, and nobody was passed over.
+        let level = providers.level_traced("หมอลำ").await.unwrap();
+        assert_eq!(level.by, "Tencent");
+        assert!(providers.last_brief().unwrap().skipped.is_empty());
+        // The rule is not Tencent's alone: a lone boss from Claude with a Latin name is refused too.
+        let claude = Providers::at(&services().await);
+        let error = claude.boss_traced("latin boss", "x").await.unwrap_err();
+        assert!(error.contains("Latin letters"), "{error}");
     }
 
     const LONG: Duration = Duration::from_secs(8);
@@ -2133,7 +2810,14 @@ mod tests {
     #[test]
     fn llm_order_is_read_leniently_and_falls_back_to_gemini_then_claude() {
         let order = |text: &str| Llm::order(Some(text));
-        assert_eq!(Llm::order(None), (vec![Llm::Gemini, Llm::Claude], vec![]));
+        assert_eq!(
+            Llm::order(None),
+            (vec![Llm::Claude, Llm::Tencent, Llm::Gemini], vec![])
+        );
+        assert_eq!(
+            order("tencent,claude,gemini"),
+            (vec![Llm::Tencent, Llm::Claude, Llm::Gemini], vec![])
+        );
         assert_eq!(order("claude,gemini").0, [Llm::Claude, Llm::Gemini]);
         assert_eq!(
             order(" Claude , GEMINI, claude ").0,
@@ -2144,7 +2828,8 @@ mod tests {
             order("gemini,hunyuan"),
             (vec![Llm::Gemini], vec!["hunyuan".to_string()])
         );
-        assert_eq!(order("gpt, ,").0, [Llm::Gemini, Llm::Claude]);
+        // Nothing usable is the default order: Tencent (asked only with its key), Gemini, Claude.
+        assert_eq!(order("gpt, ,").0, Llm::DEFAULT_ORDER);
     }
 
     #[tokio::test]

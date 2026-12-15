@@ -16,6 +16,7 @@ const info = {
   mintBlocked: null,
   hostMinter: null,
   hostOpen: true,
+  solana: null,
   txType: 'legacy',
 } satisfies ChainInfo
 

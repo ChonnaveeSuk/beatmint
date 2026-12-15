@@ -147,7 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             p.elevenlabs_at_once()
         ),
         (false, None) => println!(
-            "song generation is off: set GEMINI_API_KEY or ANTHROPIC_API_KEY, and ELEVENLABS_API_KEY, or MOCK_AI=1"
+            "song generation is off: set OPENROUTER_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY, and ELEVENLABS_API_KEY, or MOCK_AI=1"
         ),
     }
     if config.public_create {
@@ -171,6 +171,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         println!("boss mode is off (BOSS_MODE=0)");
     }
+    // The cross-chain mirror. Whatever is wrong with it, the server starts and KUB works.
+    let solana = match beatmint_server::solana::SolanaMirror::from_env(&config.data_dir) {
+        Ok(Some(mirror)) => {
+            println!(
+                "solana mirror is on (SOLANA_MIRROR=1): mints and closed rounds are also written to Solana devnet as memos by {} via {}",
+                mirror.address(),
+                mirror.rpc_url()
+            );
+            Some(Arc::new(mirror))
+        }
+        Ok(None) => {
+            println!("solana mirror is off (SOLANA_MIRROR=1 turns it on)");
+            None
+        }
+        Err(e) => {
+            println!("WARNING: the solana mirror stays off: {e}");
+            None
+        }
+    };
     let port = config.port;
     let state = Arc::new(AppState {
         store: Store::new(config.data_dir.clone()),
@@ -197,6 +216,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         config,
         scoring: tokio::sync::Mutex::new(()),
+        solana,
     });
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!("beatmint-server listening on http://localhost:{port}");
