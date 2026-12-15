@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeatMint · ตรวจข้าม chain</title>
+<style>
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakra-petch-thai-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakra-petch-thai-600-normal.woff2') format('woff2'); font-weight: 600; unicode-range: U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakra-petch-thai-700-normal.woff2') format('woff2'); font-weight: 700; unicode-range: U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakra-petch-latin-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+0000-00FF,U+2000-206F,U+2191,U+2193,U+2212; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakra-petch-latin-600-normal.woff2') format('woff2'); font-weight: 600; unicode-range: U+0000-00FF,U+2000-206F,U+2191,U+2193,U+2212; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakra-petch-latin-700-normal.woff2') format('woff2'); font-weight: 700; unicode-range: U+0000-00FF,U+2000-206F,U+2191,U+2193,U+2212; }
+@font-face { font-family: 'Press Start 2P'; src: url('fonts/press-start-2p-latin-400-normal.woff2') format('woff2'); font-weight: 400; }
+
+/* The deck's palette (index.html :root). */
+:root {
+  --bg: #0d0a1f; --panel: #17123a; --edge: #2c2463; --ink: #f6f1ff; --dim: #b9b0e6;
+  --pink: #ff3d81; --cyan: #35e0ff; --yellow: #ffd23f; --lime: #7dff5a; --black: #05030f;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; padding: 40px 24px 64px; color: var(--ink); background: var(--bg);
+  background-image: repeating-linear-gradient(0deg, rgba(255,255,255,0.018) 0 2px, transparent 2px 4px);
+  font-family: 'Chakra Petch', sans-serif; font-size: 19px; line-height: 1.45;
+}
+main { max-width: 1180px; margin: 0 auto; }
+.px { font-family: 'Press Start 2P', monospace; }
+a { color: var(--cyan); }
+header .logo { font-size: 30px; letter-spacing: 1px; text-shadow: 4px 4px 0 var(--pink); }
+header .logo .m { color: var(--lime); }
+header .kicker { margin: 26px 0 6px; font-size: 15px; color: var(--cyan); }
+h1 { margin: 0; font-size: 46px; line-height: 1.15; font-weight: 700; }
+.lead { margin: 12px 0 0; color: var(--dim); max-width: 900px; }
+.oneway {
+  margin: 22px 0 0; padding: 14px 18px; background: var(--yellow); color: var(--black);
+  font-weight: 700; font-size: 22px; box-shadow: 8px 8px 0 var(--black);
+}
+.how { margin: 22px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 10px; color: var(--dim); font-size: 17px; }
+.how li { background: var(--panel); border-left: 6px solid var(--edge); padding: 6px 14px; }
+.how b { color: var(--ink); }
+
+.card { margin-top: 34px; background: var(--panel); border: 3px solid var(--edge); box-shadow: 10px 10px 0 var(--black); }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 20px; border-bottom: 3px solid var(--edge); }
+.card-head .n { font-size: 14px; color: var(--yellow); }
+.card-head h2 { margin: 0; font-size: 27px; font-weight: 700; flex: 1; min-width: 220px; }
+.card-head .links { display: flex; flex-wrap: wrap; gap: 8px; font-size: 16px; }
+.card-head .links a { background: var(--bg); color: var(--ink); padding: 4px 10px; text-decoration: none; font-weight: 600; border: 2px solid var(--edge); }
+.card-head .links a:hover { border-color: var(--cyan); }
+button.check {
+  font-family: 'Press Start 2P', monospace; font-size: 15px; color: var(--black); background: var(--lime);
+  border: 0; padding: 14px 20px; cursor: pointer; box-shadow: 5px 5px 0 var(--black);
+}
+button.check:disabled { background: var(--edge); color: var(--dim); cursor: default; }
+.sig { padding: 10px 20px 0; font-size: 14px; color: var(--dim); word-break: break-all; }
+.sig code { color: var(--ink); font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+.cols { display: grid; grid-template-columns: 1fr 64px 1fr; gap: 0; padding: 18px 20px 6px; align-items: stretch; }
+.side { min-width: 0; background: var(--bg); border: 3px solid var(--c); padding: 14px 16px 12px; }
+.side h3 { margin: 0 0 10px; font-family: 'Press Start 2P', monospace; font-size: 13px; font-weight: 400; color: var(--c); line-height: 1.5; }
+.mid { display: flex; align-items: center; justify-content: center; font-family: 'Press Start 2P', monospace; font-size: 20px; color: var(--dim); }
+.side .wait { color: var(--dim); margin: 0; }
+.side .bad { color: var(--pink); font-weight: 600; margin: 0 0 6px; }
+dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 16px; }
+dt { color: var(--dim); }
+dd { margin: 0; min-width: 0; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14.5px; }
+dd.th { font-family: 'Chakra Petch', sans-serif; font-size: 16px; }
+pre.memo { margin: 10px 0 0; padding: 10px 12px; background: var(--black); color: var(--lime); font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+
+.verdict { margin: 12px 20px 20px; }
+.verdict .sum { padding: 12px 16px; font-weight: 700; font-size: 22px; background: var(--bg); border: 3px solid var(--edge); color: var(--dim); }
+.verdict.ok .sum { background: var(--lime); color: var(--black); border-color: var(--lime); }
+.verdict.no .sum { background: var(--pink); color: var(--black); border-color: var(--pink); }
+.verdict.err .sum { background: var(--yellow); color: var(--black); border-color: var(--yellow); }
+.checks { list-style: none; margin: 10px 0 0; padding: 0; font-size: 17px; }
+.checks li { padding: 3px 0 3px 34px; position: relative; }
+.checks li::before { position: absolute; left: 4px; font-weight: 700; }
+.checks li.y::before { content: '✓'; color: var(--lime); }
+.checks li.n::before { content: '✗'; color: var(--pink); }
+.checks li.s::before { content: '–'; color: var(--dim); }
+.checks li.n { color: var(--pink); }
+.checks li.s { color: var(--dim); }
+.checks small { color: var(--dim); }
+
+footer { margin-top: 40px; color: var(--dim); font-size: 16px; border-top: 3px solid var(--edge); padding-top: 16px; }
+footer code { color: var(--ink); }
+@media (max-width: 820px) {
+  body { padding: 24px 14px 48px; font-size: 17px; }
+  h1 { font-size: 34px; }
+  header .logo { font-size: 22px; }
+  .cols { grid-template-columns: 1fr; }
+  .mid { padding: 8px 0; transform: rotate(90deg); }
+  .oneway { font-size: 19px; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo px"><span>BEAT</span><span class="m">MINT</span></div>
+  <p class="kicker px">CROSS-CHAIN CHECK</p>
+  <h1>ตรวจข้าม chain: memo บน Solana ↔ ธุรกรรมบน KUB</h1>
+  <p class="lead">ทุกครั้งที่มีการ mint ด่านหรือปิดรอบบน KUB Mainnet server ของ BeatMint เขียน memo ลง Solana devnet พร้อม tx hash ของ KUB หน้านี้ให้เบราว์เซอร์ของคุณถามทั้งสอง chain เองแล้วเทียบกัน ไม่ผ่าน server ของเรา</p>
+  <p class="oneway">Solana devnet · บันทึกทางเดียว ไม่มีการย้ายสินทรัพย์</p>
+  <ul class="how">
+    <li><b>1</b> อ่าน memo จาก Solana devnet</li>
+    <li><b>2</b> แยก tx hash ของ KUB ออกจาก memo</li>
+    <li><b>3</b> ถาม KUB Mainnet ว่า tx นั้นสำเร็จไหม และส่งถึง contract ไหน</li>
+    <li>กดหนึ่งครั้ง = ถาม chain ละหนึ่งครั้ง</li>
+  </ul>
+</header>
+
+<div id="cards"></div>
+
+<footer>
+  <p>RPC ที่หน้านี้เรียก: <code>https://api.devnet.solana.com</code> (getTransaction) และ <code>https://rpc.bitkubchain.io</code> (eth_getTransactionReceipt) เป็น RPC สาธารณะ ถ้าตอบช้าหรือจำกัดจำนวนคำขอ ให้กดลิงก์ Solscan และ KubScan ดูเองได้</p>
+  <p>contract ของ BeatMint บน KUB Mainnet (chain 96):
+    LevelNFT <a href="https://www.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA" target="_blank" rel="noopener">0x32db…2CCA</a> ·
+    ArcadeVault <a href="https://www.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3" target="_blank" rel="noopener">0x647A…4Ac3</a></p>
+  <p><a href="index.html#12">← pitch deck หน้า 12</a> · <a href="https://beatmint.party" target="_blank" rel="noopener">beatmint.party</a></p>
+</footer>
+</main>
+
+<script>
+(() => {
+  const SOLANA_RPC = 'https://api.devnet.solana.com'
+  const KUB_RPC = 'https://rpc.bitkubchain.io'
+  const KUB_CHAIN = 96
+  const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
+  const CONTRACTS = {
+    LevelNFT: '0x32db998a6c626B9236ee136fE144093D7e432CCA',
+    ArcadeVault: '0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3',
+  }
+  // The two memos linked on slide 12 of the deck.
+  const MEMOS = [
+    { title: 'memo mint ด่าน #1', event: 'mint', to: 'LevelNFT', sig: 'VTsJrrNtchQ8NSdiFXbsgoN4oDgCJfabYKraAFMy6i93BmYHFPHffKdGuPqYD1LJCS7SeQz87t9ZgUgJmjbUXSE' },
+    { title: 'memo ปิดรอบแรกของด่าน #1', event: 'close', to: 'ArcadeVault', sig: 'idWgq1D5LAruU2Sc9dFM7dvKnX74NaayoriseFJnLVmWTidFvqdBwAuGGP1ALnvpJdmxJqPe7PJvAcuhBtEK6L3' },
+  ]
+  const TIMEOUT_MS = 15000
+  const COOLDOWN_MS = 10000
+
+  const el = (tag, attrs = {}, ...kids) => {
+    const node = document.createElement(tag)
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === 'class') node.className = value
+      else if (key === 'text') node.textContent = value
+      else node.setAttribute(key, value)
+    }
+    for (const kid of kids) node.append(kid)
+    return node
+  }
+  const short = (text, head = 6, tail = 4) => (text.length > head + tail + 1 ? `${text.slice(0, head)}…${text.slice(-tail)}` : text)
+  const solscan = (sig) => `https://solscan.io/tx/${sig}?cluster=devnet`
+  const kubscanTx = (hash) => `https://www.kubscan.com/tx/${hash}`
+  const sameAddress = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
+  const contractName = (address) => Object.keys(CONTRACTS).find((name) => sameAddress(CONTRACTS[name], address)) ?? null
+  const word = (value) => BigInt(value).toString(16).padStart(64, '0')
+
+  /** One JSON-RPC request, once: no retry. Throws an Error whose message is ready to show. */
+  async function rpc(url, name, method, params) {
+    const stop = new AbortController()
+    const timer = setTimeout(() => stop.abort(), TIMEOUT_MS)
+    let response
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: stop.signal,
+      })
+    } catch (reason) {
+      throw new Error(stop.signal.aborted
+        ? `${name} ไม่ตอบภายใน ${TIMEOUT_MS / 1000} วินาที`
+        : `เรียก ${name} ไม่ได้ (เน็ตหลุด หรือ RPC ปฏิเสธเบราว์เซอร์นี้)`)
+    } finally {
+      clearTimeout(timer)
+    }
+    if (response.status === 429 || response.status === 403) {
+      throw new Error(`${name} จำกัดจำนวนคำขออยู่ (HTTP ${response.status}) รอสักครู่แล้วกดใหม่ หรือเปิดลิงก์ดูเอง`)
+    }
+    if (!response.ok) throw new Error(`${name} ตอบ HTTP ${response.status}`)
+    let body
+    try {
+      body = await response.json()
+    } catch {
+      throw new Error(`${name} ตอบกลับมาไม่ใช่ JSON`)
+    }
+    if (body.error) {
+      const limited = body.error.code === 429 || /rate|limit|too many/i.test(body.error.message ?? '')
+      throw new Error(limited
+        ? `${name} จำกัดจำนวนคำขออยู่ รอสักครู่แล้วกดใหม่ หรือเปิดลิงก์ดูเอง`
+        : `${name} ตอบ error: ${String(body.error.message ?? body.error.code).slice(0, 160)}`)
+    }
+    return body.result
+  }
+
+  /** The memo's text from a jsonParsed transaction: the Memo instruction, else the program's log line. */
+  function memoText(tx) {
+    for (const ix of tx.transaction?.message?.instructions ?? []) {
+      if ((ix.program === 'spl-memo' || ix.programId === MEMO_PROGRAM) && typeof ix.parsed === 'string') return ix.parsed
+    }
+    for (const line of tx.meta?.logMessages ?? []) {
+      const found = /Memo \(len \d+\): (".*")$/.exec(line)
+      if (found) {
+        try { return JSON.parse(found[1]) } catch { /* not a JSON string: keep looking */ }
+      }
+    }
+    return null
+  }
+
+  function rows(pairs) {
+    const list = el('dl')
+    for (const [name, value, thai] of pairs) {
+      if (value === null || value === undefined) continue
+      list.append(el('dt', { text: name }), el('dd', thai ? { class: 'th', text: String(value) } : { text: String(value) }))
+    }
+    return list
+  }
+
+  function card(item, index) {
+    const button = el('button', { class: 'check', type: 'button', text: 'ตรวจ' })
+    const kubLink = el('a', { href: 'https://www.kubscan.com/address/' + CONTRACTS[item.to], target: '_blank', rel: 'noopener', text: `KubScan · ${item.to} ↗` })
+    const solSide = el('div', { class: 'side', style: '--c:var(--cyan)' }, el('h3', { text: 'SOLANA DEVNET · MEMO' }), el('p', { class: 'wait', text: 'ยังไม่ได้ตรวจ กด "ตรวจ"' }))
+    const kubSide = el('div', { class: 'side', style: '--c:var(--yellow)' }, el('h3', { text: 'KUB MAINNET · 96' }), el('p', { class: 'wait', text: 'รอ tx hash จาก memo' }))
+    const sum = el('div', { class: 'sum', text: 'ยังไม่ได้ตรวจ' })
+    const checks = el('ul', { class: 'checks' })
+    const verdict = el('div', { class: 'verdict' }, sum, checks)
+    const node = el('section', { class: 'card' },
+      el('div', { class: 'card-head' },
+        el('span', { class: 'n px', text: `MEMO ${index + 1}` }),
+        el('h2', { text: item.title }),
+        el('div', { class: 'links' },
+          el('a', { href: solscan(item.sig), target: '_blank', rel: 'noopener', text: 'Solscan (devnet) ↗' }),
+          kubLink),
+        button),
+      el('p', { class: 'sig' }, 'signature ', el('code', { text: item.sig })),
+      el('div', { class: 'cols' }, solSide, el('div', { class: 'mid', text: '↔' }), kubSide),
+      verdict)
+
+    const fill = (side, title, ...content) => side.replaceChildren(el('h3', { text: title }), ...content)
+    const check = (state, text, note) => {
+      const line = el('li', { class: state, text })
+      if (note) line.append(' ', el('small', { text: note }))
+      checks.append(line)
+    }
+    const finish = (state, text) => {
+      verdict.className = 'verdict ' + state
+      sum.textContent = text
+    }
+
+    async function run() {
+      button.disabled = true
+      button.textContent = 'กำลังตรวจ…'
+      checks.replaceChildren()
+      verdict.className = 'verdict'
+      sum.textContent = 'กำลังถาม Solana devnet…'
+      fill(solSide, 'SOLANA DEVNET · MEMO', el('p', { class: 'wait', text: 'กำลังถาม…' }))
+      fill(kubSide, 'KUB MAINNET · 96', el('p', { class: 'wait', text: 'รอ tx hash จาก memo' }))
+      try {
+        // 1. Solana: the memo.
+        let tx
+        try {
+          tx = await rpc(SOLANA_RPC, 'Solana devnet RPC', 'getTransaction', [item.sig, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }])
+        } catch (reason) {
+          fill(solSide, 'SOLANA DEVNET · MEMO', el('p', { class: 'bad', text: reason.message }), el('p', { class: 'wait', text: 'เปิด Solscan จากลิงก์ด้านบนเพื่อดู memo เอง' }))
+          return finish('err', 'ตรวจไม่ได้: Solana RPC ไม่ตอบ ใช้ลิงก์ด้านบนดูเองได้')
+        }
+        if (!tx) {
+          fill(solSide, 'SOLANA DEVNET · MEMO', el('p', { class: 'bad', text: 'RPC ไม่พบธุรกรรมนี้ (devnet ลบประวัติเก่าเป็นระยะ หรือ node นี้ไม่มี)' }), el('p', { class: 'wait', text: 'ลองเปิด Solscan จากลิงก์ด้านบน' }))
+          return finish('err', 'ตรวจไม่ได้: Solana RPC ไม่พบธุรกรรมนี้')
+        }
+        const text = memoText(tx)
+        const signer = tx.transaction?.message?.accountKeys?.[0]
+        const when = tx.blockTime ? new Date(tx.blockTime * 1000).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', hour12: false }) + ' (เวลาไทย)' : null
+        let memo = null
+        try { memo = text ? JSON.parse(text) : null } catch { memo = null }
+        const prize = memo && memo.prize != null && /^\d+$/.test(String(memo.prize)) ? `${memo.prize} หน่วย = ${(Number(memo.prize) / 1e6).toFixed(6)} USDT` : null
+        fill(solSide, 'SOLANA DEVNET · MEMO',
+          rows([
+            ['สถานะ', tx.meta?.err ? 'ล้มเหลว' : 'สำเร็จ', true],
+            ['slot', tx.slot],
+            ['เวลา', when, true],
+            ['ผู้เซ็น', typeof signer === 'string' ? signer : signer?.pubkey],
+            ['event', memo?.event],
+            ['kubChain', memo?.kubChain],
+            ['kubTx', memo?.kubTx],
+            ['levelId', memo?.levelId],
+            ['beatmapHash', memo?.beatmapHash],
+            ['winner', memo?.winner],
+            ['prize', prize, true],
+          ]),
+          el('pre', { class: 'memo', text: text ?? '(ไม่พบ memo ในธุรกรรมนี้)' }))
+        if (!memo || typeof memo.kubTx !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(memo.kubTx)) {
+          check('n', 'memo ไม่มี tx hash ของ KUB ที่อ่านได้')
+          return finish('no', 'ไม่ตรง: อ่าน tx hash ของ KUB จาก memo ไม่ได้')
+        }
+        kubLink.href = kubscanTx(memo.kubTx)
+        kubLink.textContent = `KubScan · tx ${short(memo.kubTx)} ↗`
+
+        // 2. KUB: the receipt of the transaction the memo names. One request.
+        sum.textContent = 'กำลังถาม KUB Mainnet…'
+        fill(kubSide, 'KUB MAINNET · 96', el('p', { class: 'wait', text: 'กำลังถาม…' }))
+        let receipt
+        try {
+          receipt = await rpc(KUB_RPC, 'KUB Mainnet RPC', 'eth_getTransactionReceipt', [memo.kubTx])
+        } catch (reason) {
+          fill(kubSide, 'KUB MAINNET · 96', el('p', { class: 'bad', text: reason.message }), el('p', { class: 'wait', text: 'memo อ่านได้แล้ว เปิด KubScan จากลิงก์ด้านบนเพื่อดู tx นี้เอง' }))
+          return finish('err', 'ตรวจได้ครึ่งเดียว: อ่าน memo ได้ แต่ KUB RPC ไม่ตอบ ใช้ลิงก์ KubScan ด้านบน')
+        }
+        if (!receipt) {
+          fill(kubSide, 'KUB MAINNET · 96', el('p', { class: 'bad', text: 'KUB Mainnet ไม่มีธุรกรรมนี้' }))
+          check('n', 'tx hash ใน memo ไม่มีอยู่บน KUB Mainnet')
+          return finish('no', 'ไม่ตรง: KUB Mainnet ไม่มี tx ที่ memo อ้าง')
+        }
+        const success = receipt.status === '0x1'
+        const toName = contractName(receipt.to)
+        fill(kubSide, 'KUB MAINNET · 96', rows([
+          ['สถานะ', success ? 'Success' : `Fail (status ${receipt.status})`, true],
+          ['block', Number.parseInt(receipt.blockNumber, 16)],
+          ['tx', receipt.transactionHash],
+          ['from', receipt.from],
+          ['to', receipt.to],
+          ['contract', toName ?? 'ไม่ใช่ contract ของ BeatMint', true],
+          ['gas ที่ใช้', Number.parseInt(receipt.gasUsed, 16).toLocaleString('en-US')],
+          ['event log', `${(receipt.logs ?? []).length} รายการ`, true],
+        ]))
+
+        // 3. Compare.
+        const results = []
+        const add = (pass, text, note) => { results.push(pass); check(pass ? 'y' : 'n', text, note) }
+        add(!tx.meta?.err, 'memo บน Solana devnet ถูกบันทึกสำเร็จ')
+        add(memo.app === 'beatmint' && memo.event === item.event, `memo เป็นของ BeatMint และเป็นเหตุการณ์ "${item.event}"`, `(memo บอก "${memo.event}")`)
+        add(Number(memo.kubChain) === KUB_CHAIN, `memo ระบุ chain ${KUB_CHAIN} (KUB Mainnet)`)
+        add(sameAddress(receipt.transactionHash, memo.kubTx), 'KUB ตอบ receipt ของ tx hash เดียวกับใน memo')
+        add(success, 'tx บน KUB สถานะ Success')
+        add(sameAddress(receipt.to, CONTRACTS[item.to]), `tx ส่งถึง ${item.to} ${short(CONTRACTS[item.to])}`, toName ? `(จริง: ${toName})` : '(จริง: address อื่น)')
+        // What the contract's own event logs say, against what the memo says.
+        const logs = (receipt.logs ?? []).filter((log) => sameAddress(log.address, CONTRACTS[item.to]))
+        const logged = (hex) => logs.some((log) => [...(log.topics ?? []), log.data ?? ''].some((part) => part.toLowerCase().includes(hex.toLowerCase())))
+        if (memo.levelId != null) add(logged(word(memo.levelId)), `event log ของ ${item.to} มี levelId ${memo.levelId} ตาม memo`)
+        if (item.event === 'mint' && memo.beatmapHash) add(logged(String(memo.beatmapHash).replace(/^0x/, '')), 'event log มี beatmapHash เดียวกับใน memo')
+        if (item.event === 'close' && memo.winner) add(logged(String(memo.winner).replace(/^0x/, '').padStart(64, '0')), 'event log มีผู้ชนะคนเดียวกับใน memo')
+        if (item.event === 'close' && memo.prize != null && /^\d+$/.test(String(memo.prize))) add(logged(word(memo.prize)), 'event log มีเงินรางวัลเท่ากับใน memo')
+        check('s', 'Solana devnet เป็นบันทึกทางเดียว: ไม่มีสินทรัพย์ย้ายข้าม chain และ KUB ไม่ได้อ่านค่าจาก Solana')
+        const passed = results.every(Boolean)
+        finish(passed ? 'ok' : 'no', passed
+          ? `ตรงกัน: memo บน Solana ชี้ไปที่ tx จริงบน KUB Mainnet (block ${Number.parseInt(receipt.blockNumber, 16)})`
+          : `ไม่ตรง ${results.filter((pass) => !pass).length} ข้อ ดูรายการด้านล่าง`)
+      } finally {
+        button.textContent = 'รอสักครู่…'
+        setTimeout(() => { button.disabled = false; button.textContent = 'ตรวจอีกครั้ง' }, COOLDOWN_MS)
+      }
+    }
+    button.addEventListener('click', () => { if (!button.disabled) void run() })
+    return node
+  }
+
+  const cards = document.getElementById('cards')
+  MEMOS.forEach((item, index) => cards.append(card(item, index)))
+})()
+</script>
+</body>
+</html>
