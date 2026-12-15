@@ -6,6 +6,7 @@ import type { Burner } from './guest'
 import type { ChainInfo } from './api'
 import { type FeeMode, type TxFees, feesFor } from './fees'
 import { gasCoin, explainError } from './format'
+import { askUntil } from './retry'
 import { isMirrored, reportKubTx } from './solana'
 
 export type Address = `0x${string}`
@@ -65,7 +66,7 @@ export type TxState =
   | { phase: 'idle' }
   | { phase: 'wallet'; label: string }
   | { phase: 'pending'; label: string; hash: Address }
-  | { phase: 'success'; label: string; hash: Address }
+  | { phase: 'success'; label: string; hash?: Address }
   | { phase: 'failed'; label: string; message: string; hash?: Address }
 
 export interface TxRequest {
@@ -79,7 +80,7 @@ export interface TxRequest {
    * How a guest does the same thing: sign what is needed and hand it to the relayer, which
    * answers once the transaction is mined. Without it, guests cannot do this action.
    */
-  relay?: (guest: Burner) => Promise<{ txHash: Address }>
+  relay?: (guest: Burner) => Promise<{ txHash?: Address }>
 }
 
 /**
@@ -101,9 +102,14 @@ export function useTx(): { state: TxState; busy: boolean; send: (request: TxRequ
           if (!request.relay) throw new Error(`guest ทำรายการนี้ไม่ได้ ต้องเชื่อม wallet ที่มี ${gasCoin(info.chainId)}`)
           const relayed = await request.relay(guest)
           hash = relayed.txHash
-          const receipt = await getTransactionReceipt(config, { hash, chainId: info.chainId })
+          // The server answers only once the transaction is mined and has succeeded, so it
+          // is done whatever this browser's RPC says. The receipt is only wanted for its
+          // logs: the node asked here may not know the transaction yet, or may be limiting
+          // requests, so it is asked quietly a few times and never shown as a failure.
           setState({ phase: 'success', label, hash })
-          return receipt
+          const settled = hash
+          const receipt = settled ? await askUntil(() => getTransactionReceipt(config, { hash: settled, chainId: info.chainId }), 6_000, 1_500) : null
+          return receipt ?? ({ status: 'success', transactionHash: hash, logs: [] } as unknown as TransactionReceipt)
         }
         const call = {
           address: request.address,

@@ -27,6 +27,7 @@ import { RUSH_DONE_MS, type RaidFeed, type RaidFighter, type RaidView, bossOf, l
 import { type Balances, type LevelState, type LevelSummary, loadBalances, loadLevel, loadLevels, pendingPlay, playIsOpen } from './reads'
 import { SolanaMirrors } from './SolanaMirrors'
 import { mirrorsChanged } from './solana'
+import { askUntil } from './retry'
 import { TxStatus } from './TxStatus'
 import { type Address, type TxRequest, useTx, useWallet } from './wallet'
 
@@ -341,6 +342,7 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
       const approved = await tx.send({ label: 'อนุมัติ USDT', address: info.usdt, abi: usdtAbi, functionName: 'approve', args: [info.vault, level.fee] })
       if (!approved) return
     }
+    let relayedPlayId: number | null = null
     const receipt = await tx.send({
       label: 'จ่ายค่าเล่น',
       address: info.vault,
@@ -350,13 +352,17 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
       relay: async (burner) => {
         const nonce = await readContract(config, { ...read, address: info.vault, abi: vaultAbi, functionName: 'playNonces', args: [burner.address] })
         const until = await deadline()
-        return guestApi.play(burner.address, levelId, until, await signPlay(burner, info, levelId, nonce, until))
+        const reply = await guestApi.play(burner.address, levelId, until, await signPlay(burner, info, levelId, nonce, until))
+        relayedPlayId = reply.playId
+        return reply
       },
     })
     if (!receipt) return refresh()
     const [played] = parseEventLogs({ abi: vaultAbi, eventName: 'Played', logs: receipt.logs })
-    if (!played) return refresh()
-    const playId = Number(played.args.playId)
+    // A guest's play id also comes in the server's answer, for when this browser's RPC has
+    // no receipt to read it from yet.
+    if (!played && relayedPlayId === null) return refresh()
+    const playId = played ? Number(played.args.playId) : Number(relayedPlayId)
     pendingPlay.set(info, account, levelId, playId)
     const next = run(playId)
     if (next) onPlay(next)
@@ -396,7 +402,7 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
           </button>
         ) : (
           <button type="button" className="btn btn-primary" onClick={pay} disabled={!account || tx.busy || debug || tooPoor || !!loading || !!preparing}>
-            PAY TO PLAY · {formatUsdt(level.fee)} USDT
+            {guest && info.sponsoredPlay ? 'เล่นเลย (ระบบออกค่าเล่นให้)' : `PAY TO PLAY · ${formatUsdt(level.fee)} USDT`}
           </button>
         )}
         {isOwner && (
@@ -413,7 +419,7 @@ export function LevelPage({ levelId, debug, loading, onPlay, calibrated, onCalib
       {loading && <p className="busy">{loading}</p>}
       {preparing && <p className="busy">{preparing}</p>}
       {guestError && <p className="warn">เตรียม wallet guest ไม่สำเร็จ: {guestError}</p>}
-      {guest && resumable === null && !preparing && <p className="hint" data-testid="guest-hint">{info.sponsoredPlay ? `เล่นแบบ guest: ไม่ต้องมี wallet, ${gasCoin(info.chainId)} หรือ USDT ระบบออกค่าเล่นให้ รางวัลเป็น USDT เข้า wallet ของคุณ` : `เล่นแบบ guest: ไม่ต้องมี wallet หรือ ${gasCoin(info.chainId)} ได้ USDT ทดสอบให้อัตโนมัติ`}</p>}
+      {guest && resumable === null && !preparing && <p className="hint" data-testid="guest-hint">{info.sponsoredPlay ? 'ไม่ต้องสมัคร ไม่ต้องมีเงิน · ชนะแล้วรางวัล USDT เข้ากระเป๋า guest ในเบราว์เซอร์นี้' : `เล่นแบบ guest: ไม่ต้องมี wallet หรือ ${gasCoin(info.chainId)} ได้ USDT ทดสอบให้อัตโนมัติ`}</p>}
       {!account && <p className="hint">เชื่อม wallet เพื่อจ่ายและเล่น</p>}
       {account && debug && resumable === null && <p className="warn">ปิดโหมด debug ก่อน: ผลที่เล่นในโหมด debug ส่งคะแนนไม่ได้</p>}
       {account && tooPoor && resumable === null && <p className="warn">{info.sponsoredPlay ? 'USDT ใน wallet นี้ไม่พอจ่ายค่าเล่น' : 'USDT ไม่พอ กด +100 USDT ที่แถบด้านบน'}</p>}
@@ -545,7 +551,24 @@ export function SubmitPanel({ run, result, onLevel }: SubmitProps) {
         abi: vaultAbi,
         functionName: 'submitScore',
         args: [BigInt(score.playId), BigInt(score.score), BigInt(score.deadline), score.signature],
-        relay: () => guestApi.score(score.playId, score.score, score.deadline, score.signature),
+        relay: async () => {
+          try {
+            return await guestApi.score(score.playId, score.score, score.deadline, score.signature)
+          } catch (reason) {
+            // The server could not confirm it, but the transaction may be mined all the
+            // same (a slow block, a rate-limited RPC), and a second try is refused once the
+            // first one landed. So the chain is asked, quietly: for up to a minute when the
+            // chain could not be reached, once otherwise. A play that has its score is sent.
+            const patience = (reason as { code?: string }).code === 'chain_unreachable' ? 60_000 : 0
+            const scored = await askUntil(
+              async () => (await readContract(config, { address: info.vault, abi: vaultAbi, functionName: 'plays', args: [BigInt(score.playId)], chainId: info.chainId }))[3],
+              patience,
+              5_000,
+            )
+            if (!scored) throw reason
+            return {}
+          }
+        },
       })
       if (receipt) pendingPlay.clear(info, run.player, run.levelId)
     } catch (reason) {
