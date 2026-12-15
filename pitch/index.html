@@ -557,6 +557,25 @@ html.still .s-boss .form img, html.print .s-boss .form img, .still .s-boss .form
 .qr-cap { text-align: center; font-size: 26px; color: var(--dim); }
 .s-cover .qr { left: 124px; top: 690px; width: 231px; height: 231px; }
 .s-cover .qr-cap { left: 124px; top: 934px; width: 231px; color: var(--ink); }
+.s-close .did { position: absolute; left: 120px; top: 592px; width: 1010px; }
+.s-close .did .px { font-size: 30px; color: var(--lime); }
+.s-close .did .px span, .s-close .todo .px span { font-family: 'Chakra Petch', sans-serif; font-weight: 700; font-size: 34px; margin-left: 16px; }
+.s-close .did .px span { color: var(--ink); }
+.s-close .did ul, .s-close .todo ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.s-close .did li { position: relative; padding-left: 54px; margin-bottom: 9px; font-size: 33px; font-weight: 600; line-height: 1.24; white-space: nowrap; }
+.s-close .did li::before { content: '✓'; position: absolute; left: 0; top: 5px; width: 34px; height: 34px; background: var(--lime); color: var(--black); font-size: 26px; font-weight: 700; line-height: 34px; text-align: center; box-shadow: 4px 4px 0 var(--black); }
+.s-close .did li.sol b { color: var(--cyan); }
+.s-close .did li.sol::before { background: var(--cyan); }
+.s-close .todo { position: absolute; left: 1200px; top: 592px; width: 600px; padding-left: 28px; border-left: 4px solid var(--edge); box-sizing: border-box; }
+.s-close .todo .px { font-size: 30px; color: var(--dim); }
+.s-close .todo .px span { color: var(--dim); }
+.s-close .todo li { position: relative; padding-left: 26px; margin-bottom: 6px; font-size: 27px; line-height: 1.24; color: var(--dim); white-space: nowrap; }
+.s-close .todo li::before { content: ''; position: absolute; left: 0; top: 12px; width: 10px; height: 10px; background: var(--edge); }
+.s-close .where { position: absolute; left: 120px; top: 968px; width: 1680px; height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 7px; padding: 0 14px; background: var(--panel); border: 3px solid var(--yellow); font-size: 26px; font-weight: 600; white-space: nowrap; }
+.s-close .where .px { font-size: 20px; color: var(--yellow); margin-right: 6px; }
+.s-close .where .sep { color: var(--dim); }
+.s-close .where a { color: var(--ink); background: var(--bg); padding: 2px 8px; text-decoration: none; }
+.s-close .where b { color: var(--cyan); }
 .s-close .qr { left: 1437px; top: 150px; width: 363px; height: 363px; }
 .s-close .qr-cap { left: 1437px; top: 532px; width: 363px; }
 .next { position: absolute; left: 120px; top: 700px; width: 1680px; }
@@ -1154,24 +1173,35 @@ html.print .chip { display: none; }
   <p class="abs t2">แค่พิมพ์ว่าอยากฟังอะไร</p>
   <div class="qr"><svg class="qr-code" viewBox="0 0 33 33" shape-rendering="crispEdges" role="img" aria-label="QR https://beatmint.party"><rect width="33" height="33" fill="#fff"/><path fill="#000" d="M4 4h1v1h-1zM5 4h1v1h-1zM6 4h1v1h-1zM7 4h1v1h-1zM8 4h1v1h-1zM9 4h1v1h-1zM10 4h1v1h-1zM12 4h1v1h-1zM13 4h1v1h-1zM16 4h1v1h-1zM18 4h1v1h-1zM20 4h1v1h-1zM22 4h1v1h-1zM23 4h1v1h-1zM24 4h1v1h-1zM25 4h1v1h-1zM26 4h1v1h-1zM27 4h1v1h-1zM28 4h1v1h-1zM4 5h1v1h-1zM10 5h1v1h-1zM12 5h1v1h-1zM14 5h1v1h-1zM18 5h1v1h-1zM22 5h1v1h-1zM28 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM14 6h1v1h-1zM15 6h1v1h-1zM17 6h1v1h-1zM19 6h1v1h-1zM22 6h1v1h-1zM24 6h1v1h-1zM25 6h1v1h-1zM26 6h1v1h-1zM28 6h1v1h-1zM4 7h1v1h-1zM6 7h1v1h-1zM7 7h1v1h-1zM8 7h1v1h-1zM10 7h1v1h-1zM12 7h1v1h-1zM15 7h1v1h-1zM16 7h1v1h-1zM17 7h1v1h-1zM18 7h1v1h-1zM22 7h1v1h-1zM24 7h1v1h-1zM25 7h1v1h-1zM26 7h1v1h-1zM28 7h1v1h-1zM4 8h1v1h-1zM6 8h1v1h-1zM7 8h1v1h-1zM8 8h1v1h-1zM10 8h1v1h-1zM15 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM19 8h1v1h-1zM22 8h1v1h-1zM24 8h1v1h-1zM25 8h1v1h-1zM26 8h1v1h-1zM28 8h1v1h-1zM4 9h1v1h-1zM10 9h1v1h-1zM13 9h1v1h-1zM15 9h1v1h-1zM16 9h1v1h-1zM17 9h1v1h-1zM20 9h1v1h-1zM22 9h1v1h-1zM28 9h1v1h-1zM4 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM8 10h1v1h-1zM9 10h1v1h-1zM10 10h1v1h-1zM12 10h1v1h-1zM14 10h1v1h-1zM16 10h1v1h-1zM18 10h1v1h-1zM20 10h1v1h-1zM22 10h1v1h-1zM23 10h1v1h-1zM24 10h1v1h-1zM25 10h1v1h-1zM26 10h1v1h-1zM27 10h1v1h-1zM28 10h1v1h-1zM12 11h1v1h-1zM13 11h1v1h-1zM14 11h1v1h-1zM15 11h1v1h-1zM16 11h1v1h-1zM20 11h1v1h-1zM4 12h1v1h-1zM6 12h1v1h-1zM7 12h1v1h-1zM9 12h1v1h-1zM10 12h1v1h-1zM11 12h1v1h-1zM13 12h1v1h-1zM15 12h1v1h-1zM18 12h1v1h-1zM22 12h1v1h-1zM25 12h1v1h-1zM27 12h1v1h-1zM28 12h1v1h-1zM4 13h1v1h-1zM5 13h1v1h-1zM7 13h1v1h-1zM11 13h1v1h-1zM13 13h1v1h-1zM15 13h1v1h-1zM16 13h1v1h-1zM18 13h1v1h-1zM20 13h1v1h-1zM23 13h1v1h-1zM27 13h1v1h-1zM4 14h1v1h-1zM6 14h1v1h-1zM7 14h1v1h-1zM9 14h1v1h-1zM10 14h1v1h-1zM12 14h1v1h-1zM14 14h1v1h-1zM17 14h1v1h-1zM18 14h1v1h-1zM6 15h1v1h-1zM7 15h1v1h-1zM8 15h1v1h-1zM14 15h1v1h-1zM15 15h1v1h-1zM16 15h1v1h-1zM17 15h1v1h-1zM19 15h1v1h-1zM21 15h1v1h-1zM23 15h1v1h-1zM25 15h1v1h-1zM26 15h1v1h-1zM4 16h1v1h-1zM7 16h1v1h-1zM8 16h1v1h-1zM10 16h1v1h-1zM11 16h1v1h-1zM13 16h1v1h-1zM15 16h1v1h-1zM17 16h1v1h-1zM18 16h1v1h-1zM21 16h1v1h-1zM22 16h1v1h-1zM24 16h1v1h-1zM26 16h1v1h-1zM27 16h1v1h-1zM28 16h1v1h-1zM5 17h1v1h-1zM13 17h1v1h-1zM14 17h1v1h-1zM15 17h1v1h-1zM19 17h1v1h-1zM20 17h1v1h-1zM21 17h1v1h-1zM22 17h1v1h-1zM23 17h1v1h-1zM24 17h1v1h-1zM28 17h1v1h-1zM5 18h1v1h-1zM6 18h1v1h-1zM7 18h1v1h-1zM8 18h1v1h-1zM10 18h1v1h-1zM12 18h1v1h-1zM16 18h1v1h-1zM17 18h1v1h-1zM18 18h1v1h-1zM24 18h1v1h-1zM26 18h1v1h-1zM27 18h1v1h-1zM4 19h1v1h-1zM7 19h1v1h-1zM9 19h1v1h-1zM11 19h1v1h-1zM13 19h1v1h-1zM14 19h1v1h-1zM16 19h1v1h-1zM19 19h1v1h-1zM21 19h1v1h-1zM22 19h1v1h-1zM23 19h1v1h-1zM24 19h1v1h-1zM28 19h1v1h-1zM6 20h1v1h-1zM9 20h1v1h-1zM10 20h1v1h-1zM11 20h1v1h-1zM12 20h1v1h-1zM13 20h1v1h-1zM15 20h1v1h-1zM17 20h1v1h-1zM19 20h1v1h-1zM20 20h1v1h-1zM21 20h1v1h-1zM22 20h1v1h-1zM23 20h1v1h-1zM24 20h1v1h-1zM25 20h1v1h-1zM26 20h1v1h-1zM27 20h1v1h-1zM28 20h1v1h-1zM12 21h1v1h-1zM16 21h1v1h-1zM18 21h1v1h-1zM20 21h1v1h-1zM24 21h1v1h-1zM26 21h1v1h-1zM28 21h1v1h-1zM4 22h1v1h-1zM5 22h1v1h-1zM6 22h1v1h-1zM7 22h1v1h-1zM8 22h1v1h-1zM9 22h1v1h-1zM10 22h1v1h-1zM12 22h1v1h-1zM14 22h1v1h-1zM15 22h1v1h-1zM16 22h1v1h-1zM20 22h1v1h-1zM22 22h1v1h-1zM24 22h1v1h-1zM26 22h1v1h-1zM27 22h1v1h-1zM28 22h1v1h-1zM4 23h1v1h-1zM10 23h1v1h-1zM12 23h1v1h-1zM14 23h1v1h-1zM16 23h1v1h-1zM19 23h1v1h-1zM20 23h1v1h-1zM24 23h1v1h-1zM27 23h1v1h-1zM28 23h1v1h-1zM4 24h1v1h-1zM6 24h1v1h-1zM7 24h1v1h-1zM8 24h1v1h-1zM10 24h1v1h-1zM13 24h1v1h-1zM14 24h1v1h-1zM15 24h1v1h-1zM16 24h1v1h-1zM17 24h1v1h-1zM20 24h1v1h-1zM21 24h1v1h-1zM22 24h1v1h-1zM23 24h1v1h-1zM24 24h1v1h-1zM25 24h1v1h-1zM27 24h1v1h-1zM4 25h1v1h-1zM6 25h1v1h-1zM7 25h1v1h-1zM8 25h1v1h-1zM10 25h1v1h-1zM12 25h1v1h-1zM14 25h1v1h-1zM16 25h1v1h-1zM17 25h1v1h-1zM21 25h1v1h-1zM22 25h1v1h-1zM24 25h1v1h-1zM25 25h1v1h-1zM26 25h1v1h-1zM27 25h1v1h-1zM28 25h1v1h-1zM4 26h1v1h-1zM6 26h1v1h-1zM7 26h1v1h-1zM8 26h1v1h-1zM10 26h1v1h-1zM12 26h1v1h-1zM13 26h1v1h-1zM14 26h1v1h-1zM15 26h1v1h-1zM16 26h1v1h-1zM17 26h1v1h-1zM19 26h1v1h-1zM20 26h1v1h-1zM22 26h1v1h-1zM24 26h1v1h-1zM26 26h1v1h-1zM27 26h1v1h-1zM4 27h1v1h-1zM10 27h1v1h-1zM14 27h1v1h-1zM21 27h1v1h-1zM24 27h1v1h-1zM26 27h1v1h-1zM4 28h1v1h-1zM5 28h1v1h-1zM6 28h1v1h-1zM7 28h1v1h-1zM8 28h1v1h-1zM9 28h1v1h-1zM10 28h1v1h-1zM12 28h1v1h-1zM13 28h1v1h-1zM14 28h1v1h-1zM16 28h1v1h-1zM18 28h1v1h-1zM22 28h1v1h-1zM23 28h1v1h-1zM24 28h1v1h-1zM25 28h1v1h-1zM26 28h1v1h-1zM27 28h1v1h-1zM28 28h1v1h-1z"/></svg></div>
   <p class="abs qr-cap">สแกนแล้วเล่นได้เลย</p>
-  <div class="next">
-    <p class="kicker"><span class="lime">DONE</span> &gt; NEXT</p>
-    <div class="track five">
-      <div class="stop done anim" style="--c:var(--lime);--d:0.2s"><h3>USDT จริงบน mainnet</h3><p>ทำแล้ว</p></div>
-      <div class="stop anim" style="--c:var(--pink);--d:0.4s"><h3>ผู้เล่นจ่ายเองผ่าน KUB Wallet</h3></div>
-      <div class="stop anim" style="--c:var(--cyan);--d:0.6s"><h3>NFT ด่านเป็น <span style="white-space:nowrap">KAP-721</span></h3></div>
-      <div class="stop anim" style="--c:var(--yellow);--d:0.8s"><h3>ทัวร์นาเมนต์บอสประจำสัปดาห์</h3></div>
-      <div class="stop anim" style="--c:var(--pink);--d:1.0s"><h3>หน้าโปรไฟล์ผู้สร้าง</h3></div>
-    </div>
-    <p class="more"><b>NEXT</b> ตัวกรองเนื้อหา prompt และชื่อด่านก่อน mint · ย้าย server ขึ้น cloud (ตอนนี้รันบนโน้ตบุ๊ก)</p>
+  <div class="did">
+    <p class="px">DONE <span>วันนี้ทำแล้ว · KUB Mainnet</span></p>
+    <ul>
+      <li>contract 2 ตัว verify บน KubScan</li>
+      <li>เล่นครบวงจร: mint → เล่น → ปิดรอบ → รับรางวัล</li>
+      <li>USDT จริง ทั้งค่าเล่นและเงินรางวัล</li>
+      <li class="sol"><b>Solana devnet</b>: memo ทุก mint และทุกการปิดรอบ<br>พร้อม tx hash ของ KUB · ดูบน Solscan</li>
+      <li>AI สำรอง Claude → Tencent Hy4 → Gemini</li>
+    </ul>
   </div>
+  <div class="todo">
+    <p class="px">NEXT <span>ต่อไป</span></p>
+    <ul>
+      <li>ผู้เล่นจ่ายเองผ่าน KUB Wallet</li>
+      <li>NFT ด่านเป็น KAP-721</li>
+      <li>ทัวร์นาเมนต์บอสประจำสัปดาห์</li>
+      <li>หน้าโปรไฟล์ผู้สร้าง</li>
+      <li>ตัวกรอง prompt และชื่อด่านก่อน mint</li>
+      <li>ย้าย server ขึ้น cloud<br>(ตอนนี้: โน้ตบุ๊ก + Cloudflare Tunnel)</li>
+    </ul>
+  </div>
+  <div class="where"><span class="px">DEPLOY</span>KUB Mainnet (chain 96)<span class="sep">·</span>LevelNFT <a href="https://www.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA" target="_blank" rel="noopener">0x32db…2CCA</a><span class="sep">·</span>ArcadeVault <a href="https://www.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3" target="_blank" rel="noopener">0x647A…4Ac3</a><span class="sep">·</span>verify บน KubScan<span class="sep">·</span>เว็บ <b>beatmint.party</b></div>
   <div class="lane-strip" style="left:0;right:0;bottom:0;height:18px"><i></i><i></i><i></i><i></i></div>
   <aside class="notes">
     <p>ลองได้เลยที่ beatmint.party</p>
     <p>ทุกคนเป็นผู้สร้างด่านได้ แค่พิมพ์ว่าอยากฟังอะไร</p>
-    <p>วันนี้เกมใช้ USDT จริงบน KUB Mainnet แล้ว</p>
-    <p>ต่อไปคือให้ผู้เล่นจ่ายเองผ่าน KUB Wallet ทำ NFT ด่านเป็น KAP-721 ทัวร์นาเมนต์บอสทุกสัปดาห์ และหน้าโปรไฟล์ผู้สร้าง</p>
-    <p>อีกสองอย่างที่ต้องทำ คือตัวกรองเนื้อหา prompt และชื่อด่านก่อน mint และย้าย server ขึ้น cloud ตอนนี้รันบนโน้ตบุ๊กเครื่องนี้</p>
+    <p>วันนี้ทำแล้วบน KUB Mainnet: contract สองตัว verify บน KubScan เล่นครบวงจรตั้งแต่ mint เล่น ปิดรอบ ถึงรับรางวัล ใช้ USDT จริงทั้งค่าเล่นและเงินรางวัล</p>
+    <p>ทุก mint และทุกการปิดรอบ บันทึกเป็น memo บน Solana devnet พร้อม tx hash ของ KUB และ AI มีตัวสำรอง Claude ไป Tencent Hy4 ไป Gemini</p>
+    <p>ต่อไปคือให้ผู้เล่นจ่ายเองผ่าน KUB Wallet ทำ NFT ด่านเป็น KAP-721 ทัวร์นาเมนต์บอสทุกสัปดาห์ หน้าโปรไฟล์ผู้สร้าง ตัวกรอง prompt และชื่อด่านก่อน mint และย้าย server ขึ้น cloud ตอนนี้รันบนโน้ตบุ๊กเครื่องนี้</p>
     <p>ขอบคุณครับ</p>
   </aside>
 </section>
