@@ -511,6 +511,33 @@ html.still .s-boss .form img, html.print .s-boss .form img, .still .s-boss .form
 .split .who { font-size: 40px; font-weight: 700; line-height: 1.15; }
 .split .pool .pct { font-size: 56px; }
 .split .pool .who { font-size: 34px; }
+/* One 0.001 USDT coin drops on the line between the two shares and breaks in two (once, 1.45 s). */
+.split .coin, .split .bit { position: absolute; z-index: 2; opacity: 0; background: var(--yellow); border: 4px solid var(--black); box-shadow: 6px 6px 0 var(--black); white-space: nowrap; }
+.split .coin { left: 1176px; top: -34px; margin-left: -122px; padding: 12px 14px; color: var(--black); font-size: 22px; animation: coin-drop 0.6s steps(6) forwards; }
+.split .bit { top: 2px; height: 22px; font-size: 0; }
+.split .b70 { left: 1094px; width: 70px; animation: bit-70 0.55s steps(8) 0.6s forwards; }
+.split .b30 { left: 1182px; width: 30px; animation: bit-30 0.55s steps(8) 0.6s forwards; }
+.split .creator .pct { animation: pct-bump 0.3s steps(3) 1.15s both; }
+.split .pool .pct { animation: pct-bump 0.3s steps(3) 1.15s both; }
+@keyframes coin-drop { 0% { opacity: 1; transform: translateY(-170px); } 80% { opacity: 1; transform: translateY(0); } 99% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes bit-70 { 0% { opacity: 1; transform: none; } 80% { opacity: 1; transform: translateX(-980px); } 99% { opacity: 1; transform: translate(-980px, 26px); } 100% { opacity: 0; transform: translate(-980px, 26px); } }
+@keyframes bit-30 { 0% { opacity: 1; transform: none; } 80% { opacity: 1; transform: translateX(96px); } 99% { opacity: 1; transform: translate(96px, 26px); } 100% { opacity: 0; transform: translate(96px, 26px); } }
+@keyframes pct-bump { 0% { transform: none; } 40% { transform: translateY(-12px) scale(1.14); } 100% { transform: none; } }
+/* The three rows come one key press at a time (live only: a still picture and the PDF show them all). */
+html.live .s-kub .net:not(.on) { visibility: hidden; }
+html.live .s-kub .net.in { animation: row-in 0.16s steps(3) both; }
+html.live .s-kub .net.in > * { animation: chip-in 0.14s steps(2) both; animation-delay: calc(0.12s + var(--i, 0) * 0.09s); }
+@keyframes row-in { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
+@keyframes chip-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.s-kub .net a { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) {
+  .split .coin, .split .bit, .split .pct, html.live .s-kub .net.in, html.live .s-kub .net.in > * { animation: none !important; }
+  html.live .s-kub .net:not(.on) { visibility: visible; }
+}
+/* The clips were recorded before the event on a chain on this machine. */
+.cliptag { position: absolute; z-index: 31; right: 36px; top: 32px; padding: 10px 18px; background: rgba(5, 3, 15, 0.88); border: 3px solid var(--yellow); font-size: 26px; font-weight: 600; line-height: 1.3; color: var(--ink); text-align: right; }
+.cliptag b { color: var(--yellow); }
+.s-video .chip.tr { top: 138px; }
 .nft { position: absolute; left: 120px; top: 432px; width: 760px; height: 276px; box-sizing: border-box; padding: 24px 36px; background: var(--panel); border: 4px solid var(--lime); clip-path: polygon(0 24px, 24px 0, calc(100% - 24px) 0, 100% 24px, 100% calc(100% - 24px), calc(100% - 24px) 100%, 24px 100%, 0 calc(100% - 24px)); }
 .nft .px { font-size: 24px; color: var(--lime); }
 .nft h3 { font-size: 42px; font-weight: 700; margin-top: 14px; line-height: 1.2; }
@@ -706,7 +733,7 @@ html.print .chip { display: none; }
     <p>พิมพ์ใหม่ ได้เพลงใหม่ บอสใหม่ ทุกครั้ง</p>
     <p>ชุดแรกคือรอบเดียวกับคลิปหน้าถัดไป ได้บอสชื่อ "ลำซิ่งเอ็ดเอ็ม"</p>
     <p>อีกสองชุดก็มาจากการทดสอบจริง เช่น metalcore ได้บอสชื่อ "ปีศาจกลองคู่"</p>
-    <p>ผู้เล่นที่สร้างด่านจากหน้าแรกแล้ว mint ด้วย wallet ของตัวเอง เป็นเจ้าของด่าน และได้ 70% ของค่าเล่นทุกรอบ</p>
+    <p>ผู้เล่นที่สร้างด่านจากหน้าแรกแล้ว mint ด้วย wallet ของตัวเอง เป็นผู้สร้างด่าน และได้ 70% ของค่าเล่นทุกรอบ</p>
     <p>ส่วนด่านที่จอ host สร้างวันนี้ ระบบ mint ให้ จึงเป็นของทีม</p>
   </aside>
 </section>
@@ -716,6 +743,7 @@ html.print .chip { display: none; }
   <video id="teaser" src="media/beatmint-teaser.mp4" poster="media/teaser-poster.jpg" muted playsinline preload="auto"></video>
   <img class="poster" src="media/teaser-poster.jpg" alt="">
   <div class="chip tl px">TEASER · 0:30</div>
+  <div class="cliptag">คลิปอัดก่อนงาน บน chain ทดสอบในเครื่อง<br><b>ของจริงบน mainnet วันนี้ ดูหน้า 12–13</b></div>
   <div class="chip tr sound-chip">เสียง: <span class="off">ปิด</span> · กด M</div>
   <aside class="notes">
     <p>ขอให้ดูคลิป 30 วินาทีครับ</p>
@@ -1111,6 +1139,9 @@ html.print .chip { display: none; }
   <div class="split">
     <div class="creator"><span class="pct">70%</span><span class="who">เข้าผู้สร้างด่าน</span></div>
     <div class="pool"><span class="pct">30%</span><span class="who">เงินรางวัล<br>ของด่าน</span></div>
+    <span class="coin px" aria-hidden="true">0.001 USDT</span>
+    <span class="bit b70 px" aria-hidden="true">0.0007</span>
+    <span class="bit b30 px" aria-hidden="true">0.0003</span>
   </div>
   <div class="nft">
     <p class="px">LEVEL NFT</p>
@@ -1131,15 +1162,16 @@ html.print .chip { display: none; }
     <div class="net txs" style="--c:var(--lime)"><span class="px">5 TX · 15 DEC</span><a href="https://www.kubscan.com/tx/0x68cdc56e4189f86018451c0558cf6a45ca1f0d9eb478d2079f9be1cc2bdab14d" target="_blank" rel="noopener">mint · 0x68cd…</a><a href="https://www.kubscan.com/tx/0x55bab5d3556cc089a4e3fa9d7d5ba846a4be91ae6ab6ce69e3f06fab25883c68" target="_blank" rel="noopener">playFor · 0x55ba…</a><a href="https://www.kubscan.com/tx/0x14a4e695373f1cabf73796e25e5ad8fa82e6daf167f1c546b85b421d905cd337" target="_blank" rel="noopener">submitScoreFor · 0x14a4…</a><a href="https://www.kubscan.com/tx/0x577c3789784a05bdd584df93cd9f13f956fed4eeb1f51266ede7931a776d2039" target="_blank" rel="noopener">closeRound · 0x577c…</a><a href="https://www.kubscan.com/tx/0x9d1b2ed35db7cc05a732533ec2b06d45045753a4a750b6bf3859e335eccc68af" target="_blank" rel="noopener">claimPrizeFor · 0x9d1b…</a></div>
     <div class="net" style="--c:var(--cyan)"><span class="px">SOLANA DEVNET</span>mirror ทุก mint และปิดรอบ <a href="https://solscan.io/tx/VTsJrrNtchQ8NSdiFXbsgoN4oDgCJfabYKraAFMy6i93BmYHFPHffKdGuPqYD1LJCS7SeQz87t9ZgUgJmjbUXSE?cluster=devnet" target="_blank" rel="noopener">memo mint #1 · VTsJrr…bUXSE</a><a href="https://solscan.io/tx/idWgq1D5LAruU2Sc9dFM7dvKnX74NaayoriseFJnLVmWTidFvqdBwAuGGP1ALnvpJdmxJqPe7PJvAcuhBtEK6L3?cluster=devnet" target="_blank" rel="noopener">memo ปิดรอบแรก · idWgq1…EK6L3</a><span class="dim">solscan.io</span></div>
   </div>
-  <p class="tether">ผู้เล่น mint จากหน้าแรกด้วย wallet ตัวเอง = <b>เป็นเจ้าของด่าน ได้ 70%</b> · ด่านที่ host สร้างวันนี้ ระบบ mint ให้ เป็นของทีม<br><span>ค่าเล่นและรางวัลเป็น USDT จริงบน KUB Mainnet (0x21Cd…350B) ระบบออกค่าเล่นให้ผู้เล่น</span></p>
+  <p class="tether">ผู้เล่น mint จากหน้าแรกด้วย wallet ตัวเอง = <b>เป็นผู้สร้างด่าน ได้ 70%</b> · ด่านที่ host สร้างวันนี้ ระบบ mint ให้ เป็นของทีม<br><span>ค่าเล่นและรางวัลเป็น USDT จริงบน KUB Mainnet (0x21Cd…350B) ระบบออกค่าเล่นให้ผู้เล่น</span></p>
   <aside class="notes">
     <p>ค่าเล่นแบ่ง 70% ให้คนสร้างด่าน อีก 30% เป็นเงินรางวัลของด่าน</p>
-    <p>ผู้เล่นที่ mint จากหน้าแรกด้วย wallet ตัวเอง เป็นเจ้าของด่านและได้ 70% ส่วนด่านที่ host สร้างวันนี้ ระบบ mint ให้ จึงเป็นของทีม</p>
+    <p>ผู้เล่นที่ mint จากหน้าแรกด้วย wallet ตัวเอง เป็นผู้สร้างด่านและได้ 70% ส่วนด่านที่ host สร้างวันนี้ ระบบ mint ให้ จึงเป็นของทีม</p>
     <p>ด่านเป็น NFT ผูกกับเพลงด้วย hash</p>
     <p>ผู้เล่นได้ wallet อัตโนมัติ relayer จ่าย gas</p>
     <p>contract ของเราสองตัว LevelNFT กับ ArcadeVault อยู่บน KUB Mainnet และ verify บน KubScan แล้ว ส่วน USDT เป็น Bridged Tether USD ใช้ address จาก kit DeFi Master ของผู้จัด</p>
     <p>บนจอมีลิงก์ธุรกรรมจริงของวันนี้ครบห้าขั้น mint เล่น ส่งคะแนน ปิดรอบ และรับรางวัล ปิดรอบแล้วผู้ชนะกดรับรางวัล USDT เข้ากระเป๋าบน chain โดยไม่ต้องจ่าย gas</p>
     <p>ทุก mint และทุกรอบที่ปิด ถูกเขียนซ้ำเป็น memo บน Solana devnet ด้วย</p>
+    <p>[กด → 3 ครั้ง: แถบ KUB MAINNET, แถบ 5 TX, แถบ SOLANA DEVNET · ครั้งที่ 4 ไปหน้าถัดไป]</p>
   </aside>
 </section>
 
@@ -1211,6 +1243,7 @@ html.print .chip { display: none; }
   <video id="demo" src="media/beatmint-demo.mp4" poster="media/demo-poster.jpg" playsinline preload="metadata"></video>
   <img class="poster" src="media/demo-poster.jpg" alt="">
   <div class="chip tl">คลิปเดโมเต็ม 2:22 · D กลับ</div>
+  <div class="cliptag">คลิปอัดก่อนงาน บน chain ทดสอบในเครื่อง<br><b>ของจริงบน mainnet วันนี้ ดูหน้า 12–13</b></div>
   <div class="chip tr sound-chip">เสียง: <span class="on">เปิด</span> · กด M</div>
   <aside class="notes">
     <p>คลิปเต็ม 2:22 สำหรับตอนเน็ตล่ม</p>
@@ -1240,7 +1273,7 @@ html.print .chip { display: none; }
   const slides = [...document.querySelectorAll('.slide:not(.hidden-slide)')]
   const hidden = document.querySelector('.hidden-slide')
   const total = slides.length
-  const state = { index: 0, onHidden: false, black: false, digits: '', mutedTeaser: true, mutedDemo: false, timerStart: 0, timerPaused: 0, timerRunning: false }
+  const state = { index: 0, onHidden: false, black: false, digits: '', mutedTeaser: true, mutedDemo: false, timerStart: 0, timerPaused: 0, timerRunning: false, kubStep: 0 }
   let notesWin = null
 
 
@@ -1531,9 +1564,36 @@ html.print .chip { display: none; }
     updateNotes()
   }
 
+  // ---- the KUB Chain slide: its three rows come one press at a time
+  const kub = document.querySelector('.s-kub')
+  const kubRows = [...kub.querySelectorAll('.net')]
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  kubRows.forEach((row) => [...row.children].forEach((child, i) => child.style.setProperty('--i', String(i))))
+  function kubShow(step, fresh) {
+    state.kubStep = Math.max(0, Math.min(kubRows.length, step))
+    kubRows.forEach((row, i) => {
+      row.classList.remove('in')
+      row.classList.toggle('on', i < state.kubStep)
+    })
+    if (fresh && state.kubStep > 0) {
+      const row = kubRows[state.kubStep - 1]
+      void row.offsetWidth
+      row.classList.add('in')
+    }
+  }
+  /** True when a press of "next" was used up by the slide itself. */
+  function stepForward() {
+    if (state.onHidden || slides[state.index] !== kub || state.kubStep >= kubRows.length) return false
+    kubShow(state.kubStep + 1, true)
+    return true
+  }
+
   function go(index) {
+    const from = state.index
     state.onHidden = false
     state.index = Math.max(0, Math.min(total - 1, index))
+    // Coming forward the rows wait for their presses; coming back they are all there.
+    if (slides[state.index] === kub && state.index !== from) kubShow(calm || from > state.index ? kubRows.length : 0, false)
     render()
   }
 
@@ -1584,7 +1644,8 @@ html.print .chip { display: none; }
       case 'ArrowRight':
       case 'ArrowDown':
       case 'PageDown':
-        if (state.onHidden) { state.onHidden = false; render() } else go(state.index + 1)
+      case 'Space':
+        if (state.onHidden) { state.onHidden = false; render() } else if (!stepForward()) go(state.index + 1)
         break
       case 'ArrowLeft':
       case 'ArrowUp':
@@ -1743,6 +1804,7 @@ html.print .chip { display: none; }
   }
   addEventListener('hashchange', () => { fromHash(); render() })
   fromHash()
+  if (calm) kubShow(kubRows.length, false)
   idea.still(IDEA_STILL)
   flow.still(FLOW_STILL)
   render()
