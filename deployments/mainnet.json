@@ -1,0 +1,24 @@
+{
+  "network": "mainnet",
+  "chainId": 96,
+  "usdt": "0x21CdC3706B8C7B1836Df0E533Dd884069521350B",
+  "usdtKind": "existing token",
+  "levelNft": "0x32db998a6c626B9236ee136fE144093D7e432CCA",
+  "arcadeVault": "0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3",
+  "playFee": "1000",
+  "relayer": "0x46994227122956135FBc5752070Ee91860319b11",
+  "deployer": "0x5a6baDAF2E10a195020D99F46FCD3510bE73fdd5",
+  "deployedAt": "2026-12-15T12:52:02+07:00",
+  "transactions": {
+    "LevelNFT": {
+      "address": "0x32db998a6c626B9236ee136fE144093D7e432CCA",
+      "tx": "0x951b596a6f70490e48cdda0535a1df83f59399f9feff98a9aa5c0ff38842fe31",
+      "gasUsed": 1233382
+    },
+    "ArcadeVault": {
+      "address": "0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3",
+      "tx": "0x2205fd908639638f635cbd041e8cc64b8ee60b45cc651cd6c9b5ff994f560fe8",
+      "gasUsed": 2221425
+    }
+  }
+}
