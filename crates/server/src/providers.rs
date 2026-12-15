@@ -268,7 +268,7 @@ pub enum Llm {
 impl Llm {
     /// Tencent first where it has a key (`OPENROUTER_API_KEY`); without one it is passed
     /// over and the order is what it always was.
-    pub const DEFAULT_ORDER: [Llm; 3] = [Llm::Tencent, Llm::Claude, Llm::Gemini];
+    pub const DEFAULT_ORDER: [Llm; 3] = [Llm::Claude, Llm::Tencent, Llm::Gemini];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -2812,7 +2812,7 @@ mod tests {
         let order = |text: &str| Llm::order(Some(text));
         assert_eq!(
             Llm::order(None),
-            (vec![Llm::Tencent, Llm::Claude, Llm::Gemini], vec![])
+            (vec![Llm::Claude, Llm::Tencent, Llm::Gemini], vec![])
         );
         assert_eq!(
             order("tencent,claude,gemini"),
