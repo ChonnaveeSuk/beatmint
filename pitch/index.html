@@ -704,8 +704,8 @@ html.print .chip { display: none; }
     <ol>
       <li>สแกน QR</li>
       <li>เล่นเลย<span>ระบบออกค่าเล่นให้</span></li>
-      <li>ชนะได้ USDT จริง</li>
-      <li>ค่อยเชื่อม wallet<span>ตอนถอนรางวัล</span></li>
+      <li>ชนะแล้วรางวัล USDT<span>เข้ากระเป๋าของผู้เล่นบน chain ทันที</span></li>
+      <li>ตรวจได้บน KubScan</li>
     </ol>
   </div>
   <div class="steps">
@@ -726,7 +726,7 @@ html.print .chip { display: none; }
     <p>ถ้า WiFi งานเข้าไม่ได้ ใช้ 4G หรือ 5G ได้เลยครับ</p>
     <p>เปิดเสียงมือถือก่อนนะครับ</p>
     <p>บอสตัวเดียว ทั้งห้องช่วยกันตี</p>
-    <p>Play first, sign up later: สแกน เล่นเลย ระบบออกค่าเล่นให้ ชนะได้ USDT จริง แล้วค่อยเชื่อม wallet ตอนถอนรางวัล</p>
+    <p>Play first, sign up later: สแกน เล่นเลย ระบบออกค่าเล่นให้ ชนะแล้วรางวัล USDT เข้ากระเป๋าของผู้เล่นบน chain ทันที ตรวจได้บน KubScan</p>
     <p>[เน็ตล่ม: กด D เปิดคลิปเต็ม]</p>
   </aside>
 </section>
@@ -1045,7 +1045,7 @@ html.print .chip { display: none; }
   <div class="boss-points">
     <div style="--c:var(--yellow);--d:1.9s">ก่อนบอสคลั่ง เกม<b>เตือนล่วงหน้า 1.5 วินาที</b> แล้วโน้ตจะถี่ขึ้น</div>
     <div style="--c:var(--cyan);--d:2.2s">จบเพลง <b>คะแนนส่งขึ้น chain เอง</b> ไม่ต้องกดอะไร</div>
-    <div style="--c:var(--pink);--d:2.5s">server replay ทุกการกด: <b>คะแนนปลอม 12 แบบ</b> โดนปฏิเสธหมด</div>
+    <div style="--c:var(--pink);--d:2.5s">server replay ทุกการกด · contract ปฏิเสธ<b>คะแนนปลอม 14 แบบ</b></div>
   </div>
   <b class="dmg" style="--c:var(--yellow);--n:0;--x0:1120px;--y0:306px;--x1:1242px;--y1:462px">-100</b>
   <b class="dmg" style="--c:var(--cyan);--n:1;--x0:1120px;--y0:414px;--x1:1262px;--y1:462px">-70</b>
@@ -1057,7 +1057,7 @@ html.print .chip { display: none; }
     <p>พลาดเมื่อไร บอสตีกลับ</p>
     <p>Boss Rush มีสามร่าง HP เพิ่มเป็น 1.5 และ 2 เท่า</p>
     <p>ก่อนบอสคลั่ง เกมเตือนล่วงหน้า 1.5 วินาที</p>
-    <p>คะแนนส่งเอง และ server replay ทุกรอบ คะแนนปลอม 12 แบบโดนปฏิเสธหมด</p>
+    <p>คะแนนส่งเอง และ server replay ทุกรอบ ส่วน contract มี test คะแนนปลอม 14 แบบ โดนปฏิเสธหมด</p>
   </aside>
 </section>
 
@@ -1081,20 +1081,20 @@ html.print .chip { display: none; }
     <p>ผู้เล่นไม่ต้องมี wallet และไม่ต้องถือ KUB</p>
   </div>
   <div class="kub-side k2">
-    <h3>2 contracts ของเราบน KUB Mainnet + USDT ทางการ</h3>
-    <div class="chips"><span>LevelNFT</span><span>ArcadeVault</span><span style="border-color:var(--edge)">USDT · Tether</span></div>
+    <h3>2 contracts ของเราบน KUB Mainnet + Bridged USDT</h3>
+    <div class="chips"><span>LevelNFT</span><span>ArcadeVault</span><span style="border-color:var(--edge)">USDT · Bridged Tether</span></div>
   </div>
   <div class="nets">
     <div class="net" style="--c:var(--yellow)"><span class="px">KUB MAINNET · 96</span>LevelNFT <a href="https://www.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA" target="_blank" rel="noopener">0x32db…2CCA</a>ArcadeVault <a href="https://www.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3" target="_blank" rel="noopener">0x647A…4Ac3</a><span class="dim">verified บน KubScan</span></div>
-    <div class="net" style="--c:var(--lime)"><span class="px">KUB MAINNET · 96</span>USDT <code>0x21Cd…350B</code><span class="dim">Tether (ทางการ)</span></div>
-    <div class="net" style="--c:var(--cyan)"><span class="px">SOLANA DEVNET</span>mirror: ทุก mint และปิดรอบ เขียนซ้ำเป็น memo <a href="https://solscan.io/tx/3dHujStz9fcNxbHzCjRyQzh4f4RS5R7WdKvkhKVUG4YQLpvEWDM9m398RHYLaoVMBdJXNTKhZ84uiwfHmXqCRXDj?cluster=devnet" target="_blank" rel="noopener">smoke memo 3dHujS…CRXDj</a><span class="dim">solscan.io</span></div>
+    <div class="net" style="--c:var(--lime)"><span class="px">KUB MAINNET · 96</span>USDT <code>0x21Cd…350B</code><span class="dim">Bridged Tether USD · address จาก kit DeFi Master ของผู้จัด</span></div>
+    <div class="net" style="--c:var(--cyan)"><span class="px">SOLANA DEVNET</span>mirror: ทุก mint และปิดรอบ เขียนซ้ำเป็น memo <a href="https://solscan.io/tx/3dHujStz9fcNxbHzCjRyQzh4f4RS5R7WdKvkhKVUG4YQLpvEWDM9m398RHYLaoVMBdJXNTKhZ84uiwfHmXqCRXDj?cluster=devnet" target="_blank" rel="noopener">memo ทดสอบ 3dHujS…CRXDj</a><span class="dim">solscan.io</span></div>
   </div>
   <p class="tether">สอดคล้องกับความร่วมมือ <b>KUB Chain × Tether</b> (ก.ย. 2026) ที่ผลักดันการใช้ USDT บน KUB<br><span>ค่าเล่นและรางวัลเป็น USDT จริงบน KUB Mainnet (0x21Cd…350B) ระบบออกค่าเล่นให้ผู้เล่น</span></p>
   <aside class="notes">
     <p>ค่าเล่นแบ่ง 70% ให้คนสร้างด่าน อีก 30% เป็นเงินรางวัลของด่าน</p>
     <p>ด่านเป็น NFT ผูกกับเพลงด้วย hash</p>
     <p>ผู้เล่นได้ wallet อัตโนมัติ relayer จ่าย gas</p>
-    <p>contract ของเราสองตัว LevelNFT กับ ArcadeVault อยู่บน KUB Mainnet และ verify บน KubScan แล้ว ส่วน USDT เป็นของ Tether ตัวทางการ</p>
+    <p>contract ของเราสองตัว LevelNFT กับ ArcadeVault อยู่บน KUB Mainnet และ verify บน KubScan แล้ว ส่วน USDT เป็น Bridged Tether USD ใช้ address จาก kit DeFi Master ของผู้จัด</p>
     <p>ทุก mint และทุกรอบที่ปิด ถูกเขียนซ้ำเป็น memo บน Solana devnet ด้วย</p>
     <p>ตรงกับที่ KUB Chain กับ Tether กำลังผลักดัน USDT บน KUB</p>
   </aside>

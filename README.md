@@ -2,11 +2,29 @@
 
 Type a prompt → AI composes a song → it becomes a 4-lane rhythm level → mint it as an NFT on KUB Chain.
 
+## KUB Mainnet (chain 96)
+Play it: scan the QR at https://beatmint.party on a phone. No wallet, no gas coin and no sign-up are needed.
+
+| | Address | |
+|---|---|---|
+| LevelNFT | [`0x32db998a6c626B9236ee136fE144093D7e432CCA`](https://www.kubscan.com/address/0x32db998a6c626B9236ee136fE144093D7e432CCA) | ours, verified on KubScan |
+| ArcadeVault | [`0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3`](https://www.kubscan.com/address/0x647A5B538BC727939cCca48dBF8f07f7b9FA4Ac3) | ours, verified on KubScan |
+| USDT | [`0x21CdC3706B8C7B1836Df0E533Dd884069521350B`](https://www.kubscan.com/address/0x21CdC3706B8C7B1836Df0E533Dd884069521350B) | Bridged Tether USD (6 decimals), not ours; the address is from the organisers' DeFi Master kit |
+
+- **Play fee**: 0.001 USDT a round (`playFee` = 1000). The system pays it for the player: the relayer calls `playFor` with the player's EIP-712 signature, and pays the gas too. The vault splits each fee 70% to the level's creator and 30% to the level's prize pool.
+- **Free rounds**: 2 for each guest (`SPONSORED_PLAYS_PER_GUEST` on the live server; 3 when it is not set). After that the page says the free rounds are used up.
+- **Prizes** are real USDT, sent on chain to the player's own (guest) wallet.
+- **Solana devnet mirror**: every mint and every closed round on KUB is also written to Solana devnet as a memo (see "Cross-chain mirror" below).
+- **AI**: the song's brief and the boss are asked of Claude, then Tencent Hy4 (through OpenRouter), then Gemini; an answer whose spoken Thai has Latin, Chinese or Japanese letters is refused and the next model is asked. ElevenLabs makes the music, the boss's voice and the sound effects.
+- The record of the deployment is `deployments/mainnet.json`.
+
+Everything below about MockUSDT and the faucet is the testnet (chain 25925) and the local chain only: on mainnet there is no mock token and no faucet.
+
 ## Layout
 - `crates/engine` — Rust beatmap generator + judgement (native and WASM)
 - `crates/server` — Axum API (LLM, ElevenLabs, EIP-712 score signing)
 - `web` — React + Vite + PixiJS client
-- `contracts` — Foundry (LevelNFT, ArcadeVault, MockUSDT)
+- `contracts` — Foundry (LevelNFT, ArcadeVault; MockUSDT for the testnet and the local chain)
 
 ## Commands
 ```
@@ -57,7 +75,7 @@ Flow that was walked through in a browser on anvil: use the demo track → MINT 
 With `MOCK_AI=1` (the default under `just dev-local` and `just e2e`) the server answers `POST /api/songs {prompt}` with a stream of events (`status` planning → composing, then `done`) and serves the result at `GET /api/songs/{id}/audio`; `POST /api/commentary {title, summary}` returns one line about a run. Both use stand-ins built into the server: a synthesised test loop and canned lines, no API key, nothing called outside. The real model and ElevenLabs are not connected yet; without `MOCK_AI` these endpoints answer 503 `ai_not_configured` and the prompt box is hidden.
 
 ## Guest play and the relayer
-With `RELAYER_PRIVATE_KEY` set, a visitor with no wallet gets a throwaway one made in the browser (kept in localStorage) and can pay, play, submit and claim without any gas coin: they sign EIP-712 messages and the server sends the transactions. The relayer can only make five calls, each to this deployment's own contracts: `faucetTo` and `permit` on MockUSDT, `payToPlayFor`, `submitScoreFor` and `claimPrizeFor` on the vault. Every call is simulated first, so a request that would revert costs nothing, and each guest is limited to `RELAYER_MAX_TX_PER_MINUTE` transactions. `GET /api/relayer` reports the relayer's balance. Minting, closing a round and withdrawing still need a real wallet. The guest key is readable by anything running on the page: it is for test tokens only.
+With `RELAYER_PRIVATE_KEY` set, a visitor with no wallet gets a throwaway one made in the browser (kept in localStorage) and can pay, play, submit and claim without any gas coin: they sign EIP-712 messages and the server sends the transactions. The relayer can only make five calls, each to this deployment's own contracts: `faucetTo` and `permit` on MockUSDT (testnet and local chain only; on mainnet the relayer pays the fee itself with `playFor`), `payToPlayFor`, `submitScoreFor` and `claimPrizeFor` on the vault. Every call is simulated first, so a request that would revert costs nothing, and each guest is limited to `RELAYER_MAX_TX_PER_MINUTE` transactions. `GET /api/relayer` reports the relayer's balance. Minting, closing a round and withdrawing still need a real wallet. The guest key is readable by anything running on the page: it is for test tokens only.
 
 ## Party mode
 `/#/host` lists levels; `/#/host/12` is the screen for a projector: a QR code to the level and the round's leaderboard, re-read from the chain every two seconds, plus the relayer's gas balance. Phones that scan the code play as guests with four on-screen lanes (multi-touch). Open the host screen by the machine's network address, not `localhost`, so the QR code is reachable. `just load` measures the server with 50 simultaneous guests; `ANVIL_BLOCK_TIME=2 just load` does it on a chain with real block times.
