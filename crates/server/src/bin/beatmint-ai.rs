@@ -1480,6 +1480,18 @@ async fn main() -> ExitCode {
                 None => Err(format!("the prompt must be 1 to {} characters", ai::MAX_PROMPT_CHARS)),
             }
         }
+        // beatmint-ai tencent-raw <model> <prompt>: one JSON line with the reply as it came.
+        Some("tencent-raw") => match (args.get(1), args.get(2)) {
+            (Some(model), Some(prompt)) => {
+                let row = match providers.tencent_level_raw(model, prompt).await {
+                    Ok((reply, seconds, usage)) => json!({ "model": model, "prompt": prompt, "seconds": seconds, "usage": usage, "reply": serde_json::from_str::<Value>(&reply).unwrap_or(json!(reply)) }),
+                    Err(e) => json!({ "model": model, "prompt": prompt, "error": e }),
+                };
+                println!("{row}");
+                Ok(())
+            }
+            _ => Err("usage: beatmint-ai tencent-raw <model> <prompt>".into()),
+        },
         Some("tencent") => {
             let prompt = args.get(1).map(String::as_str).unwrap_or(BOSS_PROMPT);
             match ai::clean_prompt(prompt) {

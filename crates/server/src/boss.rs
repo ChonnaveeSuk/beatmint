@@ -238,7 +238,9 @@ const LATER_FORMS: [LaterForm; 2] = [
 ];
 
 /// Words a boss never says. A model's boss that has one is dropped for a built-in boss.
-const RUDE: [&str; 12] = [
+const RUDE: [&str; 13] = [
+    // Both Hy4 models named a boss with this on 15 Dec 2026.
+    "จิ๋ม",
     "ควย",
     "เหี้ย",
     "เย็ด",

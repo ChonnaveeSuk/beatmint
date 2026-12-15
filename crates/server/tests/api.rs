@@ -2897,7 +2897,8 @@ async fn the_host_screen_is_told_which_model_wrote_the_last_brief() {
     assert_eq!(body["brief"]["model"], "claude-haiku-5-5");
     assert!(body["brief"]["seconds"].is_number());
     // Only who and how long: nothing of the prompt or the brief itself.
-    assert_eq!(body["brief"].as_object().unwrap().len(), 4);
+    assert_eq!(body["brief"]["skipped"], json!([]));
+    assert_eq!(body["brief"].as_object().unwrap().len(), 5);
 
     // With MOCK_AI no model is asked, and the screen is told nothing.
     let h = Harness::new(false);

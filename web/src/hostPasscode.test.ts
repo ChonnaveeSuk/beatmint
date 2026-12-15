@@ -59,6 +59,12 @@ describe('briefText', () => {
   it('says so when no model answered', () => {
     expect(briefText({ provider: 'built-in', model: null, seconds: null })).toBe('brief ล่าสุด: ไม่มี LLM ตอบ ใช้ตัวสำรองในเครื่อง')
   })
+  it('says who was passed over, and why', () => {
+    expect(briefText({ provider: 'Claude', model: 'claude-haiku-5-5', seconds: 9.2, skipped: [{ provider: 'Tencent', why: 'มีตัวอักษรละตินในบทพูด' }] })).toBe(
+      'brief ล่าสุดเขียนโดย Claude · claude-haiku-5-5 · 9.2 วิ · Tencent ถูกข้าม: มีตัวอักษรละตินในบทพูด',
+    )
+    expect(briefText({ provider: 'built-in', model: null, seconds: null, skipped: [{ provider: 'Tencent', why: 'ตอบไม่ทันเวลา' }] })).toBe('brief ล่าสุด: ไม่มี LLM ตอบ ใช้ตัวสำรองในเครื่อง · Tencent ถูกข้าม: ตอบไม่ทันเวลา')
+  })
   it('says nothing before the first brief', () => {
     expect(briefText(null)).toBeNull()
   })
