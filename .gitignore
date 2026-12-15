@@ -38,3 +38,7 @@ web/e2e/failure*.png
 # pitch deck: the clips and their stills are copies of target/demo-video, kept local
 pitch/media/*
 !pitch/media/stack.png
+
+# a key written down by hand must never be committed
+new keypair.txt
+*keypair*.txt
